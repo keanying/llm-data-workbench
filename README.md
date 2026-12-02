@@ -77,6 +77,26 @@ cd llm-data-workbench
 工作台「设置 → AI 判断」页面上改过的项存在数据库（`hq_app_settings`），优先于 `config.yaml`；**没在页面改过的项跟着 `config.yaml` 走**
 （和默认值一样的不存库）。看图标注用的模型：页面上单独填的 > `llm.vision_model` > 设置页的模型。
 
+## 断点续跑（生成水印）
+
+客服对话（改写 / 扩展）、讲解内容评价、个性化讲解、AI 标注都按「生成单元」产出样本（同一份资料的第几版）。每条样本写进 MySQL 后，
+紧接着在水印表 `gen_watermark` 记一行「这个单元已完成」，样本的 `source.watermark` 里也带着同一个标记（数据集、单元 key、任务 run_id）。
+
+- **中途停掉再开始**：以水印表为准跳过已完成的单元，接着跑，不会重复调用模型；换电脑、换目录、清了 `out/` 也一样（以前的进度只记在本机 `out/` 下的文件里）。
+- **样本 ID 由单元算出**：同一单元万一重跑也是覆盖，库里不会多出一条。
+- **第一次用 / 换了库**：会按库里已有的样本和本机进度文件自动补水印。
+- **清理数据**会同步去掉水印，被清掉的单元下次会重新生成。
+- 页面上「训练数据」「AI 标注」的进度卡片显示每个数据集已完成多少；接口 `GET /api/watermark`。
+
+| 数据集 | 生成单元 key |
+|---|---|
+| cs_rewrite 客服对话（改写） | 原始对话ID\|版本 |
+| cs_expand 客服对话（扩展） | 景区ID\|主题\|版本 |
+| guide_eval / guide_narr 讲解评价 / 个性化讲解 | 知识单元ID\|版本 |
+| img_label AI 标注 · 景点图像识别 | label_task_id |
+
+带思维链的最终数据长什么样，见 [docs/样例/景点图像识别_思维链样例.md](docs/样例/景点图像识别_思维链样例.md)。
+
 ## 项目结构
 
 ```
@@ -96,6 +116,7 @@ llm-data-workbench/
 │   │   ├── scenic.py         客户景区表、核对状态、搜索 / 地址 / AI 缓存
 │   │   ├── image.py          点评图片、采集进度、交付表同步与导出
 │   │   ├── settings.py       工作台设置（hq_app_settings）
+│   │   ├── watermark.py      生成水印：已完成的生成单元（断点续跑）
 │   │   ├── stats.py          总览统计
 │   │   └── migrations.py     启动自检、建表、历史数据升级
 │   ├── services/           业务层（依赖 repositories / core）
@@ -112,7 +133,7 @@ llm-data-workbench/
 │   └── web/                前端（React + Semi Design 本地副本，无需构建）与核对面板 panel.js
 ├── tests/                  规则测试、结构测试（不连库、不调模型）
 ├── sql/                    建表语句、导出 SQL
-├── docs/                   功能手册、数据表与导出 SQL、数据规则
+├── docs/                   功能手册、数据表与导出 SQL、数据规则、样例（docs/样例）
 └── data/                   数据（不进仓库，见 data/README.md）
 ```
 

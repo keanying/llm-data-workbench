@@ -1,4 +1,4 @@
-"""训练数据一键清理（工作台「训练数据 → 清理数据」）：按数据集删 MySQL 里生成的样本，并同步清进度，清掉的下次会重新生成。
+"""训练数据一键清理（工作台「训练数据 → 清理数据」）：按数据集删 MySQL 里生成的样本，并同步清水印和本机进度文件，清掉的下次会重新生成。
 
 数据集：cs_rewrite 客服对话（改写）、cs_expand 客服对话（扩展）、eval 讲解内容评价、narr 个性化讲解
 范围：all 全部；review 只清「需复核」的
@@ -8,6 +8,7 @@ import json
 import shutil
 
 from workbench.services.synth import cs_synth
+from workbench.repositories import watermark
 from workbench.core import db
 from workbench.services.synth import guide_synth
 
@@ -30,17 +31,12 @@ def _cs_where(ds, scope):
             + " AND ".join(where)), params
 
 
+WM = {"cs_rewrite": "cs_rewrite", "cs_expand": "cs_expand", "eval": "guide_eval", "narr": "guide_narr"}  # 清理的数据集 → 水印数据集
+
+
 def _key(ds_id, src):
-    """样本的 source → 进度文件里的 key（清掉后要从进度里去掉，下次才会重新生成）。"""
-    src = src or {}
-    if ds_id == "cs_rewrite":
-        return f"{src.get('dialogue_id')}|{src.get('variant')}"
-    if ds_id == "cs_expand":
-        topic = src.get("topic")
-        if topic == "culture" and (src.get("knowledge") or {}).get("unit_id"):
-            topic = "culture@" + src["knowledge"]["unit_id"]
-        return f"{src.get('scenic_id')}|{topic}|{src.get('variant')}"
-    return f"{src.get('unit_id')}|{src.get('variant')}"
+    """样本的 source → 生成单元 key（和水印表、进度文件里的一样；清掉后要去掉，下次才会重新生成）。"""
+    return watermark.key_from_source(WM[ds_id], src) or ""
 
 
 def count(datasets, scope="all"):
@@ -137,6 +133,8 @@ def clear(datasets, scope="all", log=print, batch=2000):
                     n += len(rows)
                     log(f"{ds['name']}：已删 {n} 条")
         dirs = _drop_progress(ds_id, None if scope == "all" else keys)
-        log(f"{ds['name']}：共删 {n} 条；" + ("进度已清空（批次目录 " + str(dirs) + " 个）" if scope == "all" else f"已从进度里去掉 {len(keys)} 条，下次会重新生成"))
+        wm = watermark.unmark(WM[ds_id], None if scope == "all" else [k for k in keys if k])
+        log(f"{ds['name']}：共删 {n} 条；" + (f"水印已清空（{wm} 条），本机批次目录删了 {dirs} 个" if scope == "all"
+                                            else f"已从水印 / 进度里去掉 {wm} 条，下次会重新生成"))
         done[ds_id] = n
     return done

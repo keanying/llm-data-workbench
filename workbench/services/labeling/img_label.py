@@ -40,6 +40,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from workbench.core import llm
+from workbench.repositories import watermark
 from workbench.config import settings
 
 OUT_ROOT = settings.path("out_dir")
@@ -66,7 +67,7 @@ LETTERS = "ABC"
 
 # ---------------------------------------------------------------- 景区池与候选
 # 名称里能看出外观大类的字（塔 / 寺 / 古镇 / 湖 / 峡谷……），用来挑「长得像」的干扰项
-NAME_KW = ["故宫", "宫", "塔", "寺", "庙", "庵", "观", "祠", "楼", "阁", "城墙", "古城", "古镇", "古村", "老街", "街区", "牌坊", "陵", "墓", "遗址", "故居",
+NAME_KW = ["故宫", "宫", "殿", "坛", "塔", "寺", "庙", "庵", "观", "祠", "楼", "阁", "城墙", "古城", "古镇", "古村", "老街", "街区", "牌坊", "陵", "墓", "遗址", "故居",
            "纪念馆", "博物馆", "美术馆", "科技馆", "展览馆", "书院", "园林", "园", "桥", "山", "峰", "岭", "湖", "海", "江", "河", "溪", "瀑布", "峡谷", "峡",
            "谷", "洞", "岛", "滩", "湿地", "森林", "草原", "沙漠", "石林", "冰川", "雪山", "温泉", "花海", "茶园", "梯田", "水库", "大坝", "乐园", "动物园",
            "植物园", "海洋馆", "影视城", "小镇", "广场", "公园"]
@@ -78,9 +79,9 @@ def norm_name(n):
     return _SUFFIX.sub("", re.sub(r"[\s·・()（）\-—]", "", str(n or "")))
 
 
-SUB_KW = ["山岳", "湖泊", "峡谷", "古镇", "古村", "村寨", "博物馆", "纪念馆", "寺", "宗教", "园林", "公园", "湿地", "森林", "温泉", "滨海", "海洋", "海岛",
-          "草原", "溶洞", "洞穴", "红色", "故居", "遗址", "古迹", "古建", "街区", "乐园", "动物", "植物", "田园", "乡村", "农业", "工业", "水利", "瀑布",
-          "沙漠", "冰雪", "滑雪", "地质", "花卉", "茶"]
+SUB_KW = ["山岳", "湖泊", "峡谷", "古镇", "古村", "村寨", "博物馆", "纪念馆", "寺", "庙", "祠", "宗教", "祭祀", "宫殿", "皇家", "建筑", "园林", "公园",
+          "湿地", "森林", "温泉", "滨海", "海洋", "海岛", "草原", "溶洞", "洞穴", "红色", "故居", "遗址", "古迹", "街区", "乐园", "动物", "植物", "田园",
+          "乡村", "农业", "工业", "水利", "瀑布", "沙漠", "冰雪", "滑雪", "地质", "花卉", "茶"]  # 子类型里的外观大类：古代祭祀建筑群 ≈ 古建筑庙宇 ≈ 古建筑群
 
 
 def place_free(name, *places):
@@ -528,7 +529,7 @@ def assemble(rows):
                       boundary=t["boundary_type"], confidence=_f(t.get("confidence")), is_consistent=t.get("is_consistent"), source_candidate_no=t["source_candidate_no"]),
         "quality": dict(precheck=t["precheck_status"], model_called=bool(t["model_called"]), needs_review=bool(t["needs_review"]),
                         check_flags=_js(t["check_flags"]), retry=t.get("retry_qty") or 0),
-        "source": dict(model=t.get("model_name"), prompt_version=t.get("prompt_version"), variant=t.get("variant_no"), labeled_at=str(t.get("labeled_at") or ""),
+        "source": dict(watermark=dict(dataset="img_label", key=t["label_task_id"]), model=t.get("model_name"), prompt_version=t.get("prompt_version"), variant=t.get("variant_no"), labeled_at=str(t.get("labeled_at") or ""),
                        elapsed_s=_f(t.get("elapsed_s")), request_id=t.get("request_id"), travel_date=t.get("travel_date"),
                        tables=dict(task=TASK_TABLE, candidate=CAND_TABLE, feature=FEATURE_TABLE, step=STEP_TABLE)),
     }
@@ -671,8 +672,8 @@ def ensure_tables(cur):
 TABLE_OF = {"task": TASK_TABLE, "candidates": CAND_TABLE, "features": FEATURE_TABLE, "steps": STEP_TABLE}
 
 
-def write(conn, rows):
-    """一次标注的四张表一起写（同一个事务）：先删这个 label_task_id 的旧行再插入，重跑覆盖。"""
+def write(conn, rows, run_id=None):
+    """一次标注的四张表 + 水印一起写（同一个事务）：先删这个 label_task_id 的旧行再插入，重跑覆盖。"""
     tid = rows["task"]["label_task_id"]
     with conn.cursor() as cur:
         for k in ("candidates", "features", "steps"):
@@ -685,15 +686,21 @@ def write(conn, rows):
             verb = "REPLACE" if k == "task" else "INSERT"
             cur.executemany(f"{verb} INTO {_t(TABLE_OF[k])} ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
                             [tuple(r[c] for c in cols) for r in lst])
+        t = rows["task"]  # 水印：这个标注单元完成了（和四张表同一个事务，要么都在、要么都不在）
+        watermark.mark(cur, "img_label", tid, tid, run_id, model=t.get("model_name"), needs_review=t.get("needs_review"),
+                       note=None if t.get("model_called") else f"预检：{t.get('precheck_status')}")
     conn.commit()
 
 
-def done_ids():
+def done_ids(log=print):
+    """已完成的标注单元：结果表里有的 ∪ 水印表里有的（第一次用水印时会按结果表补）。"""
     from workbench.core import db
     with db.cursor() as cur:
         ensure_tables(cur)
+        watermark.ensure(cur)
         cur.execute(f"SELECT label_task_id FROM {_t(TASK_TABLE)}")
-        return {r["label_task_id"] for r in cur.fetchall()}
+        have = {r["label_task_id"] for r in cur.fetchall()}
+    return have | watermark.resume_keys("img_label", log=log)
 
 
 def _where(f):
@@ -894,7 +901,13 @@ def clear(scope="all"):
         n = int(cur.fetchone()["n"])
         for k in ("candidates", "features", "steps"):
             cur.execute(f"DELETE c FROM {_t(TABLE_OF[k])} c JOIN {_t(TASK_TABLE)} t ON t.label_task_id = c.label_task_id{cond.replace('needs_review', 't.needs_review')}")
+        cur.execute(f"SELECT label_task_id FROM {_t(TASK_TABLE)}{cond}")
+        ids = [r["label_task_id"] for r in cur.fetchall()]
         cur.execute(f"DELETE FROM {_t(TASK_TABLE)}{cond}")
+    if scope == "review":  # 清掉的从水印里去掉，下次会重新标
+        watermark.unmark("img_label", keys=ids)
+    else:
+        watermark.unmark("img_label")
     return n
 
 
@@ -920,7 +933,10 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     variants = max(1, int(args.variants or 1))
     todo_all = plan(rows, int(args.per_poi or 0), variants, args.seed)
     dry = getattr(args, "dry_run", False)
-    done = set() if dry else done_ids()
+    done = set() if dry else done_ids(log)
+    run_id = watermark.new_run_id()
+    if not dry:
+        log(f"断点续跑：已完成 {len(done)} 个标注单元（结果表 + 水印表），本次任务 {run_id}")
     todo = [(img, v) for img, v in todo_all if label_task_id(img, v) not in done]
     left = len(todo)
     if args.limit:
@@ -948,7 +964,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 try:
                     if conn is None:
                         conn = pymysql.connect(**{**db.DB, "autocommit": False})
-                    write(conn, rows)
+                    write(conn, rows, run_id)
                     return
                 except pymysql.err.OperationalError:
                     try:

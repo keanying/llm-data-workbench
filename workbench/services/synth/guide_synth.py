@@ -32,6 +32,7 @@ from pathlib import Path
 
 from workbench.core import llm
 from workbench.config import settings
+from workbench.repositories import watermark
 from workbench.services.synth import cs_expand
 from workbench.services.synth import cs_sources
 from workbench.services.synth import cs_synth
@@ -797,6 +798,11 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     out = Path(args.out) if args.out else OUT_ROOT / f"guide_{task}_{time.strftime('%Y%m%d')}"
     out.mkdir(parents=True, exist_ok=True)
     done = _done_keys(task, out)
+    ds = "guide_" + task
+    run_id = watermark.new_run_id()
+    if args.mysql:  # 断点以 MySQL 水印表为准（本机进度文件丢了、换了目录 / 电脑也不会重复调用模型）
+        done |= watermark.resume_keys(ds, done, log=log)
+        log(f"断点续跑：水印表里 {watermark.DATASETS[ds]} 已完成 {len(done)} 个生成单元，本次任务 {run_id}")
     order = sorted(units)
     _seeded(args.seed, "order", task).shuffle(order)
     # 轮流排：先每个景区各出 1 条，再各出第 2 条……（校验报告 T3 P2-3：不会一批全是同一个 POI / 同一份知识）
@@ -822,6 +828,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         from workbench.core import db
         with db.cursor() as cur:
             cur.execute(ddl(task))
+            watermark.ensure(cur)
 
     def write_mysql(rec):
         nonlocal conn
@@ -833,6 +840,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                     conn = pymysql.connect(**db.DB)
                 with conn.cursor() as cur:
                     mysql_write(cur, task, rec)
+                    g = rec["source"]  # 样本写进去之后紧跟着记水印：这个生成单元完成了
+                    watermark.mark(cur, ds, g["watermark"]["key"], rec.get("eval_task_id") or rec.get("request_id"), run_id,
+                                   model=g.get("model"), needs_review=g.get("needs_review"))
                 return None
             except Exception as e:  # noqa: BLE001
                 conn = None
@@ -875,6 +885,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 except (llm.AIError, ValueError):
                     pass  # 压缩失败就保留原文，照常标「超字数」
             rec = build_record(task, row, u, v, plan, js, cfg)
+            watermark.stamp(rec["source"], ds, f"{u['unit_id']}|{v}", run_id)
             rec["source"].update(scenic_name=row["_name"], elapsed=round(time.time() - t0, 1), request_id_llm=meta.get("request_id"))
             return ("ok", sid, u, v, plan, rec, ex_)
         except Exception as e:  # noqa: BLE001

@@ -1195,6 +1195,7 @@
             ${job.error && html`<${Banner} type="danger" closeIcon=${null} description=${job.error} style=${{ marginTop: 8 }} />`}
             ${(stats.out || (job.result && job.result.out)) && html`<div className="muted sm" style=${{ marginTop: 6 }}>输出目录：${stats.out || job.result.out}</div>`}
           </div>` : html`<div className="muted">还没有任务。先「预估」看看能用多少，再「开始生成」。</div>`}
+          <${WatermarkLine} ds=${WM_DS[mode]} tick=${job ? `${job.id}-${job.status}` : ''} />
           ${pv && (pv.mode || '').startsWith('guide_') && html`<div className="cs-pv">
             <div className="hd2">预估（${pv.task_name}）：<b>${fmt(pv.scenics)}</b> 个景区、<b>${fmt(pv.units)}</b> 条知识 × ${pv.variants} 版 = 最多 <b>${fmt(pv.total)}</b> 条；
               本次 <b>${fmt(pv.this_run)}</b> 条，${p.workers} 并发约 <b>${dur(pv.this_run / (p.workers * 5))}</b>
@@ -1724,6 +1725,17 @@
     </div>`;
   }
 
+  /** 断点水印：这个数据集已完成多少个生成单元；停掉再开始会跳过它们接着跑 */
+  const WM_DS = { rewrite: 'cs_rewrite', expand: 'cs_expand', guide_eval: 'guide_eval', guide_narr: 'guide_narr', img: 'img_label' };
+  function WatermarkLine({ ds, tick }) {
+    const [wm] = usePoll(() => api('/api/watermark'), 10000, [tick]);
+    const x = wm && wm[ds];
+    if (!x) return null;
+    return html`<div className="wm-line"><${Tooltip} content="每条样本写进 MySQL 后，在水印表 gen_watermark 记下它的生成单元（同一份资料的第几版），样本的 source.watermark 也带着同一个标记。停掉再开始、换电脑、换目录都以水印表为准跳过已完成的，不会重复调用模型；清理数据会同步清水印。">
+      <span><${Ic.IconBookmark} /> 断点水印：已完成 <b className="num">${fmt(x.done)}</b> 个生成单元${x.skipped ? html`，跳过 <b className="num">${fmt(x.skipped)}</b>` : ''}${x.review ? html`（需复核 ${fmt(x.review)}）` : ''}
+      ${x.last_run ? html`<span className="muted"> · 最近一次任务 ${x.last_run}</span>` : ''} · 再开始会接着跑</span><//></div>`;
+  }
+
   // ------------------------------------------------------------ AI 标注
   // 按《文旅标注核心任务与 AI 模型标注用例》让模型代替标注员打标签，输出带推理链的训练数据；结果在 MySQL 的四张表里，这里拼起来看
   const LB_TASKS = [['img', 'IMG 景点图像识别', true], ['cs', 'CS 智能客服', false], ['ge', 'GE 讲解内容评价', false], ['sen', 'SEN 评价情感', false], ['nar', 'NAR 个性化讲解', false]];
@@ -1927,6 +1939,7 @@
             </div>
             ${job.error && html`<${Banner} type="danger" closeIcon=${null} description=${job.error} style=${{ marginTop: 8 }} />`}
           </div>` : html`<div className="muted">还没有任务。先「预估」看看有多少图，再「开始标注」；建议先 20 条试跑，看需复核比例。</div>`}
+          <${WatermarkLine} ds="img_label" tick=${job ? `${job.id}-${job.status}` : ''} />
           ${pv && html`<div className="cs-pv"><div className="hd2">预估：<b>${fmt(pv.images)}</b> 张图（${fmt(pv.pois)} 个 POI、${fmt(pv.scenics)} 个景区），
             按每个 POI 最多 ${p.per_poi || '不限'} 张 × ${p.variants} 版计划 <b>${fmt(pv.planned)}</b> 条，已标 <b>${fmt(pv.done)}</b>，还剩 <b>${fmt(pv.left)}</b>；
             本次 <b>${fmt(p.limit ? Math.min(p.limit, pv.left) : pv.left)}</b> 条</div></div>`}

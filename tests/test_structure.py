@@ -88,3 +88,15 @@ def test_app_mounts_all_routes():
     for p in ("/", "/api/health", "/api/rpc/{method}", "/api/overview", "/api/images", "/api/jobs", "/api/cs/start", "/api/td/list",
               "/api/label/list", "/api/label/export", "/api/settings", "/web"):
         assert p in paths, p
+
+
+def test_watermark_keys_match_generators():
+    """水印 key 的算法要和各生成器断点用的 key 一致，否则清理 / 补水印对不上。"""
+    from workbench.repositories import watermark as wm
+    assert wm.key_from_source("cs_rewrite", {"dialogue_id": "ctrip_qa_1", "variant": 2}) == "ctrip_qa_1|2"
+    assert wm.key_from_source("cs_expand", {"scenic_id": "S1", "topic": "ticket", "variant": 1}) == "S1|ticket|1"
+    assert wm.key_from_source("cs_expand", {"scenic_id": "S1", "topic": "culture", "knowledge": {"unit_id": "U9"}, "variant": 3}) == "S1|culture@U9|3"
+    assert wm.key_from_source("guide_eval", {"unit_id": "scenic:S1", "variant": 1}) == "scenic:S1|1"
+    src = wm.stamp({}, "guide_narr", "scenic:S1|4", "run-1")
+    assert wm.key_from_source("guide_narr", src) == "scenic:S1|4" and src["watermark"]["run_id"] == "run-1"
+    assert wm.key_from_source("cs_rewrite", {"dialogue_id": "x"}) is None  # 认不出的不乱补

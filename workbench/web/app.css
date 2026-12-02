@@ -387,3 +387,8 @@ a:hover { color: var(--semi-color-link-hover); }
 .lb-tw table { border-collapse: collapse; font-size: 12px; }
 .lb-tw th, .lb-tw td { border-bottom: 1px solid #f1f1f4; padding: 4px 8px; text-align: left; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .lb-tw th { position: sticky; top: 0; background: #fafafa; color: var(--ink-3); font-weight: 500; }
+
+/* 断点水印 */
+.wm-line { margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: #f4f1ff; color: #4b3aa8; font-size: 12.5px; line-height: 1.6; }
+.wm-line .semi-icon { font-size: 13px; vertical-align: -2px; margin-right: 2px; }
+.wm-line b { color: #2f2380; }

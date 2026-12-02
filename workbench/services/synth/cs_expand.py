@@ -33,6 +33,7 @@ from pathlib import Path
 
 from workbench.core import llm
 from workbench.config import settings
+from workbench.repositories import watermark
 from workbench.services.synth import cs_sources
 from workbench.services.synth import cs_synth
 from workbench.services.synth.cs_synth import CHANNELS, MONEY_RE, PERSONAS, TIME_RE, _seeded
@@ -545,6 +546,10 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     out = Path(args.out) if args.out else OUT_ROOT / f"cs_expand_{time.strftime('%Y%m%d')}"
     out.mkdir(parents=True, exist_ok=True)
     done = _done_keys(out)
+    run_id = watermark.new_run_id()
+    if args.mysql:  # 断点以 MySQL 水印表为准（本机进度文件丢了、换了目录 / 电脑也不会重复调用模型）
+        done |= watermark.resume_keys("cs_expand", done, log=log)
+        log(f"断点续跑：水印表里客服对话（扩展）已完成 {len(done)} 个生成单元，本次任务 {run_id}")
     rnd0 = _seeded(args.seed, "order")
     rows = rows[:]
     rnd0.shuffle(rows)  # 限量时也能分散到各个景区
@@ -579,6 +584,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     conn = None
     if args.mysql:
         cs_synth.mysql_check()
+        watermark.ensure()
 
     def write_mysql(rec):
         nonlocal conn
@@ -589,6 +595,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                     conn = pymysql.connect(**db.DB)
                 with conn.cursor() as cur:
                     cs_synth.mysql_write(cur, rec)
+                    g = rec["source"]  # 样本写进去之后紧跟着记水印
+                    watermark.mark(cur, "cs_expand", g["watermark"]["key"], rec["session_id"], run_id, model=g.get("model"),
+                                   needs_review=g.get("needs_review"))
                 return None
             except Exception as e:  # noqa: BLE001
                 conn = None
@@ -616,6 +625,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         ex_.update(response=text, elapsed=elapsed, request_id=meta.get("request_id"))
         try:
             rec = assemble(row, plan, v, js, cfg, table)
+            watermark.stamp(rec["source"], "cs_expand", f"{row['_id']}|{topic}|{v}", run_id)
             rec["channel"] = plan["channel"]
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",
                                        "end_type", "satisfaction_score", "session_duration_sec", "source"]}
