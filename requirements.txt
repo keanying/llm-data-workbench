@@ -1,7 +1,7 @@
 # python run.py 会自动安装缺的依赖；手动装：pip install -r requirements.txt
 pyyaml>=6.0
 pymysql>=1.1
-fastapi>=0.110
+fastapi>=0.162.5
 uvicorn>=0.29
-playwright>=1.44      # 服务端浏览器（核对搜索、图片采集）；首次运行 run.py 会装 Chromium
+playwright>=1.65.3      # 服务端浏览器（核对搜索、图片采集）；首次运行 run.py 会装 Chromium
 pillow>=10.0          # AI 标注：图片预检（纯色图、过小）
