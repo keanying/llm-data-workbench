@@ -221,3 +221,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------- llm-data-workbench
+# 本机私密配置（数据库密码、API Key）
+config.local.yaml
+# 数据：参考资料、客户交付数据都不进仓库（仓库是公开的）
+data/*
+!data/README.md
+# 运行产物
+out/
+logs/
+debug/
+.pw-profile/
+.pw-profile-service/
+scenic_ctrip_poi_mapping*.csv

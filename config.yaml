@@ -1,0 +1,93 @@
+# llm-data-workbench 全局配置
+#
+# - 相对路径都相对于本文件所在目录。
+# - 密码、API Key 不要写在这里提交：写进同目录的 config.local.yaml（已在 .gitignore，结构和本文件一样，只写要覆盖的项），
+#   或用环境变量 MYSQL_PASSWORD / ARK_API_KEY。
+# - 环境变量优先级最高（完整对照见 workbench/config.py 的 ENV_MAP）。
+# - 工作台「设置 → AI 判断」页面里改过的项保存在数据库里，优先于这里；没改过的项跟着这里走。
+
+server:
+  host: 127.0.0.1          # 0.0.0.0 = 允许局域网访问
+  port: 8800
+  open_browser: true       # run.py 启动后自动打开工作台
+
+mysql:
+  host: 127.0.0.1
+  port: 3306
+  user: root
+  password: ""             # 建议放 config.local.yaml 或环境变量 MYSQL_PASSWORD
+  database: hq
+  charset: utf8mb4
+
+llm:                       # 大模型：火山方舟 Responses API（OpenAI Responses 兼容格式）
+  base_url: https://ark.cn-beijing.volces.com/api/v3
+  api_key: ""              # 建议放 config.local.yaml 或环境变量 ARK_API_KEY
+  model: glm-5-3-flash-260828   # 默认模型（核对、客服对话 / 讲解生成、数据修正）
+  vision_model: ""         # 看图任务（AI 标注 · 景点图像识别）用的模型；空 = 用 model（需支持图片输入）
+  timeout_s: 60            # 单次请求超时（秒）
+  thinking: false          # 深度思考
+  web_search: false        # 联网搜索（只对景区核对生效；生成 / 标注任务各自控制）
+  max_keyword: 3           # 联网搜索关键词上限
+
+poi_review:                # 景区 ↔ 携程 POI 核对
+  ai_enabled: false        # AI 辅助核对
+  ai_mode: all             # all = 每个景区都过 AI；fallback = 规则判不了才用
+  ai_min_confidence: 0.8
+  ai_auto_approve: true
+  cities: []               # 只核对这些城市（按顺序），如 [北京市, 上海市]；空 = 全国
+
+browser:                   # 服务端浏览器（Playwright）：核对搜索、点评图片采集
+  channel: ""              # chrome / msedge = 用本机浏览器；空 = Playwright 自带 Chromium
+  executable_path: ""
+  headless: false          # 无界面（遇到验证码没法人工处理，不建议）
+  start_url: https://you.ctrip.com/
+  throttle_ms: 0           # 两次搜索最小间隔（毫秒），0 = 用设置页的（默认 2500）
+  profile_dir: .pw-profile-service    # 工作台服务用的浏览器目录（保存携程登录态）
+  review_profile_dir: .pw-profile     # 命令行核对（run.py review）用的浏览器目录
+
+paths:
+  data_dir: data                 # 参考资料：客服对话包、客户景区表 CSV、讲解包、RedAttractionQA、WOZ 提取（见 data/README.md）
+  delivery_dir: data/delivery    # 客户交付数据（客服会话 / 个性化讲解 / 景区景点图片 等 zip、json、csv）
+  out_dir: out                   # 生成结果、进度文件
+  log_dir: logs                  # 大模型调用日志
+  debug_dir: debug               # 页面结构抓取等调试输出
+
+tables:                    # 表名（可写 库.表）
+  scenic: pft_ai_dim_prd_scenic_base_yr_f      # 客户景区表（只读 + 两个约定字段）
+  candidate: scenic_ctrip_candidate
+  review_legacy: scenic_ctrip_poi_review
+  status: scenic_ctrip_review_status
+  search_cache: scenic_ctrip_search_cache
+  ctrip_master: ctrip_attraction_master
+  address_cache: ctrip_poi_address_cache
+  image: scenic_poi_image
+  image_crawl: scenic_poi_image_crawl
+  image_deleted: scenic_poi_image_deleted
+  ai_judge_cache: scenic_ai_judge
+  settings: hq_app_settings
+  ods_image: ods_prd_poi_image_di              # 图片交付表（客户建好的分区表；不存在时只写 image 表）
+  cs_session: dwd_cus_cs_session_di
+  cs_turn: dwd_cus_cs_session_turn_di
+  guide_eval: dwd_guide_eval_sample_di
+  guide_narr: dwd_guide_narration_sample_di
+  img_label_task: dwd_img_label_task_di
+  img_label_candidate: dwd_img_label_candidate_di
+  img_label_feature: dwd_img_label_feature_di
+  img_label_step: dwd_img_label_reason_step_di
+
+scenic_table:              # 客户景区表
+  poi_info_column: ctrip_poi_info   # 存核对结果的字段（没有会自动新增）
+  approval_column: approval         # 审核状态字段：1-已审核 0-未审核
+  columns: {}              # 字段名和默认不同时映射，如 {name: scenic_nm}；逻辑名见 README
+
+ods:
+  coord: wgs84             # 写交付表的坐标：wgs84 = 由客户坐标（GCJ02）换算；gcj02 = 原样
+  auto_partition: true     # 当天没有分区时自动 ADD PARTITION
+
+synth:                     # 训练数据生成
+  cs_date_end: ""          # 客服会话日期上限（YYYY-MM-DD），空 = 今天
+  guide_clip_source_recorder: 录音笔   # 讲解评价里「讲解员录音」来源的叫法
+
+data_fix:                  # 已交付数据修正：联网搜索开关（on / off；空 = 默认：修正关、知识补充开）
+  web_search: ""
+  enrich_web_search: ""

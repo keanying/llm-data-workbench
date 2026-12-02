@@ -1,0 +1,35 @@
+"""命令行入口层：run.py 的子命令都在这里登记，按需 import 对应模块（不用的模块不加载）。
+
+每个命令 = (模块, 入口函数, 说明)。入口函数接收参数列表 argv（不含命令名本身）。
+"""
+import importlib
+import sys
+
+COMMANDS = {
+    # 名称: (模块, 函数, 说明)
+    "serve": ("workbench.api.app", "main", "启动数据工作台（网页 + 接口）；直接 python run.py 就是它"),
+    "review": ("workbench.services.poi.review", "main", "景区 ↔ 携程 POI 核对：run 交互核对 / prefetch 预搜索 / auto 自动审核 / images 采集点评图片 / export 导出"),
+    "dump-page": ("workbench.services.poi.dump_page", "cli", "抓携程 POI 主页结构（采集规则对不上时排查用）"),
+    "cs-rewrite": ("workbench.services.synth.cs_synth", "main", "智能客服对话：大模型改写真实客服问答"),
+    "cs-expand": ("workbench.services.synth.cs_expand", "main", "智能客服对话：按景区表真实字段扩展（百万级）"),
+    "cs-sources": ("workbench.services.synth.cs_sources", "cli", "扩展用外部资料：export-refs 从 RiSAWOZ / CrossWOZ 提取景点对话"),
+    "guide": ("workbench.services.synth.guide_synth", "main", "讲解类训练数据：讲解内容评价 / 子景点个性化讲解"),
+    "label": ("workbench.services.labeling.img_label", "main", "AI 标注 · 景点图像识别：img 标注 / export 导出（完整结构、微调样本、四张表 CSV）"),
+    "fix": ("workbench.services.fix.data_fix", "main", "已交付数据修正（客服会话 / 个性化讲解）"),
+    "import-scenic": ("workbench.services.importers.import_scenic", "main", "把客户景区表 CSV 导进 MySQL（只插入没有的）"),
+    "import-master": ("workbench.services.importers.import_ctrip_master", "cli", "导入携程景区主档（补地址 / 等级）"),
+    "import-candidates": ("workbench.services.importers.import_candidates", "cli", "导入离线规则匹配的候选 CSV"),
+    "import-ref": ("workbench.services.importers.import_ref_data", "main", "参考资料入库：客服对话包 / 讲解包 / RedAttractionQA / WOZ"),
+}
+
+
+def run(name, argv):
+    mod, fn, _ = COMMANDS[name]
+    sys.argv = [f"run.py {name}"] + list(argv)  # 让各命令的 argparse 用法提示显示成 run.py <命令>
+    return getattr(importlib.import_module(mod), fn)(list(argv))
+
+
+def usage():
+    w = max(len(k) for k in COMMANDS)
+    lines = [f"  {k.ljust(w)}  {v[2]}" for k, v in COMMANDS.items()]
+    return "\n".join(lines)
