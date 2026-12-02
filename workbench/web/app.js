@@ -1750,7 +1750,7 @@
   function LbExportMenu({ f, label, theme, formats, disabled }) {
     return html`<${Dropdown} trigger="click" position="bottomRight" disabled=${disabled} render=${html`<${Dropdown.Menu}>
         <${Dropdown.Title}>完整结构 = 四张表按 label_task_id 拼好<//>
-        ${Object.entries(formats || {}).map(([k, t]) => html`<${Dropdown.Item} key=${k} onClick=${() => { window.location.href = lbExportUrl(f, k); }}>${t}${k === 'sft_jsonl' ? html` <span className="muted sm">只出质检通过的</span>` : ''}<//>`)}<//>`}>
+        ${Object.entries(formats || {}).map(([k, t]) => html`<${Dropdown.Item} key=${k} onClick=${() => { window.location.href = lbExportUrl(f, k); }}>${t}${k === 'sft_jsonl' || k === 'std_sft_jsonl' ? html` <span className="muted sm">只出质检通过的</span>` : ''}<//>`)}<//>`}>
       <${Button} theme=${theme || 'light'} disabled=${disabled} icon=${html`<${Ic.IconDownload} />`}>${label}<//>
     <//>`;
   }

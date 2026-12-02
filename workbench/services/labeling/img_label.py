@@ -41,6 +41,7 @@ from pathlib import Path
 
 from workbench.core import llm
 from workbench.repositories import watermark
+from workbench.services.labeling import standard
 from workbench.config import settings
 
 OUT_ROOT = settings.path("out_dir")
@@ -815,7 +816,8 @@ def summary():
     return r
 
 
-EXPORT_FMTS = {"full_jsonl": "完整结构 JSONL", "full_json": "完整结构 JSON", "sft_jsonl": "微调样本 JSONL（messages）",
+EXPORT_FMTS = {"std_jsonl": "标准 JSON（ai-label/1.0，五个数据集同一结构）", "std_sft_jsonl": "微调样本 · 标准结构（思维链 + 结果）",
+               "full_jsonl": "完整结构 JSONL", "full_json": "完整结构 JSON", "sft_jsonl": "微调样本 JSONL（messages）",
                "csv_task": f"CSV · {TASK_TABLE}", "csv_candidate": f"CSV · {CAND_TABLE}", "csv_feature": f"CSV · {FEATURE_TABLE}", "csv_step": f"CSV · {STEP_TABLE}"}
 
 
@@ -868,7 +870,7 @@ def export_iter(f, fmt="full_jsonl"):
     ids = []
     try:
         with conn.cursor() as cur:
-            extra = " AND t.model_called = 1 AND t.needs_review = 0" if fmt == "sft_jsonl" else ""  # 微调样本只要调过模型且质检通过的
+            extra = " AND t.model_called = 1 AND t.needs_review = 0" if fmt in ("sft_jsonl", "std_sft_jsonl") else ""  # 微调样本只要调过模型且质检通过的
             where = sql + (extra if sql else extra.replace(" AND", " WHERE", 1))
             cur.execute(f"SELECT t.label_task_id FROM {_t(TASK_TABLE)} t{where} ORDER BY t.travel_date, t.label_task_id" + (f" LIMIT {lim}" if lim else ""), p)
             ids = [r["label_task_id"] for r in cur]
@@ -884,7 +886,11 @@ def export_iter(f, fmt="full_jsonl"):
             for k in ("task", "candidates", "features", "steps"):
                 rows[k] = _plain(rows[k]) if k == "task" else [_plain(x) for x in rows[k]]
             rec = assemble(rows)
-            obj = sft_sample(rec) if fmt == "sft_jsonl" else rec
+            if fmt in ("std_jsonl", "std_sft_jsonl"):
+                std = standard.from_img_record(rec)
+                obj = standard.to_sft(std) if fmt == "std_sft_jsonl" else std
+            else:
+                obj = sft_sample(rec) if fmt == "sft_jsonl" else rec
             s = json.dumps(obj, ensure_ascii=False)
             yield (("," if i else "") + s + "\n") if fmt == "full_json" else s + "\n"
     if fmt == "full_json":

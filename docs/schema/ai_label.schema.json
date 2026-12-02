@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/keanying/llm-data-workbench/docs/schema/ai_label.schema.json",
+  "title": "AI 标注输出标准（ai-label/1.0）",
+  "description": "五个数据集（IMG / CS / GE / SEN / NAR）共用的标注输出结构：同一个外层、同一套 5 步思维链，只有 input 和 output 按任务不同。",
+  "type": "object",
+  "required": ["schema", "sample_id", "task", "task_name", "input", "reasoning", "output", "quality", "meta"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "ai-label/1.0"},
+    "sample_id": {"type": "string", "minLength": 1, "description": "样本 ID，和库里主键一致"},
+    "task": {"enum": ["IMG", "CS", "GE", "SEN", "NAR"]},
+    "task_name": {"type": "string"},
+    "input": {"type": "object", "description": "交给模型的输入（原样）；各任务不同"},
+    "reasoning": {"$ref": "#/$defs/reasoning"},
+    "output": {"type": "object", "description": "标注结果（对应标注界面字段）；各任务不同"},
+    "quality": {"$ref": "#/$defs/quality"},
+    "meta": {"$ref": "#/$defs/meta"}
+  },
+  "allOf": [
+    {"if": {"properties": {"task": {"const": "IMG"}}}, "then": {"properties": {"output": {"$ref": "#/$defs/out_img"}, "task_name": {"const": "景点图像识别"}}}},
+    {"if": {"properties": {"task": {"const": "CS"}}}, "then": {"properties": {"output": {"$ref": "#/$defs/out_cs"}, "task_name": {"const": "智能客服对话"}}}},
+    {"if": {"properties": {"task": {"const": "GE"}}}, "then": {"properties": {"output": {"$ref": "#/$defs/out_ge"}, "task_name": {"const": "讲解内容评价"}}}},
+    {"if": {"properties": {"task": {"const": "SEN"}}}, "then": {"properties": {"output": {"$ref": "#/$defs/out_sen"}, "task_name": {"const": "游客反馈情感分析"}}}},
+    {"if": {"properties": {"task": {"const": "NAR"}}}, "then": {"properties": {"output": {"$ref": "#/$defs/out_nar"}, "task_name": {"const": "智能叙事与个性化讲解"}}}}
+  ],
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": ["type", "ref"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["input", "knowledge", "candidate", "rule"], "description": "input = 输入里的内容；knowledge = 知识库 / 资料条目；candidate = 候选项；rule = 标注规则条款"},
+        "ref": {"type": "string", "description": "定位：image / turn:3 / review / profile.出游客群名称 / kb:面积 / candidate:B / T2-多意图拆分(2)"},
+        "quote": {"type": "string", "description": "引用的原文或要点"}
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["no", "stage", "title", "content", "evidence"],
+      "additionalProperties": false,
+      "properties": {
+        "no": {"type": "integer", "minimum": 1, "maximum": 5},
+        "stage": {"enum": ["观察", "提取", "对照", "排除", "结论"]},
+        "title": {"type": "string", "minLength": 1, "description": "这一步在本任务里的叫法，如「主体形态与环境光线」「拆分意图与槽位」"},
+        "content": {"type": "string", "minLength": 8},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+      }
+    },
+    "reasoning": {
+      "type": "object",
+      "required": ["steps", "summary"],
+      "additionalProperties": false,
+      "properties": {
+        "steps": {
+          "type": "array", "minItems": 5, "maxItems": 5,
+          "prefixItems": [
+            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 1}, "stage": {"const": "观察"}}}]},
+            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 2}, "stage": {"const": "提取"}}}]},
+            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 3}, "stage": {"const": "对照"}}}]},
+            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 4}, "stage": {"const": "排除"}}}]},
+            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 5}, "stage": {"const": "结论"}}}]}
+          ]
+        },
+        "summary": {"type": "string", "minLength": 80, "maxLength": 200, "description": "推理描述：5 步连成一段，80~200 字"}
+      }
+    },
+    "quality": {
+      "type": "object",
+      "required": ["needs_review", "checks", "flags"],
+      "additionalProperties": false,
+      "properties": {
+        "needs_review": {"type": "boolean"},
+        "checks": {"type": "array", "items": {"type": "object", "required": ["rule", "pass"], "additionalProperties": false,
+                   "properties": {"rule": {"type": "string"}, "pass": {"type": "boolean"}, "note": {"type": "string"}}}},
+        "flags": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "meta": {
+      "type": "object",
+      "required": ["dataset", "model", "prompt_version", "labeled_at", "watermark", "source_record_id"],
+      "additionalProperties": false,
+      "properties": {
+        "dataset": {"enum": ["img_label", "cs_label", "ge_label", "sen_label", "nar_label"]},
+        "model": {"type": "string"},
+        "prompt_version": {"type": "string"},
+        "labeled_at": {"type": "string"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "watermark": {"type": "object", "required": ["dataset", "key", "run_id"], "additionalProperties": false,
+                      "properties": {"dataset": {"type": "string"}, "key": {"type": "string"}, "run_id": {"type": "string"}}},
+        "source_record_id": {"type": "string", "description": "交付数据里的原始记录 ID（record_id / session_id / eval_task_id / review_id / request_id）"}
+      }
+    },
+
+    "out_img": {
+      "type": "object",
+      "required": ["result_type", "result", "candidates", "features", "boundary"],
+      "additionalProperties": false,
+      "properties": {
+        "result_type": {"enum": ["match", "unsure", "mismatch", "invalid"]},
+        "result": {"type": "string", "description": "选中的景区名称 / 无法判断 / 错配 / 无效"},
+        "candidate_no": {"enum": ["A", "B", "C", null]},
+        "candidates": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "required": ["no", "name", "decision", "reason"],
+          "additionalProperties": false, "properties": {"no": {"enum": ["A", "B", "C"]}, "name": {"type": "string"},
+          "decision": {"enum": ["选中", "排除", "无法区分", "不符"]}, "reason": {"type": "string", "minLength": 8}}}},
+        "features": {"type": "array", "items": {"type": "object", "required": ["type", "desc"], "additionalProperties": false,
+          "properties": {"type": {"enum": ["主体形态", "层数", "顶部造型", "颜色", "材质结构", "参照物", "倒影", "文字标识", "环境光线"]}, "desc": {"type": "string"}}}},
+        "boundary": {"enum": ["无", "局部特写或遮挡", "同框多主体", "夜景雾天逆光", "主体与候选不符", "纯色或文字截图"]}
+      }
+    },
+    "out_cs": {
+      "type": "object",
+      "required": ["intents", "no_business_intent"],
+      "additionalProperties": false,
+      "properties": {
+        "intents": {"type": "array", "maxItems": 3, "items": {"type": "object", "required": ["no", "intent", "item", "need", "slots", "answer", "turn"],
+          "additionalProperties": false, "properties": {
+            "no": {"type": "integer", "minimum": 1, "maximum": 3},
+            "intent": {"enum": ["政策", "状态", "收费", "导览", "办理", "未覆盖"]},
+            "item": {"type": "string", "description": "事项名称（同义归一后），如 门票 / 停车场 / 过山车"},
+            "need": {"type": "string", "description": "问题需求，如 票价及儿童优惠 / 能否停车"},
+            "turn": {"type": "integer", "description": "诉求出现在第几轮"},
+            "slots": {"type": "object", "additionalProperties": false, "description": "缺失即省略：取不到的槽位不写，不能填 null / 空串 / 未知",
+              "properties": {"facility": {"type": "string"}, "transport": {"type": "string"}, "ticket_type": {"type": "array", "items": {"type": "string"}},
+                "need_type": {"type": "string"}, "order_no": {"type": "string"}, "visit_date": {"type": "string", "pattern": "^\\d{4}/\\d{1,2}/\\d{1,2}$"},
+                "people_count": {"type": "integer"}, "location": {"type": "string"}, "policy": {"type": "string"}}},
+            "answer": {"type": "string", "description": "只用对话里客服给出的内容；没有依据的写「以景区官方公告为准」，不编数字"}}}},
+        "no_business_intent": {"type": "boolean", "description": "纯情绪 / 辱骂 / 催单、无实质诉求"},
+        "over_limit": {"type": "boolean", "description": "诉求超过 3 个（多意图超限）"}
+      }
+    },
+    "out_ge": {
+      "type": "object",
+      "required": ["fact_accuracy", "logic", "compliance", "score", "comment", "refused"],
+      "additionalProperties": false,
+      "properties": {
+        "fact_accuracy": {"type": "object", "required": ["value", "errors", "not_judged"], "additionalProperties": false, "properties": {
+          "value": {"enum": ["正确", "错误", "无法判断"]},
+          "errors": {"type": "array", "items": {"type": "object", "required": ["point", "said", "correct", "kb_ref", "severity"], "additionalProperties": false,
+            "properties": {"point": {"type": "string"}, "said": {"type": "string"}, "correct": {"type": "string"}, "kb_ref": {"type": "string"},
+              "severity": {"enum": ["最高", "严重", "一般"]}}}},
+          "asr_restored": {"type": "array", "items": {"type": "string"}, "description": "按读音还原、不计错的识别错字"},
+          "not_judged": {"type": "array", "items": {"type": "string"}, "description": "知识库没覆盖、不下结论的说法"}}},
+        "logic": {"type": "object", "required": ["value", "conflicts"], "additionalProperties": false, "properties": {
+          "value": {"enum": ["连贯", "不连贯", "无法判断"]}, "conflicts": {"type": "array", "items": {"type": "string"}}}},
+        "compliance": {"type": "object", "required": ["value", "violations"], "additionalProperties": false, "properties": {
+          "value": {"enum": ["合规", "有风险", "违规", "无法判断"]}, "violations": {"type": "array", "items": {"type": "string"}}}},
+        "score": {"type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "1~5；拒答为 null"},
+        "comment": {"type": "string", "description": "固定三段：①事实 ②逻辑 ③合规"},
+        "refused": {"type": "boolean"}
+      }
+    },
+    "out_sen": {
+      "type": "object",
+      "required": ["discard", "feedbacks"],
+      "additionalProperties": false,
+      "properties": {
+        "discard": {"enum": ["正常标注", "广告/竞品引流", "与景区无关", "纯情绪无实体", "评论已删除", "只有评分无文字", "多景区串味", "外语评论"]},
+        "feedbacks": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["level1", "level2", "entity", "polarity", "opinion", "quote"],
+          "additionalProperties": false, "properties": {
+            "level1": {"type": "string"}, "level2": {"type": "string"}, "entity": {"type": "string"},
+            "polarity": {"enum": ["正面", "中性", "负面"]},
+            "subtype": {"type": "string", "description": "如 期望型负面"},
+            "opinion": {"type": "string", "minLength": 10, "maxLength": 30, "description": "对象 + 评价点，10~30 字，不加句号"},
+            "quote": {"type": "string", "description": "对应的原文片段"}}}}
+      }
+    },
+    "out_nar": {
+      "type": "object",
+      "required": ["style", "style_basis", "used_facts", "dropped_facts", "text", "char_count", "char_limit"],
+      "additionalProperties": false,
+      "properties": {
+        "style": {"type": "string"},
+        "style_basis": {"type": "string", "description": "风格从哪条画像字段推出来的（风格是派生的，原始数据里没有）"},
+        "used_facts": {"type": "array", "items": {"type": "string"}},
+        "dropped_facts": {"type": "array", "items": {"type": "object", "required": ["attr", "why"], "additionalProperties": false,
+          "properties": {"attr": {"type": "string"}, "why": {"type": "string"}}}},
+        "text": {"type": "string"},
+        "char_count": {"type": "integer"},
+        "char_limit": {"type": "integer"}
+      }
+    }
+  }
+}
