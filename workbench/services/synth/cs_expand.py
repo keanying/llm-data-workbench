@@ -6,7 +6,9 @@
     python run.py cs-expand --data-dir ... --variants 8 --workers 32 --limit 0 --mysql    # 全量（约 100 万条，见 README）
 
 规模 = 景区数 × 每个景区有资料的主题数 × 每个主题几版（--variants）。主题见 TOPICS：
-    门票价格 / 预约购票 / 开放时间 / 交通停车 / 游玩建议 / 咨询投诉电话 / 讲解服务 / 景区介绍 / 综合咨询（随机 2～3 个主题）
+    门票价格 / 预约购票 / 开放时间 / 交通停车 / 游玩建议 / 咨询投诉电话 / 讲解服务 / 景区介绍 / 票务政策 / 订单办理 /
+    园内交通 / 设施项目 / 设施状态 / 园内导览 / 服务设施 / 投诉建议 / 无业务意图 / 综合咨询（随机 2～3 个主题）/ 综合咨询·超限（连问 4 件事）
+    每条会话的意图分类（一级 / 二级，见 services/synth/cs_intents.py）写在 source.intent_class。
     景点讲解（culture）：每条讲解资料一个单元，事实来自数据目录里的景区讲解包、RedAttractionQA（见 services/synth/cs_sources.py）
 景区表里某个主题的字段都是空的，这个景区就不生成这个主题（不编）。
 问法参考：包里的真实客服对话 + 数据目录里的 RiSAWOZ / CrossWOZ 景点对话（只用 train；有就每条各取 1 通）。
@@ -34,76 +36,174 @@ from pathlib import Path
 from workbench.core import llm
 from workbench.config import settings
 from workbench.repositories import watermark
-from workbench.services.synth import cs_sources
+from workbench.services.synth import cs_intents, cs_sources
 from workbench.services.synth import cs_synth
 from workbench.services.synth.cs_synth import CHANNELS, MONEY_RE, PERSONAS, TIME_RE, _seeded
 
-PROMPT_VERSION = "cs_expand_v2"
+PROMPT_VERSION = "cs_expand_v3"
 OUT_ROOT = cs_synth.OUT_ROOT
 
 # 主题：用到景区表哪些字段、至少要有哪个字段才生成、参考真实对话的哪些意图、游客情境（让同一景区同一主题的几版不重样）
+# 每个情境 S(情境, 一级, 二级) 都标了意图分类（services/synth/cs_intents.py），写进 source.intent_class；
+# intent 是原始意图（参考真实对话用的 intent_type），when 是这个情境适用的景区（如有山才问索道）。
+def S(text, l1, l2, intent=None, when=None):
+    assert cs_intents.valid(l1, l2), (l1, l2)
+    return dict(text=text, l1=l1, l2=l2, intent=intent, when=when)
+
+
+def _has(*words):
+    """情境适用条件：景区资料（山水资源、主要景点、简介、类型）里出现这些字之一。"""
+    cols = ("scenic_mountain_river", "scenic_core_spots", "scenic_desc", "scenic_main_type", "scenic_sub_type", "scenic_feature_tags", "_name")
+    return lambda row: any(w in " ".join(str(row.get(c) or "") for c in cols) for w in words)
+
+
+MOUNTAIN, WATER = _has("山", "峰", "岭", "崖"), _has("湖", "河", "江", "海", "溪", "潭", "水库", "湿地", "瀑")
+PARK = _has("乐园", "游乐", "主题公园", "欢乐", "动物园", "海洋馆", "水上")
+
+P, B, T = "价格咨询", "票务办理", "票务政策"
 TOPICS = {
-    "ticket": dict(name="门票价格", intent="门票价格", scene="售前咨询",
+    "ticket": dict(name="门票价格", intent="门票价格", scene="售前咨询", cat=(P, "门票价格"),
                    fields=["is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt", "ticket_preferential_amt",
                            "ticket_transit_amt", "ticket_combo_amt", "has_online_ticket_flag"],
                    need=["is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt"], refs=["门票价格", "门票"],
-                   situations=["一家人周末去，想知道一共要花多少", "带老人和小孩，想问有没有优惠", "学生，想问学生能不能便宜", "想问旺季淡季价格差多少",
-                               "问网上买票和现场买票是不是一个价", "问门票里包不包含园内交通", "朋友推荐来的，先问问票价"]),
-    "booking": dict(name="预约购票", intent="预约购票", scene="预订购票",
+                   situations=[S("一家人周末去，想知道一共要花多少", P, "门票价格"), S("带老人和小孩，想问有没有优惠", P, "优惠价格"),
+                               S("学生，想问学生能不能便宜", P, "优惠价格"), S("想问旺季淡季价格差多少", P, "门票价格"),
+                               S("问网上买票和现场买票是不是一个价", P, "门票价格"), S("问门票里包不包含园内交通", T, "门票包含范围"),
+                               S("朋友推荐来的，先问问票价", P, "门票价格"), S("问有没有联票 / 套票，买哪个划算", P, "联票套票")]),
+    "booking": dict(name="预约购票", intent="预约购票", scene="预订购票", cat=(T, "预约规则"),
                     fields=["has_online_ticket_flag", "ticket_advance_days_qty", "is_free_flag", "daily_capacity_max_qty", "scenic_official_appid",
                             "scenic_website_url"],
                     need=["has_online_ticket_flag", "ticket_advance_days_qty"], refs=["预约购票", "预约"],
-                    situations=["第一次去，不知道要不要提前预约", "下周想去，问最早能提前几天约", "节假日去，担心约不上", "问在哪里能买票 / 预约",
-                                "不会用手机，问现场能不能买", "问免费景区还用不用预约"]),
-    "hours": dict(name="开放时间", intent="开放时间", scene="售前咨询",
+                    situations=[S(x, T, "预约规则") for x in ["第一次去，不知道要不要提前预约", "下周想去，问最早能提前几天约", "节假日去，担心约不上",
+                                                            "问在哪里能买票 / 预约", "不会用手机，问现场能不能买", "问免费景区还用不用预约"]]),
+    "hours": dict(name="开放时间", intent="开放时间", scene="售前咨询", cat=("设施状态", "景区开放时间"),
                   fields=["open_status_type", "open_time_peak", "close_time_peak", "open_time_low", "close_time_low", "last_entry_time", "special_open_rule_desc"],
                   need=["open_time_peak", "special_open_rule_desc"], refs=["开放时间"],
-                  situations=["下午才到，担心进不去", "冬天去，问开放时间有没有变", "想一早去，问几点开门", "问最晚几点入园", "问下雨天 / 恶劣天气开不开",
-                              "节假日去，问会不会调整时间"]),
-    "traffic": dict(name="交通停车", intent="交通", scene="售前咨询",
+                  situations=[S("下午才到，担心进不去", "设施状态", "景区开放时间"), S("冬天去，问开放时间有没有变", "设施状态", "临时调整"),
+                              S("想一早去，问几点开门", "设施状态", "景区开放时间"), S("问最晚几点入园", "设施状态", "景区开放时间"),
+                              S("问下雨天 / 恶劣天气开不开", "设施状态", "临时调整"), S("节假日去，问会不会调整时间", "设施状态", "临时调整")]),
+    "traffic": dict(name="交通停车", intent="交通", scene="售前咨询", cat=("导览路径", "到达景区"),
                     fields=["province_name", "city_name", "district_name", "scenic_address", "has_parking_flag", "parking_space_qty"],
                     need=["scenic_address"], refs=["交通"],
-                    situations=["自驾过去，问能不能停车", "导航找不到，问具体地址", "外地来的，问景区在哪个区", "问停车位多不多、好不好停",
-                                "打车过去，问报哪个地址"]),
-    "plan": dict(name="游玩建议", intent="游玩建议", scene="售前咨询",
+                    situations=[S("自驾过去，问能不能停车", "服务设施", "停车"), S("导航找不到，问具体地址", "导览路径", "到达景区"),
+                                S("外地来的，问景区在哪个区", "导览路径", "到达景区"), S("问停车位多不多、好不好停", "服务设施", "停车"),
+                                S("打车过去，问报哪个地址", "导览路径", "到达景区")]),
+    "plan": dict(name="游玩建议", intent="游玩建议", scene="售前咨询", cat=("游玩咨询", "游玩建议"),
                  fields=["suggest_duration_desc", "best_season_desc", "scenic_core_spots", "scenic_feature_tags", "scenic_main_type", "scenic_sub_type"],
                  need=["suggest_duration_desc", "scenic_core_spots"], refs=["游玩建议"],
-                 situations=["只有半天时间，问怎么安排", "第一次来，问必看的地方", "问什么季节来最好", "带孩子去，问玩多久合适", "问景区主要是看什么的"]),
-    "contact": dict(name="咨询投诉电话", intent="其他", scene="售后服务",
+                 situations=[S(x, "游玩咨询", "游玩建议") for x in ["只有半天时间，问怎么安排", "第一次来，问必看的地方", "问什么季节来最好",
+                                                               "带孩子去，问玩多久合适", "问景区主要是看什么的"]]),
+    "contact": dict(name="咨询投诉电话", intent="其他", scene="售后服务", cat=("服务设施", "咨询电话"),
                     fields=["scenic_tel_consult", "scenic_tel_complaint", "scenic_operator_name"],
                     need=["scenic_tel_consult", "scenic_tel_complaint"], refs=["其他"],
-                    situations=["想打电话问问，要咨询电话", "游玩时体验不好，想投诉", "问景区是哪家单位在运营", "团队出行，想电话沟通一下"]),
-    "guide": dict(name="讲解服务", intent="游玩建议", scene="售前咨询",
+                    situations=[S(x, "服务设施", "咨询电话") for x in ["想打电话问问，要咨询电话", "游玩时体验不好，想投诉", "问景区是哪家单位在运营",
+                                                               "团队出行，想电话沟通一下"]]),
+    "guide": dict(name="讲解服务", intent="游玩建议", scene="售前咨询", cat=("服务设施", "讲解服务"),
                   fields=["has_guide_flag", "guide_language_type"], need=["has_guide_flag"], refs=["游玩建议", "其他"],
-                  situations=["带外国朋友去，问有没有外语讲解", "想听讲解，问有没有讲解服务", "带孩子去，想找讲解了解历史"]),
-    "intro": dict(name="景区介绍", intent="游玩建议", scene="售前咨询",
+                  situations=[S(x, "服务设施", "讲解服务") for x in ["带外国朋友去，问有没有外语讲解", "想听讲解，问有没有讲解服务", "带孩子去，想找讲解了解历史"]]),
+    "intro": dict(name="景区介绍", intent="游玩建议", scene="售前咨询", cat=("游玩咨询", "景区介绍"),
                   fields=["scenic_desc", "scenic_grade_level", "scenic_national_title", "scenic_heritage_cert", "scenic_area_mu", "scenic_mountain_river"],
                   need=["scenic_desc"], refs=["游玩建议", "其他"],
-                  situations=["还没决定去不去，先了解一下景区", "问景区是几A级", "问景区大不大", "问景区有什么特色 / 来历"]),
+                  situations=[S(x, "游玩咨询", "景区介绍") for x in ["还没决定去不去，先了解一下景区", "问景区是几A级", "问景区大不大", "问景区有什么特色 / 来历"]]),
 }
 # 政策类 / 办理类（校验报告 P1-1）：景区表里没有退改、实名等具体规则，所以资料里明确写「未收录」，客服只能引导到订单页说明或转人工，不能编规则
-TOPICS["policy"] = dict(name="票务政策（退改 / 实名 / 包含范围 / 优惠证件）", intent="退改规则", scene="售前咨询",
+TOPICS["policy"] = dict(name="票务政策（退改 / 实名 / 包含范围 / 优惠证件 / 入园规则）", intent="退改规则", scene="售前咨询", cat=(T, "退改签规则"),
                         fields=["is_free_flag", "has_online_ticket_flag", "ticket_advance_days_qty", "ticket_preferential_amt", "ticket_transit_amt",
                                 "ticket_combo_amt", "scenic_tel_consult"],
                         need=["has_online_ticket_flag", "is_free_flag"], refs=["退改规则", "退改", "门票", "预约购票"],
-                        note=("政策说明", "资料里没有收录具体的退改、实名、门票包含范围和优惠凭证规则，以购票页面（订单详情）里的说明为准"),
-                        situations=[("买了票临时有事，问能不能退、扣不扣钱", "退改规则"), ("问改游玩日期有没有手续费", "退改规则"),
-                                    ("问要不要实名、要不要带身份证", "实名制"), ("问门票包不包含观光车 / 索道 / 园中园", "门票包含范围"),
-                                    ("问老人、学生优惠要带什么证件", "优惠政策")])
-TOPICS["transact"] = dict(name="订单办理（退票 / 改期 / 查订单）", intent="退票办理", scene="订单售后", order=True,
+                        note=("政策说明", "资料里没有收录具体的退改、实名、门票包含范围、优惠凭证和入园携带规则，以购票页面（订单详情）里的说明为准"),
+                        rule=("资料里没有具体的退改 / 实名 / 包含范围 / 入园规则：客服不能自己说能不能退、退多少、几天内、要不要实名、能不能带宠物，"
+                              "只能说以购票页面（订单详情）里的说明为准，或帮游客提交申请 / 转人工核实。"),
+                        situations=[S("买了票临时有事，问能不能退、扣不扣钱", T, "退改签规则", "退改规则"), S("问改游玩日期有没有手续费", T, "退改签规则", "退改规则"),
+                                    S("问要不要实名、要不要带身份证", T, "实名制", "实名制"), S("问门票包不包含观光车 / 索道 / 园中园", T, "门票包含范围", "门票包含范围"),
+                                    S("问老人、学生优惠要带什么证件", T, "优惠凭证", "优惠政策"), S("问能不能带宠物、能不能自带吃的进去", T, "入园规则", "入园规则"),
+                                    S("问出园以后当天还能不能再进", T, "入园规则", "入园规则")])
+TOPICS["transact"] = dict(name="订单办理（退票 / 改期 / 查订单 / 开发票）", intent="退票办理", scene="订单售后", order=True, cat=(B, "退票"),
                           fields=["has_online_ticket_flag", "ticket_advance_days_qty", "scenic_tel_consult", "scenic_tel_complaint"],
                           need=["has_online_ticket_flag"], require=("has_online_ticket_flag", "是"), refs=["退改规则", "退改", "预约购票", "预约"],
-                          note=("办理说明", "资料里没有收录具体的退改费用和时限；客服核对订单号、票种、张数、日期后，按订单页面规则帮游客提交申请或转人工处理，不承诺结果"),
-                          situations=[("临时有事要退票", "退票办理"), ("想把游玩日期往后改几天", "改期办理"), ("买错了票种想换", "改签办理"),
-                                      ("帮家人查一下订单出票了没有", "订单查询"), ("入园核销时提示订单无效", "订单异常")])
+                          note=("办理说明", "资料里没有收录具体的退改费用、时限和开票方式；客服核对订单号、票种、张数、日期后，按订单页面规则帮游客提交申请或转人工处理，不承诺结果"),
+                          rule=("资料里没有具体的退改费用、时限和开票方式：客服不能自己说能不能退、退多少、几天内、发票多久开好，只能说以购票页面（订单详情）里的说明为准，"
+                                "或帮游客提交申请 / 转人工核实。"),
+                          situations=[S("临时有事要退票", B, "退票", "退票办理"), S("想把游玩日期往后改几天", B, "改期", "改期办理"),
+                                      S("买错了票种想换", B, "改签", "改签办理"), S("帮家人查一下订单出票了没有", B, "订单查询", "订单查询"),
+                                      S("入园核销时提示订单无效", B, "订单异常", "订单异常"), S("要给单位报销，问能不能开发票、怎么开", B, "开发票", "开发票"),
+                                      S("发票抬头开错了，问能不能重开", B, "开发票", "开发票")])
 TOPICS["booking"]["order_rate"] = 0.4
 
+# 景区表里没有园内数据的几类（园内交通、设施项目、项目实时状态、园内导览、厕所 / 寄存 / 母婴室 / 餐厅）：
+# 照样生成，资料里写明「未收录」，客服只用景区表里有的（交通票价、开放时间、主要景点…），其余引导到现场公告 / 导览图或转人工，不编时间、价格、位置。
+# 客户给了园内交通 / 项目 / 服务设施表后，把字段加进 fields、去掉 note 即可给出具体答案。
+NO_DATA_RULE = "资料里没有{what}：客服不能编{ban}，只能用资料里有的信息；其余说以景区现场公告、导览图为准，或帮游客转人工确认。"
+TOPICS["inpark_transport"] = dict(
+    name="园内交通（摆渡车 / 观光车 / 索道 / 游船）", intent="园内交通", scene="游中服务", cat=("园内交通", "观光车"),
+    fields=["ticket_transit_amt", "ticket_combo_amt", "scenic_core_spots", "scenic_mountain_river", "open_time_peak", "close_time_peak"], need=[],
+    refs=["交通", "游玩建议"],
+    note=("园内交通资料", "资料里没有收录园内摆渡车、观光车、索道、游船的线路、班次、上车点和单独票价；「景区交通票」如有，是景区交通票的价格，不能说成某一种交通工具的价格"),
+    rule=NO_DATA_RULE.format(what="园内交通的线路、班次、上车点和单独票价", ban="运营时间、站点、码头、单程往返价格"),
+    situations=[S("从停车场到入口太远，问有没有摆渡车、在哪坐", "园内交通", "摆渡车"), S("问摆渡车几点开始、末班几点", "园内交通", "摆渡车"),
+                S("带老人走不动，问观光车多少钱、到哪些地方", "园内交通", "观光车"), S("问观光车路线经过哪些景点", "园内交通", "观光车"),
+                S("想坐索道上山，问几点开、单程往返多少钱", "园内交通", "索道", when=MOUNTAIN), S("问索道上下站在哪", "园内交通", "索道", when=MOUNTAIN),
+                S("想坐船游湖，问游船多少钱、航线怎么走", "园内交通", "游船", when=WATER), S("问游船码头在哪、末班几点", "园内交通", "游船", when=WATER)])
+TOPICS["facility_item"] = dict(
+    name="设施项目（介绍 / 收费 / 身高年龄限制 / 适合人群）", intent="游玩项目", scene="售前咨询", cat=("设施项目", "项目介绍"),
+    fields=["scenic_core_spots", "scenic_feature_tags", "scenic_main_type", "scenic_sub_type", "ticket_combo_amt"], need=[], refs=["游玩建议", "门票"],
+    note=("项目资料", "资料里没有收录园内各项目的介绍、是否单独收费、身高年龄限制和适合人群"),
+    rule=NO_DATA_RULE.format(what="各项目的介绍、单独收费、身高年龄限制", ban="项目名称、价格、身高年龄限制、时长"),
+    situations=[S("问园里有什么好玩的体验项目", "设施项目", "项目介绍"), S("问热门项目玩一次要多久、刺不刺激", "设施项目", "项目介绍", when=PARK),
+                S("问门票进去后里面的项目还要不要另外付钱", "设施项目", "是否收费"), S("问某个项目要不要单独买票", "设施项目", "是否收费", when=PARK),
+                S("孩子 1 米 2，问哪些项目能玩、有没有身高限制", "设施项目", "身高年龄限制"), S("问项目有没有年龄限制", "设施项目", "身高年龄限制", when=PARK),
+                S("带 70 岁的老人，问哪些项目老人能玩", "设施项目", "适合人群"), S("怀孕了，问有没有不能玩的项目", "设施项目", "适合人群", when=PARK)])
+TOPICS["facility_status"] = dict(
+    name="设施状态（是否开放 / 排队 / 维修）", intent="开放时间", scene="游中服务", cat=("设施状态", "是否开放"),
+    fields=["open_status_type", "special_open_rule_desc", "daily_capacity_max_qty", "scenic_core_spots", "open_time_peak", "close_time_peak"], need=[],
+    refs=["开放时间", "其他"],
+    note=("实时状态", "资料里没有各景点 / 项目当天是否开放、实时排队人数和维修停运信息"),
+    rule=NO_DATA_RULE.format(what="各景点 / 项目的实时开放、排队和维修信息", ban="排队时长、在园人数、维修原因和恢复日期"),
+    situations=[S("到了景区，问某个景点今天开没开", "设施状态", "是否开放"), S("问晚上的演出今天有没有", "设施状态", "是否开放"),
+                S("问现在热门景点排队要多久", "设施状态", "排队时长"), S("节假日去，问人多不多、要排多久", "设施状态", "排队时长"),
+                S("听说有个景点在维修，问什么时候恢复", "设施状态", "维修停运"), S("下过雨，问有没有项目停了", "设施状态", "维修停运")])
+TOPICS["inpark_guide"] = dict(
+    name="园内导览（位置 / 路线 / 出入口）", intent="交通", scene="游中服务", cat=("导览路径", "位置"),
+    fields=["scenic_core_spots", "scenic_address", "has_parking_flag", "suggest_duration_desc"], need=[], refs=["交通", "游玩建议"],
+    note=("园内导览资料", "资料里没有收录园内地图、各景点位置、出入口和园内路线"),
+    rule=NO_DATA_RULE.format(what="园内地图、景点位置、出入口和路线", ban="几号门、方位、步行时间、路线顺序"),
+    situations=[S("问游客中心在哪", "导览路径", "位置"), S("问某个主要景点在园里哪个位置", "导览路径", "位置"),
+                S("问从入口到主要景点怎么走、走多久", "导览路径", "路线"), S("时间不多，问怎么走能把主要景点看完", "导览路径", "路线"),
+                S("自驾来的，问从哪个门进离停车场近", "导览路径", "出入口"), S("问出口在哪、能不能从另一个门出", "导览路径", "出入口")])
+TOPICS["service"] = dict(
+    name="服务设施（厕所 / 寄存 / 母婴室 / 餐厅）", intent="其他", scene="游中服务", cat=("服务设施", "厕所"),
+    fields=["has_parking_flag", "has_guide_flag", "scenic_tel_consult"], need=[], refs=["其他", "游玩建议"],
+    note=("服务设施资料", "资料里没有收录卫生间、寄存处、母婴室、餐厅的位置、数量、收费和营业时间"),
+    rule=NO_DATA_RULE.format(what="卫生间、寄存、母婴室、餐厅的位置和营业信息", ban="位置、数量、寄存价格、餐厅名称和营业时间"),
+    situations=[S("带孩子，问园里厕所多不多、在哪", "服务设施", "厕所"), S("问入口附近有没有卫生间", "服务设施", "厕所"),
+                S("拖着行李箱，问有没有寄存的地方、要不要钱", "服务设施", "寄存"), S("带婴儿，问有没有母婴室", "服务设施", "母婴室"),
+                S("问园里有没有吃饭的地方、几点关门", "服务设施", "餐厅"), S("问里面能不能买到水和吃的", "服务设施", "餐厅")])
+TOPICS["complaint"] = dict(
+    name="投诉建议", intent="其他", scene="售后服务", cat=("投诉建议", "投诉"),
+    fields=["scenic_tel_complaint", "scenic_tel_consult", "scenic_operator_name"], need=[], refs=["其他"],
+    note=("投诉处理说明", "资料里没有投诉处理结果和补偿标准"),
+    rule=("这是投诉 / 建议：客服先致歉或感谢，记录时间、地点、经过，给出资料里的投诉电话或转人工跟进；不承诺赔偿、退款和处理结果，"
+          "不编处理时限。"),
+    situations=[S("入口工作人员态度很差，要投诉", "投诉建议", "投诉"), S("园里设施坏了差点受伤，要投诉", "投诉建议", "投诉"),
+                S("卫生间很脏，要反映", "投诉建议", "投诉"), S("排队被插队没人管，要投诉", "投诉建议", "投诉"),
+                S("建议多设几个休息区和遮阳的地方", "投诉建议", "建议"), S("建议多加指示牌、多开几个检票口", "投诉建议", "建议")])
+TOPICS["no_intent"] = dict(
+    name="无业务意图（纯情绪 / 催单 / 辱骂 / 闲聊）", intent="其他", scene="售后服务", cat=("无业务意图", "纯情绪"),
+    fields=["scenic_tel_consult"], need=[], refs=["其他"],
+    note=("对话说明", "这通对话游客没有具体业务诉求"),
+    rule=("本主题例外于第 2 条：游客没有具体业务问题，只有情绪、催促、不满或闲聊；客服礼貌安抚、引导游客说出具体需要，不主动报任何景区信息，不编信息。"
+          "游客言辞可以激烈，但不出现脏话和人身攻击。"),
+    situations=[S("游玩体验不好，只想发泄情绪，没有具体问题", "无业务意图", "纯情绪"), S("发了消息没人回，一直催「在吗」「人呢」", "无业务意图", "催单"),
+                S("对客服很不满，言辞激烈地指责（不带脏话）", "无业务意图", "辱骂"), S("跟客服闲聊天气、寒暄，没有业务问题", "无业务意图", "闲聊")])
+
 MIXED = dict(name="综合咨询", intent="其他", scene="售前咨询", situations=["出发前一次把想问的都问了", "边问边做攻略", "帮家里人问的，问得比较细"])
+MIXED_OVER = dict(name="综合咨询·超限", intent="其他", scene="售前咨询", situations=["着急出发，一条消息连问好几件事", "替一家人问，一口气把问题都发过来"],
+                  rule="游客第一条消息里一口气问 4 件事（上面每个主题各 1 件，一句话连着问），客服按顺序逐条回答。")
 # 景点讲解 / 历史文化：事实来自景区讲解包（每条讲解一个单元）或 RedAttractionQA（能唯一对到景区的，每 5 条一个单元）
 CULTURE = dict(name="景点讲解", intent="游玩建议", scene="售前咨询", refs=["游玩建议", "其他"],
                situations=["参观前想先了解一下这个地方", "带孩子来研学，想让孩子听懂", "听说很有名，想知道为什么", "到了现场，想知道有什么看点",
                            "对历史感兴趣，问得比较细", "带老人来，老人想多了解些过去的事", "想拍照打卡，顺便了解来历"])
-ALL_TOPICS = list(TOPICS) + ["mixed", "culture"]
+ALL_TOPICS = list(TOPICS) + ["mixed", "mixed_over", "culture"]
 REF_CACHE = cs_synth.OUT_ROOT / "cs_refs_cache"
 
 LABELS = dict(is_free_flag="是否免费", ticket_adult_weekday_amt="成人票（平日）", ticket_adult_peak_amt="成人票（旺季）", ticket_adult_low_amt="成人票（淡季）",
@@ -199,7 +299,7 @@ def row_conflicts(row):
 def topic_facts(row, topic):
     """某个景区某个主题的资料 {字段: 文字}；必需字段全空 → None（这个景区不生成这个主题）。自相矛盾的字段不用。"""
     t = TOPICS[topic]
-    if all(_blank(row.get(c)) for c in t["need"]):
+    if t["need"] and all(_blank(row.get(c)) for c in t["need"]):  # need 为空 = 景区表本来就没有这类资料，靠 note 生成「引导型」对话
         return None
     if t.get("require") and fmt_value(t["require"][0], row.get(t["require"][0])) != t["require"][1]:
         return None
@@ -212,7 +312,7 @@ def topic_facts(row, topic):
         v = fmt_value(c, row.get(c))
         if v is not None:
             out[c] = v
-    if not out:
+    if not out and not t.get("note"):
         return None
     if t.get("note"):
         out[t["note"][0]] = t["note"][1]
@@ -225,8 +325,11 @@ MIX_TOPICS = [k for k, t in TOPICS.items() if not t.get("note")]  # 综合咨询
 def available(row, topics, ctx=None):
     """这个景区能生成哪些主题（综合咨询要有至少 2 个主题有资料；景点讲解每条讲解资料一个，记作 culture@<单元ID>）。"""
     have = [t for t in topics if t in TOPICS and topic_facts(row, t)]
-    if "mixed" in topics and len([t for t in MIX_TOPICS if topic_facts(row, t)]) >= 2:
+    n_mix = len([t for t in MIX_TOPICS if topic_facts(row, t)])
+    if "mixed" in topics and n_mix >= 2:
         have.append("mixed")
+    if "mixed_over" in topics and n_mix >= 4:  # 多意图超限：一条消息连问 4 件事
+        have.append("mixed_over")
     if "culture" in topics and ctx:
         have += [f"culture@{u['unit_id']}" for u in ctx["units"].get(row["_id"], [])]
     return have
@@ -336,10 +439,14 @@ def plan_job(row, topic, variant, ctx, seed):
         snap = max(filter(None, [_snap(row), cs_synth._parse_day(u.get("version"))]), default=None)
         out["session"] = cs_synth.plan_session(_seeded(seed, "plan", row["_id"], topic, variant), False, snap)
         return out  # 讲解类不用 RiSAWOZ / CrossWOZ（那些是推荐 / 查询类对话）
-    if topic == "mixed":
+    if topic in ("mixed", "mixed_over"):
         have = [t for t in MIX_TOPICS if topic_facts(row, t)]
-        parts = rnd.sample(have, min(len(have), rnd.choice([2, 2, 3])))
-        meta = dict(MIXED, name="综合咨询（" + "、".join(TOPICS[p]["name"] for p in parts) + "）")
+        if topic == "mixed":
+            parts = rnd.sample(have, min(len(have), rnd.choice([2, 2, 3])))
+            meta = dict(MIXED, name="综合咨询（" + "、".join(TOPICS[p]["name"] for p in parts) + "）")
+        else:
+            parts = rnd.sample(have, 4)
+            meta = dict(MIXED_OVER, name="综合咨询·超限（" + "、".join(TOPICS[p]["name"] for p in parts) + "）")
         facts = {}
         for p in parts:
             facts.update(topic_facts(row, p))
@@ -348,10 +455,11 @@ def plan_job(row, topic, variant, ctx, seed):
         parts, meta = [topic], TOPICS[topic]
         facts = topic_facts(row, topic)
         refs_intents = meta["refs"]
-    sit = rnd.choice(meta["situations"])
-    if isinstance(sit, tuple):  # 情境带具体意图（政策 / 办理类）
-        sit, intent = sit
-        meta = dict(meta, intent=intent)
+    sits = [x for x in meta["situations"] if not isinstance(x, dict) or not x.get("when") or x["when"](row)]
+    sit = rnd.choice(sits)
+    if isinstance(sit, dict):  # 情境带意图分类（一级 / 二级），政策 / 办理类还带具体的原始意图
+        meta = dict(meta, intent=sit.get("intent") or meta["intent"])
+        sit = sit["text"]
     order = bool(meta.get("order")) or rnd.random() < meta.get("order_rate", 0)
     tickets = [n for c, n in (("ticket_adult_weekday_amt", "成人票"), ("ticket_adult_peak_amt", "成人票"), ("ticket_preferential_amt", "优惠票"),
                               ("ticket_combo_amt", "联票 / 套票")) if c in facts] or ["门票"]
@@ -386,9 +494,8 @@ def build_prompt(row, plan):
     else:
         head, facts_hd, extra, rule8 = f"本次主题：{plan['meta']['name']}（游客意图：{plan['meta']['intent']}）", "【景区资料】（来自景区基础数据表，客服回答只能用这里的信息）", "", ""
     rule9 = ""
-    if plan["meta"].get("note"):
-        rule9 = ("\n9. 资料里没有具体的退改 / 实名 / 包含范围规则：客服不能自己说能不能退、退多少、几天内、要不要实名，只能说以购票页面（订单详情）里的说明为准，"
-                 "或帮游客提交申请 / 转人工核实。" + ("办理类要先核对订单号、票种、张数、日期，再说明下一步。" if plan["meta"].get("order") else ""))
+    if plan["meta"].get("rule"):  # 资料里「未收录」的主题、投诉、无业务意图、多意图超限各有一条专门的要求
+        rule9 = "\n9. " + plan["meta"]["rule"] + ("办理类要先核对订单号、票种、张数、日期，再说明下一步。" if plan["meta"].get("order") else "")
     return f"""你在做「景区在线客服对话」训练数据。请为「{name}」（{place}）生成一通在线客服会话。
 
 渠道：{plan['channel']}
@@ -471,7 +578,8 @@ def assemble(row, plan, variant, js, cfg, table):
                          facts={LABELS.get(k, k): v for k, v in plan["facts"].items()},
                          style_refs=[dict(dialogue_id=s["id"], dataset=s.get("dataset"), attraction_name=s["attraction_name"] or None,
                                           intent_type=s["intent"]) for s in plan["refs"]],
-                         situation=plan["situation"], variant=variant, model=cfg.get("ai_model"), prompt_version=PROMPT_VERSION,
+                         situation=plan["situation"], intent_class=classify_plan(plan["topic"], plan["situation"], meta["name"], plan["parts"]),
+                         variant=variant, model=cfg.get("ai_model"), prompt_version=PROMPT_VERSION,
                          generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), is_resolved=sp["resolved"],
                          needs_review=bool(flags), check_flags=sorted(set(flags)), session_plan=cs_synth.plan_meta(sp, js.get("coref")),
                          fact_conflicts_excluded=row_conflicts(row) or None)
@@ -483,6 +591,23 @@ def assemble(row, plan, variant, js, cfg, table):
                                             sources=u["sources"]),
                              example_questions=plan.get("red_q") or [])
     return rec
+
+
+def classify_plan(topic, situation, topic_name=None, parts=None):
+    """主题 + 情境 → 意图分类（一级 / 二级，多意图逐个列出）。生成时写进 source.intent_class；之前生成的数据也按这个补出来。"""
+    topic = (topic or "").split("@")[0]
+    if topic == "culture":
+        return cs_intents.make([("游玩咨询", "景点讲解")])
+    if topic in ("mixed", "mixed_over"):
+        if parts is None:  # 老数据：从「综合咨询（门票价格、开放时间）」里认出各个主题
+            names = re.sub(r"^[^（]*（|）$", "", topic_name or "").split("、")
+            parts = [k for n in names for k, t in TOPICS.items() if t["name"] == n]
+        return cs_intents.make([TOPICS[p]["cat"] for p in parts if p in TOPICS])  # 4 个及以上 → 多意图超限，items 只留前 3 个
+    t = TOPICS.get(topic)
+    if not t:
+        return cs_intents.make([])
+    hit = next((x for x in t["situations"] if isinstance(x, dict) and x["text"] == situation), None)
+    return cs_intents.make([(hit["l1"], hit["l2"]) if hit else t["cat"]])
 
 
 # ---------------------------------------------------------------- 预估 / 运行
@@ -508,11 +633,12 @@ def preview(args, log=print):
         have = [t for t in available(r, topics, ctx) if not t.startswith("culture@")]
         if len(have) >= 3:
             sample = dict(scenic_id=r["_id"], scenic_name=r["_name"], city=r["_city"],
-                          topics={TOPICS[t]["name"]: {LABELS.get(k, k): x for k, x in topic_facts(r, t).items()} for t in have if t != "mixed"})
+                          topics={TOPICS[t]["name"]: {LABELS.get(k, k): x for k, x in topic_facts(r, t).items()} for t in have if t in TOPICS})
             break
     lim = int(getattr(args, "limit", 0) or 0)
     conflicts = [r for r in rows if row_conflicts(r)]
-    names = dict({k: x["name"] for k, x in TOPICS.items()}, mixed=MIXED["name"], culture="景点讲解（讲解资料条数）")
+    names = dict({k: x["name"] for k, x in TOPICS.items()}, mixed=MIXED["name"], mixed_over=MIXED_OVER["name"] + "（一条消息连问 4 件事）",
+                 culture="景点讲解（讲解资料条数）")
     return dict(mode="expand", scenics=len(rows), by_topic=[dict(topic=t, name=names[t], scenics=per[t]) for t in topics],
                 pairs=pairs, variants=v, total=total, this_run=min(total, lim) if lim else total, sample=sample, sources=ctx["stats"],
                 conflict_scenics=len(conflicts), conflict_examples=[dict(scenic_id=r["_id"], scenic_name=r["_name"], **c) for r in conflicts[:20] for c in row_conflicts(r)][:20])
@@ -580,7 +706,8 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     fm = f_map.open("a", encoding="utf-8-sig" if new_map else "utf-8", newline="") if files else open(os.devnull, "w")
     mw = csv.writer(fm)
     if new_map and files:
-        mw.writerow(["session_id", "scenic_id", "scenic_name", "topic", "variant", "style_ref_ids", "turns", "needs_review", "check_flags", "model", "generated_at"])
+        mw.writerow(["session_id", "scenic_id", "scenic_name", "topic", "variant", "style_ref_ids", "turns", "needs_review", "check_flags", "model", "generated_at",
+                     "intent_level1", "intent_level2", "intent_items"])
     conn = None
     if args.mysql:
         cs_synth.mysql_check()
@@ -666,7 +793,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             g = rec["source"]
             mw.writerow([rec["session_id"], rec["scenic_id"], rec["scenic_name"], g["topic_name"], v, ",".join(x["dialogue_id"] for x in g["style_refs"]),
-                         len(rec["turns"]), int(g["needs_review"]), "；".join(g["check_flags"]), g["model"], g["generated_at"]])
+                         len(rec["turns"]), int(g["needs_review"]), "；".join(g["check_flags"]), g["model"], g["generated_at"], *cs_synth._ic_cols(g)])
             fm.flush()
         if kind == "ok":
             g = rec["source"]

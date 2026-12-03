@@ -46,6 +46,7 @@ from pathlib import Path
 
 from workbench.core import llm
 from workbench.repositories import watermark
+from workbench.services.synth import cs_intents
 from workbench.config import settings
 
 DATA_DIR = settings.path("data_dir")  # 仓库里带的数据（客服对话包、景区表、讲解包、RedAttractionQA、对话数据集提取）；不填资料目录时用它
@@ -207,6 +208,7 @@ def assemble(src, scenic, variant, js, cfg, rnd, plan=None):
                          source_url=src["url"], variant=variant, generate_method="llm_rewrite", model=cfg.get("ai_model"),
                          prompt_version=PROMPT_VERSION, generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                          is_resolved=(plan["resolved"] if plan else bool(js.get("is_resolved"))), needs_review=bool(flags), check_flags=flags)
+    rec["source"]["intent_class"] = cs_intents.classify(rec["source"])  # 一级 / 二级意图分类（由原始意图 intent_type 对过来，认不出的留空）
     if plan:
         rec["source"]["session_plan"] = plan_meta(plan, js.get("coref"))
     return rec
@@ -629,12 +631,19 @@ def _fmt_dt(v):
     return v.strftime("%Y-%m-%d %H:%M:%S") if hasattr(v, "strftime") else (str(v) if v is not None else None)
 
 
+def _ic_cols(g):
+    c = cs_intents.classify(g)
+    return [c.get("level1") or "", c.get("level2") or "", cs_intents.items_text(c)]
+
+
 def session_record(r, ts):
     """会话表一行 + 这个会话的轮次行 → 目标格式（和生成时的 JSON 一样，带 source）。导出和「数据查看」共用。"""
     try:
         g = json.loads(r["source"] or "{}")
     except ValueError:
         g = {"raw": r["source"]}
+    if isinstance(g, dict) and "raw" not in g:
+        g.setdefault("intent_class", cs_intents.classify(g))  # 之前生成的数据没有这个字段，按主题 / 情境 / 原始意图补上
     return dict(session_id=r["session_id"], channel=r["channel"], visitor_id=r["visitor_id"], scenic_id=r["scenic_id"],
                 scenic_name=r["scenic_name"], start_time=_fmt_dt(r["start_time"]), related_order_id=r["related_order_id"],
                 turns=[{k: v for k, v in dict(turn=t["turn_no"], role=t["role"], msg_type=t["msg_type"], text=t["msg_text"],
@@ -652,7 +661,7 @@ def export_iter(f, fmt="jsonl", batch=500):
     limit = int(f.get("limit") or 0)
     head = dict(csv_sessions=["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "end_type",
                               "satisfaction_score", "session_duration_sec", "turn_cnt", "travel_date", "generate_method", "intent_type", "topic_name",
-                              "needs_review", "check_flags", "source"],
+                              "intent_level1", "intent_level2", "intent_items", "needs_review", "check_flags", "source"],
                 csv_turns=["session_id", "turn_no", "role", "msg_type", "msg_text", "agent_id", "msg_ts", "travel_date", "source"])
 
     def csv_line(row):
@@ -680,9 +689,11 @@ def export_iter(f, fmt="jsonl", batch=500):
                             g = json.loads(r["source"] or "{}")
                         except ValueError:
                             g = {}
+                        ic = cs_intents.classify(g) if isinstance(g, dict) else {}
                         out.append(csv_line([r["session_id"], r["channel"], r["visitor_id"], r["scenic_id"], r["scenic_name"], _fmt_dt(r["start_time"]),
                                              r["related_order_id"], r["end_type"], r["satisfaction_score"], r["session_duration_sec"], r["turn_cnt"],
                                              r["travel_date"], g.get("generate_method"), g.get("intent_type"), g.get("topic_name"),
+                                             ic.get("level1"), ic.get("level2"), cs_intents.items_text(ic),
                                              int(bool(g.get("needs_review"))), "；".join(g.get("check_flags") or []), r["source"]]))
                     yield "".join(out)
                     continue
@@ -962,7 +973,8 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     mw = csv.writer(fm)
     if new_map and files:
         mw.writerow(["session_id", "source_dialogue_id", "variant", "scenic_id", "scenic_name", "source_attraction_id", "source_attraction_name",
-                     "intent_type", "scene_type", "turns", "needs_review", "check_flags", "model", "generated_at"])
+                     "intent_type", "scene_type", "turns", "needs_review", "check_flags", "model", "generated_at",
+                     "intent_level1", "intent_level2", "intent_items"])
     sql = None
     run_id = watermark.new_run_id()
     if args.mysql:
@@ -1054,7 +1066,8 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     g = rec["source"]
                     mw.writerow([rec["session_id"], s["id"], v, rec["scenic_id"] or "", rec["scenic_name"], s["attraction_id"], s["attraction_name"],
-                                 s["intent"], s["scene"], len(rec["turns"]), int(g["needs_review"]), "；".join(g["check_flags"]), g["model"], g["generated_at"]])
+                                 s["intent"], s["scene"], len(rec["turns"]), int(g["needs_review"]), "；".join(g["check_flags"]), g["model"], g["generated_at"],
+                                 *_ic_cols(g)])
                     fm.flush()
                 if kind == "ok":
                     g = rec["source"]

@@ -136,12 +136,12 @@
 | 标注交付 L1 JSONL | `session_id channel visitor_id scenic_id scenic_name start_time related_order_id turns session_duration_sec`（不含答案 / 标签，给标注员） |
 | 溯源 sidecar JSONL | `session_id end_type satisfaction_score source`（和 L1 用 `session_id` 关联） |
 | 完整 JSONL / JSON | L1 + `end_type satisfaction_score source` |
-| 会话表 CSV | 会话表各列 + `generate_method intent_type topic_name needs_review check_flags source` |
+| 会话表 CSV | 会话表各列 + `generate_method intent_type topic_name intent_level1 intent_level2 intent_items needs_review check_flags source` |
 | 轮次表 CSV | `session_id turn_no role msg_type msg_text agent_id msg_ts travel_date source` |
 
 #### 客服对话按主题 / 意图统计
 
-「数据查看」里「方式 / 主题」那一列是**生成主题**：`source.topic_name`，没有时用 `source.intent_type`。它不是 T2 标注意图。L1 会话按规则不带标签，T2 意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖）要等 CS 标注时才产出。下面的 SQL 需要 MySQL 8（用到窗口函数和 JSON 函数）。`source` 每轮都带，统计会话只取第 1 轮。
+「数据查看」里「方式 / 主题」那一列是**生成主题**：`source.topic_name`，没有时用 `source.intent_type`；「意图分类」那一列是**一级 / 二级意图**：`source.intent_class`（见下面的意图分类表）。两者都不是 T2 标注意图。L1 会话按规则不带标签，T2 意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖）要等 CS 标注时才产出。下面的 SQL 需要 MySQL 8（用到窗口函数和 JSON 函数）。`source` 每轮都带，统计会话只取第 1 轮。
 
 ① 按生成主题统计：
 
@@ -173,14 +173,14 @@ GROUP BY 1, 2, 3
 ORDER BY 1, 会话数 DESC;
 ```
 
-③ 综合咨询由哪些主题组合而成：
+③ 多意图复合 / 超限由哪些主题组合而成：
 
 ```sql
 SELECT JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic_name')) AS 组合, COUNT(*) AS 会话数
 FROM dwd_cus_cs_session_di s
 JOIN dwd_cus_cs_session_turn_di t
   ON t.session_id = s.session_id AND t.travel_date = s.travel_date AND t.turn_no = 1
-WHERE JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic')) = 'mixed'
+WHERE JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic')) IN ('mixed', 'mixed_over')
 GROUP BY 1
 ORDER BY 会话数 DESC;
 ```
@@ -201,6 +201,7 @@ SELECT CASE JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic'))
          WHEN 'plan'     THEN '未覆盖'
          WHEN 'culture'  THEN '未覆盖'
          WHEN 'mixed'    THEN '多意图（2~3 个，见 ③）'
+         WHEN 'mixed_over' THEN '多意图（超限，丢弃第 4 个）'
          ELSE CONCAT('改写：', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.intent_type')), '未知'))
        END                                              AS 预估意图族,
        COUNT(*)                                         AS 会话数,
@@ -212,22 +213,104 @@ GROUP BY 1
 ORDER BY 会话数 DESC;
 ```
 
-主题对照（`services/synth/cs_expand.py` 的 `TOPICS`）：
+主题对照（`services/synth/cs_expand.py` 的 `TOPICS`）。带 * 的主题景区表里没有对应资料，生成的是**引导型**对话：资料写明「未收录」，客服只引导到现场公告 / 导览图或转人工，不编时间、价格、位置；客户给了园内数据再接进来：
 
-| topic | 页面显示 | 原始意图 intent_type | 预估 T2 意图族 |
+| topic | 页面显示 | 一级 / 二级（按情境） | 预估 T2 意图族 |
 |---|---|---|---|
-| ticket | 门票价格 | 门票价格 | 收费 |
-| booking | 预约购票 | 预约购票 | 政策（要不要约、提前几天） |
-| hours | 开放时间 | 开放时间 | 状态 |
-| traffic | 交通停车 | 交通 | 导览（在哪、怎么走）；问能否停车为状态 |
-| plan | 游玩建议 | 游玩建议 | 未覆盖 |
-| contact | 咨询投诉电话 | 其他 | 状态 |
-| guide | 讲解服务 | 游玩建议 | 状态；问讲解价格为收费 |
-| intro | 景区介绍 | 游玩建议 | 状态 |
-| policy | 票务政策（退改 / 实名 / 包含范围 / 优惠证件） | 退改规则 / 实名制 / 门票包含范围 / 优惠政策 | 政策 |
-| transact | 订单办理（退票 / 改期 / 查订单） | 退票办理 / 改期办理 / 改签办理 / 订单查询 / 订单异常 | 办理；订单查询为状态 |
-| mixed | 综合咨询（所含主题） | 其他 | 多意图 |
-| culture | 景点讲解（讲解资料标题） | 游玩建议 | 未覆盖 |
+| ticket | 门票价格 | 票务政策 / 门票包含范围、价格咨询 / 门票价格、价格咨询 / 优惠价格、价格咨询 / 联票套票 | 收费 |
+| booking | 预约购票 | 票务政策 / 预约规则 | 政策（要不要约、提前几天） |
+| hours | 开放时间 | 设施状态 / 景区开放时间、设施状态 / 临时调整 | 状态 |
+| traffic | 交通停车 | 导览路径 / 到达景区、服务设施 / 停车 | 导览（在哪、怎么走）；问能否停车为状态 |
+| plan | 游玩建议 | 游玩咨询 / 游玩建议 | 未覆盖 |
+| contact | 咨询投诉电话 | 服务设施 / 咨询电话 | 状态 |
+| guide | 讲解服务 | 服务设施 / 讲解服务 | 状态；问讲解价格为收费 |
+| intro | 景区介绍 | 游玩咨询 / 景区介绍 | 状态 |
+| policy | 票务政策（退改 / 实名 / 包含范围 / 优惠证件 / 入园规则） | 票务政策 / 退改签规则、票务政策 / 实名制、票务政策 / 门票包含范围、票务政策 / 优惠凭证、票务政策 / 入园规则 | 政策 |
+| transact | 订单办理（退票 / 改期 / 查订单 / 开发票） | 票务办理 / 退票、票务办理 / 改期、票务办理 / 改签、票务办理 / 开发票、票务办理 / 订单查询、票务办理 / 订单异常 | 办理；订单查询为状态 |
+| inpark_transport | 园内交通（摆渡车 / 观光车 / 索道 / 游船）* | 园内交通 / 摆渡车、园内交通 / 观光车、园内交通 / 索道、园内交通 / 游船 | 收费 / 状态 / 导览 |
+| facility_item | 设施项目（介绍 / 收费 / 身高年龄限制 / 适合人群）* | 设施项目 / 项目介绍、设施项目 / 是否收费、设施项目 / 身高年龄限制、设施项目 / 适合人群 | 状态 / 收费 / 政策 |
+| facility_status | 设施状态（是否开放 / 排队 / 维修）* | 设施状态 / 是否开放、设施状态 / 排队时长、设施状态 / 维修停运 | 状态 |
+| inpark_guide | 园内导览（位置 / 路线 / 出入口）* | 导览路径 / 位置、导览路径 / 路线、导览路径 / 出入口 | 导览 |
+| service | 服务设施（厕所 / 寄存 / 母婴室 / 餐厅）* | 服务设施 / 厕所、服务设施 / 寄存、服务设施 / 母婴室、服务设施 / 餐厅 | 状态 / 导览 |
+| complaint | 投诉建议 | 投诉建议 / 投诉、投诉建议 / 建议 | 未覆盖（投诉建议） |
+| no_intent | 无业务意图（纯情绪 / 催单 / 辱骂 / 闲聊） | 无业务意图 / 纯情绪、无业务意图 / 催单、无业务意图 / 辱骂、无业务意图 / 闲聊 | 无业务意图（不进意图训练集） |
+| mixed | 多意图复合（所含主题） | 多意图复合 / 2 个诉求、3 个诉求（items 逐个列出） | 多意图 |
+| mixed_over | 多意图超限（一句问 4 件事） | 多意图复合 / 多意图超限（items 只留前 3 个） | 多意图，超限丢弃第 4 个 |
+| culture | 景点讲解（讲解资料标题） | 游玩咨询 / 景点讲解 | 未覆盖 |
+
+#### 客服对话意图分类（一级 / 二级 / 三级）
+
+码表在 `services/synth/cs_intents.py`（`TAXONOMY`），生成数据（`source.intent_class`）、导出 CSV（`intent_level1 / intent_level2 / intent_items`）、「数据查看」和 CS 标注（`output.intents[].category / subcategory`、`output.intent_class`）共用这一张表。新生成的会话在 `source.intent_class` 里直接带分类；之前生成的老数据没有这个字段，导出和「数据查看」按主题 / 情境 / 原始意图现推（改写模式认不出的原始意图留空，交给标注）。
+
+`intent_class` 的形状：`{"level1": "多意图复合", "level2": "2 个诉求", "items": [{"level1": "价格咨询", "level2": "门票价格"}, {"level1": "服务设施", "level2": "停车"}]}`；单意图时 `level1 / level2` 就是这个诉求的分类，`items` 只有一个。
+
+| 一级分类 | 二级分类 | 三级（问法示例） | 景区表有资料 |
+|---|---|---|---|
+| 票务政策 | 退改签规则 | 能否退票 / 退票手续费 / 能否改期 / 改期手续费 / 退改时限 | 有 |
+| 票务政策 | 实名制 | 是否需要实名 / 需带什么证件 / 代他人购票 | 有 |
+| 票务政策 | 门票包含范围 | 是否含园内交通 / 是否含园中园 / 是否含演出、项目 | 有 |
+| 票务政策 | 优惠凭证 | 老人凭证 / 学生凭证 / 儿童身高年龄标准 / 军人、残疾人等免票凭证 | 有 |
+| 票务政策 | 预约规则 | 是否需要预约 / 可提前几天预约 / 免费景区是否需要预约 / 预约渠道 | 有 |
+| 票务政策 | 入园规则 | 携带规定 / 宠物入园 / 再次入园 | 有 |
+| 票务办理 | 退票 | 申请退票 / 部分退票 | 有 |
+| 票务办理 | 改期 | 修改游玩日期 | 有 |
+| 票务办理 | 改签 | 更换票种 / 修改人数 | 有 |
+| 票务办理 | 开发票 | 能否开发票 / 开票方式 / 发票抬头修改 | 有 |
+| 票务办理 | 订单查询 | 是否出票 / 订单状态 / 退款进度 | 有 |
+| 票务办理 | 订单异常 | 核销失败 / 订单无效 / 重复扣款 | 有 |
+| 价格咨询 | 门票价格 | 成人票价格 / 旺季淡季价格 / 网上与现场是否同价 | 有 |
+| 价格咨询 | 优惠价格 | 有没有优惠 / 学生票价格 / 儿童票价格 / 老人票价格 | 有 |
+| 价格咨询 | 联票套票 | 联票价格 / 套票价格 / 年卡价格 | 有 |
+| 园内交通 | 摆渡车 | 运营时间 / 票价 / 路线站点 / 上车点 | 无（引导型） |
+| 园内交通 | 观光车 | 运营时间 / 票价 / 路线站点 / 上车点 | 无（引导型） |
+| 园内交通 | 索道 | 运营时间 / 票价 / 上下站位置 / 单程或往返 | 无（引导型） |
+| 园内交通 | 游船 | 运营时间 / 票价 / 航线 / 码头位置 | 无（引导型） |
+| 设施项目 | 项目介绍 | 项目内容 / 时长 / 刺激程度 | 无（引导型） |
+| 设施项目 | 是否收费 | 是否需另外付费 / 项目价格 | 无（引导型） |
+| 设施项目 | 身高年龄限制 | 身高限制 / 年龄限制 / 体重、健康限制 | 无（引导型） |
+| 设施项目 | 适合人群 | 儿童能否玩 / 老人能否玩 / 孕妇能否玩 | 无（引导型） |
+| 设施状态 | 是否开放 | 项目今日是否开放 / 演出是否开演 | 无（引导型） |
+| 设施状态 | 排队时长 | 当前排队多久 / 人多不多 | 无（引导型） |
+| 设施状态 | 维修停运 | 是否维修 / 何时恢复 | 无（引导型） |
+| 设施状态 | 景区开放时间 | 开门时间 / 关门时间 / 最晚入园时间 | 有 |
+| 设施状态 | 临时调整 | 恶劣天气是否开放 / 节假日是否调整时间 | 有 |
+| 导览路径 | 位置 | 景点在哪 / 游客中心在哪 | 无（引导型） |
+| 导览路径 | 路线 | 从 A 到 B 怎么走 / 推荐游览路线 | 无（引导型） |
+| 导览路径 | 出入口 | 几号门进 / 哪个门离停车场近 / 出口在哪 | 无（引导型） |
+| 导览路径 | 到达景区 | 景区地址 / 自驾导航 / 打车地址 / 公共交通 | 有 |
+| 服务设施 | 厕所 | 有没有 / 在哪 | 无（引导型） |
+| 服务设施 | 停车 | 有没有停车场 / 车位数量 / 停车费 | 有 |
+| 服务设施 | 寄存 | 有没有寄存 / 在哪 / 是否收费 | 无（引导型） |
+| 服务设施 | 母婴室 | 有没有 / 在哪 | 无（引导型） |
+| 服务设施 | 餐厅 | 有没有 / 在哪 / 营业时间 | 无（引导型） |
+| 服务设施 | 讲解服务 | 有没有人工讲解 / 外语讲解 / 讲解器租赁 | 有 |
+| 服务设施 | 咨询电话 | 咨询电话 / 投诉电话 / 运营单位 | 有 |
+| 游玩咨询 | 景区介绍 | 景区等级 / 面积 / 特色 / 景区类型 | 有 |
+| 游玩咨询 | 游玩建议 | 建议游玩时长 / 必看景点 / 最佳季节 / 带孩子或老人怎么玩 | 有 |
+| 游玩咨询 | 景点讲解 | 来历 / 历史故事 / 建筑特点 | 有 |
+| 多意图复合 | 2 个诉求 | 横跨上面各类，按原文顺序拆为意图 1、2 | 有 |
+| 多意图复合 | 3 个诉求 | 横跨上面各类，按原文顺序拆为意图 1、2、3 | 有 |
+| 多意图复合 | 多意图超限 | 超过 3 个诉求，保留前 3 个，其余丢弃 | 有 |
+| 投诉建议 | 投诉 | 服务态度 / 设施问题 / 人员问题 / 卫生问题 | 有 |
+| 投诉建议 | 建议 | 设施增设 / 服务改进 | 有 |
+| 无业务意图 | 纯情绪 | 抱怨、发泄，没有具体诉求 | 有 |
+| 无业务意图 | 催单 | 催促回复 | 有 |
+| 无业务意图 | 辱骂 | 辱骂客服或景区 | 有 |
+| 无业务意图 | 闲聊 | 天气、寒暄（按 T2 剔除，不进意图训练集） | 有 |
+
+⑤ 按一级 / 二级意图分类统计（只统计 `source` 里带 `intent_class` 的新数据；老数据用导出的会话表 CSV 的 `intent_level1 / intent_level2` 列）：
+
+```sql
+SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.intent_class.level1')), '（老数据，见导出 CSV）') AS 一级分类,
+       JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.intent_class.level2'))                            AS 二级分类,
+       COUNT(*)                                                                                AS 会话数,
+       ROUND(COUNT(*) * 100 / SUM(COUNT(*)) OVER (), 2)                                        AS 占比
+FROM dwd_cus_cs_session_di s
+JOIN dwd_cus_cs_session_turn_di t
+  ON t.session_id = s.session_id AND t.travel_date = s.travel_date AND t.turn_no = 1
+GROUP BY 1, 2
+ORDER BY 1, 会话数 DESC;
+```
 
 ### 3. 讲解内容评价 / 个性化讲解（同上入口；`GET /api/gd/export?task=eval|narr`）
 

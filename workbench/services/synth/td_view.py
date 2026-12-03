@@ -9,7 +9,7 @@
 """
 import json
 
-from workbench.services.synth import cs_synth
+from workbench.services.synth import cs_intents, cs_synth
 from workbench.core import db
 from workbench.services.synth import guide_synth
 
@@ -43,7 +43,12 @@ def _cs_light(r):
                 topic=g.get("topic_name") or g.get("intent_type"), variant=g.get("variant"), channel=r["channel"],
                 start_time=_dt(r["start_time"]), turns=r["turn_cnt"], end_type=r["end_type"], satisfaction=r["satisfaction_score"],
                 preview=_clip(r.get("first_msg")), needs_review=bool(g.get("needs_review")), flags=g.get("check_flags") or [],
-                generated_at=g.get("generated_at"), model=g.get("model"))
+                generated_at=g.get("generated_at"), model=g.get("model"), **_intent(g))
+
+
+def _intent(g):
+    c = cs_intents.classify(g)
+    return dict(intent_l1=c.get("level1"), intent_l2=c.get("level2"), intent_items=cs_intents.items_text(c))
 
 
 def _gd_light(task, r):

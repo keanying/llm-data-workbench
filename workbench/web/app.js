@@ -752,9 +752,16 @@
   // ------------------------------------------------------------ 客服数据（大模型改写原始客服问答 → 在线客服会话）
   const CS_INTENTS = ['门票', '门票价格', '预约', '预约购票', '开放时间', '交通', '游玩建议', '退改', '退改规则', '住宿', '餐饮', '其他'];
   const CS_TOPICS = [['ticket', '门票价格'], ['booking', '预约购票'], ['hours', '开放时间'], ['traffic', '交通停车'], ['plan', '游玩建议'],
-    ['contact', '咨询投诉电话'], ['guide', '讲解服务'], ['intro', '景区介绍'], ['policy', '票务政策（退改 / 实名 / 包含范围）'],
-    ['transact', '订单办理（退票 / 改期 / 查订单，带订单号）'], ['mixed', '综合咨询（随机 2～3 个主题）'],
+    ['contact', '咨询投诉电话'], ['guide', '讲解服务'], ['intro', '景区介绍'], ['policy', '票务政策（退改 / 实名 / 包含范围 / 优惠证件 / 入园规则）'],
+    ['transact', '订单办理（退票 / 改期 / 查订单 / 开发票，带订单号）'],
+    ['inpark_transport', '园内交通（摆渡车 / 观光车 / 索道 / 游船）*'], ['facility_item', '设施项目（介绍 / 收费 / 身高年龄限制）*'],
+    ['facility_status', '设施状态（是否开放 / 排队 / 维修）*'], ['inpark_guide', '园内导览（位置 / 路线 / 出入口）*'],
+    ['service', '服务设施（厕所 / 寄存 / 母婴室 / 餐厅）*'], ['complaint', '投诉建议'], ['no_intent', '无业务意图（纯情绪 / 催单 / 辱骂 / 闲聊）'],
+    ['mixed', '多意图复合（随机 2～3 个主题）'], ['mixed_over', '多意图超限（一句问 4 件事，保留前 3 个）'],
     ['culture', '景点讲解 / 历史文化（讲解包、RedAttractionQA）']].map(([value, label]) => ({ value, label }));
+  // 意图分类（一级 / 二级，多意图逐个列出诉求）；老数据由后端按主题 / 情境 / 原始意图补上
+  const csIntent = (c) => !c || !c.level1 ? '—' : html`<b>${c.level1}</b> / ${c.level2}${c.level1 === '多意图复合'
+    ? html`<div className="muted">${(c.items || []).map((x, i) => `意图 ${i + 1}：${x.level1} / ${x.level2}`).join('；')}</div>` : ''}`;
   const GD_KB = [['guide', '景区讲解包'], ['redqa', 'RedAttractionQA'], ['scenic', '景区表基础资料']].map(([value, label]) => ({ value, label }));
   const GD_MODE = { guide_eval: '讲解内容评价', guide_narr: '个性化讲解' };
   const CS_GRADES = ['5A', '4A', '3A', '2A', '1A'].map((x) => ({ value: x, label: x }));
@@ -1139,7 +1146,7 @@
               <${Checkbox} checked=${p.only_approved} onChange=${(e) => set('only_approved')(e.target.checked)}>只要已审核<//>
             <//>
             ${guide ? html`<${Field} label="知识来源"><${Select} value=${p.kb} onChange=${set('kb')} multiple placeholder="全部来源（讲解包、RedAttractionQA、景区表）" style=${{ flex: 1 }} optionList=${GD_KB} showClear /><//>`
-              : html`<${Field} label="主题"><${Select} value=${p.topics} onChange=${set('topics')} multiple maxTagCount=${3} placeholder="全部主题（11 类）" style=${{ flex: 1 }} optionList=${CS_TOPICS} showClear /><//>`}
+              : html`<${Field} label="主题"><${Select} value=${p.topics} onChange=${set('topics')} multiple maxTagCount=${3} placeholder=${`全部主题（${CS_TOPICS.length} 类，* 为景区表没有资料、客服只引导不编答案）`} style=${{ flex: 1 }} optionList=${CS_TOPICS} showClear /><//>`}
             <${Field} label="数量">
               <span className="lbl">${guide ? (p.mode === 'guide_eval' ? '每条知识（不同问题组合）' : '每条知识（不同游客）') : '每个景区每个主题'}</span><${InputNumber} hideButtons value=${p.variants} onChange=${set('variants')} min=${1} max=${guide ? 50 : 20} style=${{ width: 80 }} suffix="版" />
               <span className="lbl">本次最多</span><${InputNumber} hideButtons value=${p.limit} onChange=${set('limit')} min=${0} style=${{ width: 120 }} suffix="条" />
@@ -1607,6 +1614,7 @@
         <div className="kv sm td-src">
           <span>生成方式</span><div>${TD_METHOD[g.generate_method] || g.generate_method || '—'}${g.variant ? ` · 第 ${g.variant} 版` : ''}</div>
           <span>依据</span><div>${basis}</div>
+          <span>意图分类</span><div>${csIntent(g.intent_class)}</div>
           <span>模型</span><div>${g.model || '—'}${g.prompt_version ? html` <span className="muted">· 提示词 ${g.prompt_version}</span>` : ''}</div>
           <span>生成时间</span><div>${g.generated_at || '—'}</div>
         </div>
@@ -1643,6 +1651,8 @@
         scenicCol((r) => [shortCity(r.city), r.scenic_id].filter(Boolean).join(' · ')),
         { title: '方式 / 主题', dataIndex: 'topic', width: 150, render: (v, r) => html`<div className="cell-2"><div className="ell">${r.method_name} · ${v || '—'}</div>
           <div className="d">${r.variant ? `第 ${r.variant} 版 · ` : ''}${r.channel || ''}</div></div>` },
+        { title: '意图分类', dataIndex: 'intent_l1', width: 150, render: (v, r) => html`<div className="cell-2"><div className="ell">${v || '—'}${r.intent_l2 ? ` / ${r.intent_l2}` : ''}</div>
+          ${r.intent_items ? html`<div className="d ell" title=${r.intent_items}>${r.intent_items}</div>` : ''}</div>` },
         preview('游客首句'),
         { title: '消息', dataIndex: 'turns', width: 58, align: 'right', render: (v) => html`<span className="num">${v}</span>` },
         { title: '结束 / 满意度', dataIndex: 'end_type', width: 132, render: (v, r) => html`<div className="cell-2"><div className="ell sm">${v || '—'}</div><div className="d">${r.satisfaction != null ? `${r.satisfaction} 分` : '未评'}</div></div>` },

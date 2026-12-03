@@ -28,6 +28,7 @@ import json
 import re
 
 from workbench.config import ROOT
+from workbench.services.synth import cs_intents
 
 SCHEMA_VERSION = "ai-label/2.0"
 SCHEMA_FILE = ROOT / "docs" / "schema" / "ai_label.schema.json"
@@ -86,7 +87,7 @@ SFT_SYSTEM_TAIL = {
 }
 SFT_SYSTEM_TASK = {
     "IMG": "任务：景点图像识别。从 3 个候选景区中选出图中景点：至少 2 个带 bbox 的可验证视觉特征，选中 1 个，逐个点名排除另外 2 个并给出图中依据；局部特写、逆光等画面条件如实写进推理。",
-    "CS": "任务：智能客服对话标注。游客发的图片 / 语音、客服发的卡片先感知，再和文字里的指代（这个、那张）对上；识别诉求意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖），同一对象同一诉求不拆，最多 3 个；槽位用英文 key，取不到就不写；回复只用对话里有依据的内容。",
+    "CS": "任务：智能客服对话标注。游客发的图片 / 语音、客服发的卡片先感知，再和文字里的指代（这个、那张）对上；识别诉求意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖），同一对象同一诉求不拆，最多 3 个；每个诉求按业务对象记一级 / 二级分类（如 价格咨询 / 门票价格），整段记 intent_class（多个诉求记多意图复合，无诉求记无业务意图）；槽位用英文 key，取不到就不写；回复只用对话里有依据的内容。",
     "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；判错的点按严重度（高 / 中 / 低）记，评分按口径：5 无问题、4 只有低级、3 有中级、2 有 1 处高级、1 有 ≥2 处高级或违规；评语固定三段。",
     "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；实体按通用实体标签表（8 大类 / 29 子类）归一，一个实体的一个评价点一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
     "NAR": "任务：个性化讲解。风格由画像推出（出游客群优先），只用知识库里的内容，宁可讲得薄、不可讲得假；不超过字数上限。",
@@ -201,6 +202,28 @@ def _quote_ok(val, quote):
     if isinstance(val, list) and all(isinstance(x, str) for x in val):
         return quote in val or all(q in val for q in quote.split("、"))
     return True
+
+
+def _cs_problems(out):
+    """CS 意图分类：每个诉求的二级要属于一级；整段的 intent_class 要和诉求个数、无业务意图、超限对得上（码表 cs_intents.TAXONOMY）。"""
+    problems, intents = [], out.get("intents") or []
+    for i, x in enumerate(intents):
+        if x.get("category") in (cs_intents.MULTI, cs_intents.NO_INTENT) or not cs_intents.valid(x.get("category"), x.get("subcategory")):
+            problems.append(f"CS intents[{i}] 二级「{x.get('subcategory')}」不属于一级「{x.get('category')}」（意图分类表）")
+    c = out.get("intent_class") or {}
+    if out.get("no_business_intent"):
+        want = None if intents else cs_intents.NO_INTENT
+        if intents:
+            problems.append("CS no_business_intent 为 true 时 intents 应为空")
+        elif c.get("level1") != want or not cs_intents.valid(want, c.get("level2")):
+            problems.append("CS 无业务诉求的会话 intent_class 应为 无业务意图 / 纯情绪·催单·辱骂·闲聊")
+        return problems
+    exp = cs_intents.make([(x.get("category"), x.get("subcategory")) for x in intents])
+    if out.get("over_limit"):
+        exp = dict(level1=cs_intents.MULTI, level2="多意图超限")
+    if intents and (c.get("level1"), c.get("level2")) != (exp.get("level1"), exp.get("level2")):
+        problems.append(f"CS intent_class 应为 {exp.get('level1')} / {exp.get('level2')}（按 intents 的个数和分类），现在是 {c.get('level1')} / {c.get('level2')}")
+    return problems
 
 
 def validate(std):
@@ -323,6 +346,8 @@ def validate(std):
             problems.append(f"GE 评分应为 {exp}（按严重度口径），现在是 {out.get('score')}")
         if out.get("refused") and out.get("score") is not None:
             problems.append("GE 拒答时 score 应为 null")
+    if task == "CS":
+        problems += _cs_problems(out)
     if task == "REC":
         problems += _rec_problems(raw, out)
     if task == "PRI":
