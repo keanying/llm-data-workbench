@@ -109,6 +109,8 @@ cd llm-data-workbench
 说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（8 条，含图片 / 语音 / 录音转写 / 卡片）在
 `docs/样例/标准JSON_五个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。字段手册 `docs/样例/字段手册.html`（浏览器打开即可）用 `python docs/样例/build_field_viewer.py` 重新生成。
 
+**七个数据集的标注样例说明**（给标注 / 业务同学看的版本）：`docs/样例/七个数据集_标注样例说明.html`，每个数据集按「要求 → 输入（字段解释）→ 思维链（逐步怎么写）→ 输出（字段、码表、本例结果）」讲，含 IMG、CS、GE、NAR、SEN、票务组合推荐（REC）、动态定价（PRI）；用 `python docs/样例/build_dataset_guide.py` 重新生成。
+
 ## 项目结构
 
 ```
