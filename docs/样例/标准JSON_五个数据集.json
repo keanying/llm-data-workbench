@@ -1,46 +1,244 @@
 [
   {
-    "schema": "ai-label/1.0",
+    "schema": "ai-label/2.0",
     "sample_id": "imgl_PFTSCE01001756_2565650886173364356_v1",
     "task": "IMG",
     "task_name": "景点图像识别",
-    "input": {
+    "modalities": [
+      "image",
+      "text"
+    ],
+    "raw": {
+      "record_id": "img_PFTSCE01001756_2565650886173364356",
+      "poi_id": 75599,
+      "poi_name": "天坛公园",
+      "scenic_id": "PFTSCE01001756",
+      "scenic_name": "天坛公园",
       "image_url": "https://dimg04.c-ctrip.com/images/1mh6c12000h7w8zjk3C96_W_640_10000.jpg?proc=autoorient",
+      "lon": null,
+      "lat": null,
+      "province": "北京市",
+      "city": "北京市",
+      "district": "东城区",
+      "total_count": null,
+      "review_id": 199772665,
+      "image_id": 2565650886173364356,
+      "width": 1736,
+      "height": 2312,
+      "collect_time": null,
+      "data_source": "OTA-图片爬取",
+      "is_modified": 0
+    },
+    "raw_hidden": [
+      "record_id",
+      "poi_id",
+      "poi_name",
+      "scenic_id",
+      "scenic_name",
+      "lon",
+      "lat",
+      "province",
+      "city",
+      "district",
+      "total_count",
+      "review_id"
+    ],
+    "prelabel": {
       "candidates": [
         {
           "no": "A",
+          "scenic_id": "PFTSCE01001756",
           "name": "天坛公园",
-          "region": "北京市"
+          "region": "北京市",
+          "main_type": "历史文化",
+          "sub_type": "古代祭祀建筑群型",
+          "core": "祈年殿",
+          "desc": null
         },
         {
           "no": "B",
+          "scenic_id": "PFTSCX00001462",
           "name": "美岱召旅游区",
-          "region": "内蒙古自治区包头市"
+          "region": "内蒙古自治区包头市",
+          "main_type": "历史文化",
+          "sub_type": "古建筑宗教型",
+          "core": "大雄宝殿、琉璃殿",
+          "desc": null
         },
         {
           "no": "C",
+          "scenic_id": "PFTSCB01005301",
           "name": "滨州魏氏庄园景区",
-          "region": "山东省滨州市"
+          "region": "山东省滨州市",
+          "main_type": "历史文化",
+          "sub_type": "古建筑民居型",
+          "core": "明清四合院、城垣",
+          "desc": null
         }
       ]
     },
+    "media": [
+      {
+        "id": "img1",
+        "type": "image",
+        "role": "待识别图片（游客点评图）",
+        "url_path": "image_url",
+        "text_path": null,
+        "width": 1736,
+        "height": 2312
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "img1",
+        "aspect": "主体形态",
+        "desc": "圆形平面的殿宇，屋顶为攒尖顶，自下而上逐层收小",
+        "region": {
+          "bbox": [
+            110,
+            50,
+            945,
+            640
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "img1",
+        "aspect": "层数",
+        "desc": "屋檐共三重，上下两层檐之间是一圈带彩画的檐墙",
+        "region": {
+          "bbox": [
+            110,
+            105,
+            945,
+            545
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p3",
+        "media": "img1",
+        "aspect": "顶部造型",
+        "desc": "最上层檐顶端为金色圆球形宝顶",
+        "region": {
+          "bbox": [
+            520,
+            48,
+            580,
+            105
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p4",
+        "media": "img1",
+        "aspect": "颜色",
+        "desc": "屋面为深蓝色琉璃瓦，檐下梁枋饰青绿彩画，底层为朱红门窗",
+        "region": {
+          "bbox": [
+            110,
+            105,
+            945,
+            640
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p5",
+        "media": "img1",
+        "aspect": "材质结构",
+        "desc": "殿身坐落在多层白色石质台基上，四周白色石栏杆，正中有台阶",
+        "region": {
+          "bbox": [
+            0,
+            630,
+            1000,
+            820
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p6",
+        "media": "img1",
+        "aspect": "文字标识",
+        "desc": "二层檐下悬一块蓝底金框竖匾，字迹太小看不清",
+        "region": {
+          "bbox": [
+            460,
+            225,
+            575,
+            330
+          ]
+        },
+        "clarity": "模糊"
+      },
+      {
+        "id": "p7",
+        "media": "img1",
+        "aspect": "参照物",
+        "desc": "右下角有一座朱红色小型亭状建筑",
+        "region": {
+          "bbox": [
+            830,
+            770,
+            955,
+            890
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p8",
+        "media": "img1",
+        "aspect": "人流",
+        "desc": "台基、台阶和前景游客密集，没有遮挡殿身",
+        "region": {
+          "bbox": [
+            0,
+            620,
+            1000,
+            1000
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p9",
+        "media": "img1",
+        "aspect": "环境光线",
+        "desc": "晴天，天空湛蓝，低角度暖光从左侧照来，主体轮廓清晰",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      }
+    ],
     "reasoning": {
       "steps": [
         {
           "no": 1,
           "stage": "观察",
           "title": "主体形态与环境光线",
-          "content": "圆形平面殿宇，三重檐攒尖顶逐层收小，顶端金色圆球宝顶，二层檐下悬蓝底金框竖匾。 晴天蓝天，低角度暖光从左侧照来，台基和人群偏金黄；前景游客多，但没有遮挡主体轮廓。",
+          "content": "整图主体是一座圆形平面、逐层收小的攒尖顶殿宇（p1）；晴天左侧低角度暖光，轮廓清晰（p9）；前景游客多但没挡住殿身（p8），画面可用于识别。",
           "evidence": [
             {
-              "type": "input",
-              "ref": "image",
-              "quote": "圆形平面的殿宇，屋顶为攒尖顶，自下而上逐层收小"
+              "type": "perception",
+              "ref": "p1"
             },
             {
-              "type": "input",
-              "ref": "image",
-              "quote": "晴天，天空湛蓝，低角度暖光从左侧照来，主体轮廓清晰"
+              "type": "perception",
+              "ref": "p9"
+            },
+            {
+              "type": "perception",
+              "ref": "p8"
             }
           ]
         },
@@ -48,37 +246,31 @@
           "no": 2,
           "stage": "提取",
           "title": "可验证视觉特征",
-          "content": "屋面深蓝色琉璃瓦，檐下青绿彩画，底层朱红门窗；殿身立在多层汉白玉台基上，四周白石栏杆，正中有台阶。",
+          "content": "可验证特征 5 个：三重檐（p2）、金色圆球宝顶（p3）、深蓝琉璃瓦配青绿彩画和朱红门窗（p4）、多层白色石质台基与栏杆（p5）、右下角朱红小亭（p7）。竖匾字迹看不清（p6），不作依据。",
           "evidence": [
             {
-              "type": "input",
-              "ref": "image",
-              "quote": "层数：三重檐"
+              "type": "perception",
+              "ref": "p2"
             },
             {
-              "type": "input",
-              "ref": "image",
-              "quote": "顶部造型：最上层檐顶端为金色圆球形宝顶"
+              "type": "perception",
+              "ref": "p3"
             },
             {
-              "type": "input",
-              "ref": "image",
-              "quote": "颜色：屋面为深蓝色琉璃瓦，檐下梁枋饰青绿彩画，底层为朱红门窗"
+              "type": "perception",
+              "ref": "p4"
             },
             {
-              "type": "input",
-              "ref": "image",
-              "quote": "材质结构：殿身坐落在多层汉白玉台基上，四周白色石栏杆，正中有中轴台阶"
+              "type": "perception",
+              "ref": "p5"
             },
             {
-              "type": "input",
-              "ref": "image",
-              "quote": "文字标识：二层檐下悬一块蓝底金框竖匾，字迹较小，未作为判断依据"
+              "type": "perception",
+              "ref": "p7"
             },
             {
-              "type": "input",
-              "ref": "image",
-              "quote": "参照物：右下角有一座朱红色小型亭状建筑，台基上下游客密集"
+              "type": "perception",
+              "ref": "p6"
             }
           ]
         },
@@ -86,22 +278,34 @@
           "no": 3,
           "stage": "对照",
           "title": "逐个对照 3 个候选",
-          "content": "A 天坛公园：圆形三重檐蓝瓦攒尖顶、金色宝顶、多层汉白玉台基，与候选资料中的核心景点祈年殿外观一致；B 美岱召旅游区：候选资料以大雄宝殿、琉璃殿等殿堂为主，属方形殿堂；图中是圆形平面的三重檐攒尖顶，形制不符；C 滨州魏氏庄园景区：候选为合院式民居庄园和城垣（资料：明清四合院、城垣）；图中是汉白玉台基上的圆形多重檐殿宇，没有合院与城墙",
+          "content": "A 天坛公园：候选资料核心景点为祈年殿，属古代祭祀建筑群，与圆形三重檐蓝瓦攒尖顶（p1、p2）相符；B 美岱召旅游区：资料以大雄宝殿、琉璃殿为主，属方形殿堂，与圆形平面不符；C 滨州魏氏庄园景区：资料为明清四合院、城垣，与多层石台基上的殿宇（p5）不符。",
           "evidence": [
             {
-              "type": "candidate",
-              "ref": "candidate:A",
-              "quote": "天坛公园"
+              "type": "prelabel",
+              "ref": "candidates[0].core",
+              "quote": "祈年殿"
             },
             {
-              "type": "candidate",
-              "ref": "candidate:B",
-              "quote": "美岱召旅游区"
+              "type": "prelabel",
+              "ref": "candidates[1].core",
+              "quote": "大雄宝殿、琉璃殿"
             },
             {
-              "type": "candidate",
-              "ref": "candidate:C",
-              "quote": "滨州魏氏庄园景区"
+              "type": "prelabel",
+              "ref": "candidates[2].core",
+              "quote": "明清四合院、城垣"
+            },
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p5"
             }
           ]
         },
@@ -109,17 +313,17 @@
           "no": 4,
           "stage": "排除",
           "title": "排除干扰项、检查边界",
-          "content": "美岱召旅游区以方形殿堂为主，没有圆形三重檐殿宇；滨州魏氏庄园景区是合院民居和城垣，没有汉白玉多层台基，均排除。",
+          "content": "排除美岱召旅游区：方形殿堂对不上圆形平面和三重檐；排除滨州魏氏庄园景区：合院民居和城垣对不上多层石台基。无遮挡、非夜景，边界情况为无。",
           "evidence": [
             {
-              "type": "candidate",
-              "ref": "candidate:B",
-              "quote": "排除：候选资料以大雄宝殿、琉璃殿等殿堂为主，属方形殿堂；图中是圆形平面的三重檐攒尖顶，形制不符"
+              "type": "prelabel",
+              "ref": "candidates[1].name",
+              "quote": "美岱召旅游区"
             },
             {
-              "type": "candidate",
-              "ref": "candidate:C",
-              "quote": "排除：候选为合院式民居庄园和城垣（资料：明清四合院、城垣）；图中是汉白玉台基上的圆形多重檐殿宇，没有合院与城墙"
+              "type": "prelabel",
+              "ref": "candidates[2].name",
+              "quote": "滨州魏氏庄园景区"
             },
             {
               "type": "rule",
@@ -132,8 +336,20 @@
           "no": 5,
           "stage": "结论",
           "title": "标注结果",
-          "content": "圆形三重檐蓝瓦攒尖顶、金色宝顶、多层汉白玉台基与天坛公园（核心景点祈年殿）一致，判为天坛公园。",
+          "content": "圆形三重檐蓝瓦攒尖顶、金色宝顶、多层石台基与天坛公园候选资料中的祈年殿一致，判为天坛公园（A）。",
           "evidence": [
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p5"
+            },
             {
               "type": "rule",
               "ref": "T1-边界与丢弃",
@@ -151,55 +367,18 @@
       "candidates": [
         {
           "no": "A",
-          "name": "天坛公园",
           "decision": "选中",
-          "reason": "圆形三重檐蓝瓦攒尖顶、金色宝顶、多层汉白玉台基，与候选资料中的核心景点祈年殿外观一致"
+          "reason": "圆形三重檐蓝瓦攒尖顶、金色宝顶、多层石台基，与候选资料中的核心景点祈年殿外观一致"
         },
         {
           "no": "B",
-          "name": "美岱召旅游区",
           "decision": "排除",
           "reason": "候选资料以大雄宝殿、琉璃殿等殿堂为主，属方形殿堂；图中是圆形平面的三重檐攒尖顶，形制不符"
         },
         {
           "no": "C",
-          "name": "滨州魏氏庄园景区",
           "decision": "排除",
-          "reason": "候选为合院式民居庄园和城垣（资料：明清四合院、城垣）；图中是汉白玉台基上的圆形多重檐殿宇，没有合院与城墙"
-        }
-      ],
-      "features": [
-        {
-          "type": "主体形态",
-          "desc": "圆形平面的殿宇，屋顶为攒尖顶，自下而上逐层收小"
-        },
-        {
-          "type": "层数",
-          "desc": "三重檐"
-        },
-        {
-          "type": "顶部造型",
-          "desc": "最上层檐顶端为金色圆球形宝顶"
-        },
-        {
-          "type": "颜色",
-          "desc": "屋面为深蓝色琉璃瓦，檐下梁枋饰青绿彩画，底层为朱红门窗"
-        },
-        {
-          "type": "材质结构",
-          "desc": "殿身坐落在多层汉白玉台基上，四周白色石栏杆，正中有中轴台阶"
-        },
-        {
-          "type": "文字标识",
-          "desc": "二层檐下悬一块蓝底金框竖匾，字迹较小，未作为判断依据"
-        },
-        {
-          "type": "参照物",
-          "desc": "右下角有一座朱红色小型亭状建筑，台基上下游客密集"
-        },
-        {
-          "type": "环境光线",
-          "desc": "晴天，天空湛蓝，低角度暖光从左侧照来，主体轮廓清晰"
+          "reason": "候选资料为明清四合院、城垣；图中是石台基上的圆形多重檐殿宇，没有合院与城墙"
         }
       ],
       "boundary": "无"
@@ -214,99 +393,610 @@
         },
         {
           "rule": "选中项与图片来源景区一致",
-          "pass": true,
-          "note": ""
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
         }
       ]
     },
     "meta": {
       "dataset": "img_label",
       "model": "（样例：按标注规则人工撰写）",
-      "prompt_version": "img_label_v1",
-      "labeled_at": "2026-12-02 17:00:00",
+      "prompt_version": "img_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
       "confidence": 0.93,
       "watermark": {
         "dataset": "img_label",
         "key": "imgl_PFTSCE01001756_2565650886173364356_v1",
         "run_id": "样例"
       },
-      "source_record_id": "img_PFTSCE01001756_2565650886173364356"
+      "source_record_id": "img_PFTSCE01001756_2565650886173364356",
+      "origin": "真实",
+      "difficulty": "易",
+      "tags": [
+        "图文对照"
+      ],
+      "notes": "raw 取自图片交付数据；lon / lat / total_count / collect_time 手头没有原值，置 null。候选 core 为标注时提示词里的核心景点片段。"
     }
   },
   {
-    "schema": "ai-label/1.0",
-    "sample_id": "csl_cs_20260701_3056388360_v1",
-    "task": "CS",
-    "task_name": "智能客服对话",
-    "input": {
-      "session_id": "cs_20260701_3056388360",
-      "scenic_name": "白河县天宝梯彩农园景区",
-      "channel": "APP-在线客服",
-      "turns": [
+    "schema": "ai-label/2.0",
+    "sample_id": "imgl_PFTSCE01001756_5360155062386798170_v1",
+    "task": "IMG",
+    "task_name": "景点图像识别",
+    "modalities": [
+      "image",
+      "text"
+    ],
+    "raw": {
+      "record_id": "img_PFTSCE01001756_5360155062386798170",
+      "poi_id": 75599,
+      "poi_name": "天坛公园",
+      "scenic_id": "PFTSCE01001756",
+      "scenic_name": "天坛公园",
+      "image_url": "https://dimg04.c-ctrip.com/images/0EQ0d12000e4zfo527B1A_W_640_10000.jpg?proc=autoorient",
+      "lon": null,
+      "lat": null,
+      "province": "北京市",
+      "city": "北京市",
+      "district": "东城区",
+      "total_count": null,
+      "review_id": 181957886,
+      "image_id": 5360155062386798170,
+      "width": 1917,
+      "height": 2556,
+      "collect_time": null,
+      "data_source": "OTA-图片爬取",
+      "is_modified": 0
+    },
+    "raw_hidden": [
+      "record_id",
+      "poi_id",
+      "poi_name",
+      "scenic_id",
+      "scenic_name",
+      "lon",
+      "lat",
+      "province",
+      "city",
+      "district",
+      "total_count",
+      "review_id"
+    ],
+    "prelabel": {
+      "candidates": [
         {
-          "turn": 1,
-          "role": "游客",
-          "text": "在吗，想问下白河县天宝梯彩农园景区的门票"
+          "no": "A",
+          "scenic_id": "PFTSCB01018246",
+          "name": "闽清宏琳厝景区",
+          "region": "福建省福州市",
+          "main_type": "历史文化",
+          "sub_type": "古民居建筑型",
+          "core": null,
+          "desc": null
         },
         {
-          "turn": 2,
-          "role": "客服",
-          "text": "您好，亲，欢迎咨询白河县天宝梯彩农园景区~请问有什么可以帮您？"
+          "no": "B",
+          "scenic_id": "PFTSCB03013182",
+          "name": "登封中岳庙景区",
+          "region": "河南省郑州市",
+          "main_type": "历史文化",
+          "sub_type": "道教古建筑群型",
+          "core": null,
+          "desc": null
         },
         {
-          "turn": 3,
-          "role": "游客",
-          "text": "我周末打算带孩子过去，门票多少钱呀？小孩有没有优惠票？另外景区能停车不？"
-        },
-        {
-          "turn": 4,
-          "role": "客服",
-          "text": "亲，景区不是免费的哈。成人票旺季120元，淡季60元，优惠票60元，您可以先看看这张卡片~"
-        },
-        {
-          "turn": 5,
-          "role": "客服",
-          "text": "[门票卡片] 成人票（淡季） ¥60 / 成人票（旺季） ¥120 / 优惠票 ¥60"
-        },
-        {
-          "turn": 6,
-          "role": "客服",
-          "text": "停车方面您放心，景区有停车场，一共200个车位。另外景区支持线上购票，您可以在APP上提前买好，到了直接入园更方便。孩子具体身高年龄的优惠政策，这个以景区官方公告为准哈~"
-        },
-        {
-          "turn": 7,
-          "role": "游客",
-          "text": "好的，那我提前线上买票。谢谢啦"
-        },
-        {
-          "turn": 8,
-          "role": "客服",
-          "text": "不客气的亲，祝您和孩子游玩愉快，欢迎再来咨询~"
+          "no": "C",
+          "scenic_id": "PFTSCE01001756",
+          "name": "天坛公园",
+          "region": "北京市",
+          "main_type": "历史文化",
+          "sub_type": "古代祭祀建筑群型",
+          "core": null,
+          "desc": null
         }
       ]
     },
+    "media": [
+      {
+        "id": "img1",
+        "type": "image",
+        "role": "待识别图片（游客点评图）",
+        "url_path": "image_url",
+        "text_path": null,
+        "width": 1917,
+        "height": 2556
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "img1",
+        "aspect": "主体形态",
+        "desc": "从八角形亭子内部向上仰拍，顶部正中是八角形井口状天窗，透光",
+        "region": {
+          "bbox": [
+            215,
+            95,
+            610,
+            300
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "img1",
+        "aspect": "颜色",
+        "desc": "天花与梁枋为青绿彩画，间有蓝色纹样",
+        "region": {
+          "bbox": [
+            0,
+            500,
+            1000,
+            650
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p3",
+        "media": "img1",
+        "aspect": "参照物",
+        "desc": "地面一口石砌井口，上面罩着铁丝网",
+        "region": {
+          "bbox": [
+            55,
+            890,
+            655,
+            1000
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p4",
+        "media": "img1",
+        "aspect": "参照物",
+        "desc": "右侧立一根方形石柱",
+        "region": {
+          "bbox": [
+            670,
+            600,
+            900,
+            1000
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p5",
+        "media": "img1",
+        "aspect": "材质结构",
+        "desc": "亭外是一段红墙，墙帽为绿色琉璃瓦，墙后有树木",
+        "region": {
+          "bbox": [
+            0,
+            690,
+            970,
+            800
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p6",
+        "media": "img1",
+        "aspect": "颜色",
+        "desc": "朱红色木立柱和木围栏",
+        "region": {
+          "bbox": [
+            0,
+            650,
+            1000,
+            950
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p7",
+        "media": "img1",
+        "aspect": "环境光线",
+        "desc": "晴天强逆光，天窗处有明显眩光和光芒，亭内细节仍可辨",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p8",
+        "media": "img1",
+        "aspect": "画面质量",
+        "desc": "只拍到亭子内部和一段院墙，看不到任何建筑的整体外观",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      }
+    ],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "主体形态与环境光线",
+          "content": "这是在八角亭内仰拍（p1），天窗处强逆光有眩光，但亭内细节可辨（p7）；画面只有亭子内部和一段院墙，没有任何建筑的整体外观（p8）。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p7"
+            },
+            {
+              "type": "perception",
+              "ref": "p8"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "可验证视觉特征",
+          "content": "能看清的特征：青绿彩画梁枋（p2）、石砌井口罩铁丝网（p3）、方形石柱（p4）、红墙绿琉璃瓦墙帽（p5）、朱红立柱与围栏（p6）。这些是官式古建筑群里常见的构件，没有某一处独有的主体。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "perception",
+              "ref": "p5"
+            },
+            {
+              "type": "perception",
+              "ref": "p6"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "逐个对照 3 个候选",
+          "content": "A 闽清宏琳厝景区：类型为古民居建筑型，与红墙绿琉璃瓦、彩画亭这类官式建筑不符；B 登封中岳庙景区（道教古建筑群型）和 C 天坛公园（古代祭祀建筑群型）都可能有红墙琉璃瓦和井亭。",
+          "evidence": [
+            {
+              "type": "prelabel",
+              "ref": "candidates[0].sub_type",
+              "quote": "古民居建筑型"
+            },
+            {
+              "type": "prelabel",
+              "ref": "candidates[1].sub_type",
+              "quote": "道教古建筑群型"
+            },
+            {
+              "type": "prelabel",
+              "ref": "candidates[2].sub_type",
+              "quote": "古代祭祀建筑群型"
+            },
+            {
+              "type": "perception",
+              "ref": "p5"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "排除干扰项、检查边界",
+          "content": "排除闽清宏琳厝景区；登封中岳庙景区和天坛公园之间，图里没有能区分二者的主体（看不到殿宇外观、台基、层数），属于局部特写的边界情况。",
+          "evidence": [
+            {
+              "type": "prelabel",
+              "ref": "candidates[0].name",
+              "quote": "闽清宏琳厝景区"
+            },
+            {
+              "type": "perception",
+              "ref": "p8"
+            },
+            {
+              "type": "rule",
+              "ref": "T1-边界与丢弃",
+              "quote": "局部特写或遮挡、区分不了候选 → 无法判断，推理写明信息不足，不硬猜"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "标注结果",
+          "content": "画面只有亭子内部和一段院墙，缺少整体建筑轮廓，信息不足，标为无法判断，不顺着来源硬猜。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p8"
+            },
+            {
+              "type": "rule",
+              "ref": "T1-边界与丢弃",
+              "quote": "边界情况：局部特写或遮挡"
+            }
+          ]
+        }
+      ],
+      "summary": "仰拍八角亭内部，顶部八角形井口天窗透光，天花与梁枋施青绿彩画，朱红立柱；地面是罩铁网的石砌井口和一根石柱，背景为红墙绿琉璃瓦。晴天强逆光，有眩光。排除闽清宏琳厝：民居类型与红墙绿瓦官式建筑不符；登封中岳庙与天坛公园都可能有此类井亭，图中缺少整体建筑轮廓，信息不足，无法判断。"
+    },
+    "output": {
+      "result_type": "unsure",
+      "result": "无法判断",
+      "candidate_no": null,
+      "candidates": [
+        {
+          "no": "A",
+          "decision": "排除",
+          "reason": "候选类型为古民居建筑型；图中是红墙绿琉璃瓦墙帽、彩画八角亭，属官式古建筑，和民居不符"
+        },
+        {
+          "no": "B",
+          "decision": "无法区分",
+          "reason": "道教古建筑群同样可能有红墙琉璃瓦和井亭；图中只有亭子内部和一段院墙，看不到整体殿宇轮廓"
+        },
+        {
+          "no": "C",
+          "decision": "无法区分",
+          "reason": "祭祀建筑群也可能有这类井亭；图中缺少可区分的标志性主体（殿宇外观、台基、层数）"
+        }
+      ],
+      "boundary": "局部特写或遮挡"
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "T1 规则检查（字数、特征、逐个排除、图外知识、无依据断言）",
+          "pass": true
+        },
+        {
+          "rule": "选中项与图片来源景区一致",
+          "pass": true,
+          "note": "非选中结果不比对"
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "img_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "img_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.35,
+      "watermark": {
+        "dataset": "img_label",
+        "key": "imgl_PFTSCE01001756_5360155062386798170_v1",
+        "run_id": "样例"
+      },
+      "source_record_id": "img_PFTSCE01001756_5360155062386798170",
+      "origin": "真实",
+      "difficulty": "难",
+      "tags": [
+        "局部特写",
+        "逆光",
+        "来源景区也判无法判断"
+      ],
+      "notes": "图片确实出自天坛公园，但只看画面分不出来，按规则标无法判断。lon / lat / total_count / collect_time 手头没有原值，置 null；候选 core / desc 未留存，置 null。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "csl_cs_20260701_3056388360_v1",
+    "task": "CS",
+    "task_name": "智能客服对话",
+    "modalities": [
+      "card",
+      "text"
+    ],
+    "raw": {
+      "session_id": "cs_20260701_3056388360",
+      "channel": "APP-在线客服",
+      "visitor_id": null,
+      "scenic_id": null,
+      "scenic_name": "白河县天宝梯彩农园景区",
+      "start_time": null,
+      "related_order_id": null,
+      "turns": [
+        {
+          "turn": 1,
+          "role": "user",
+          "msg_type": "text",
+          "text": "在吗，想问下白河县天宝梯彩农园景区的门票",
+          "ts": null
+        },
+        {
+          "turn": 2,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "您好，亲，欢迎咨询白河县天宝梯彩农园景区~请问有什么可以帮您？",
+          "ts": null
+        },
+        {
+          "turn": 3,
+          "role": "user",
+          "msg_type": "text",
+          "text": "我周末打算带孩子过去，门票多少钱呀？小孩有没有优惠票？另外景区能停车不？",
+          "ts": null
+        },
+        {
+          "turn": 4,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "亲，景区不是免费的哈。成人票旺季120元，淡季60元，优惠票60元，您可以先看看这张卡片~",
+          "ts": null
+        },
+        {
+          "turn": 5,
+          "role": "agent",
+          "msg_type": "card",
+          "text": "[门票卡片] 成人票（淡季） ¥60 / 成人票（旺季） ¥120 / 优惠票 ¥60",
+          "ts": null
+        },
+        {
+          "turn": 6,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "停车方面您放心，景区有停车场，一共200个车位。另外景区支持线上购票，您可以在APP上提前买好，到了直接入园更方便。孩子具体身高年龄的优惠政策，这个以景区官方公告为准哈~",
+          "ts": null
+        },
+        {
+          "turn": 7,
+          "role": "user",
+          "msg_type": "text",
+          "text": "好的，那我提前线上买票。谢谢啦",
+          "ts": null
+        },
+        {
+          "turn": 8,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "不客气的亲，祝您和孩子游玩愉快，欢迎再来咨询~",
+          "ts": null
+        }
+      ],
+      "session_duration_sec": null
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "card1",
+        "type": "card",
+        "role": "第 5 轮客服发送的门票卡片",
+        "url_path": null,
+        "text_path": "turns[4].text"
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "card1",
+        "aspect": "卡片内容",
+        "desc": "门票卡片列出三种票：成人票淡季 60 元、旺季 120 元，优惠票 60 元",
+        "region": {
+          "char": [
+            7,
+            43
+          ]
+        },
+        "quote": "成人票（淡季） ¥60 / 成人票（旺季） ¥120 / 优惠票 ¥60",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "card1",
+        "aspect": "卡片内容",
+        "desc": "卡片只有票种和价格，没有写优惠票适用的身高 / 年龄条件",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      }
+    ],
     "reasoning": {
       "steps": [
         {
           "no": 1,
           "stage": "观察",
           "title": "逐轮读对话、找诉求句",
-          "content": "共 8 轮。第 1 轮游客说想问门票，是引出话题；第 3 轮一句话里问了三件事：门票多少钱、小孩有没有优惠票、景区能不能停车；第 7 轮「那我提前线上买票」是告知，不是提问。",
+          "content": "共 8 轮，第 5 轮是客服发的门票卡片（p1）。第 1 轮游客说想问门票，是引出话题；第 3 轮一句话问了三件事：门票多少钱、小孩有没有优惠票、景区能不能停车；第 7 轮是告知，不是提问。",
           "evidence": [
             {
-              "type": "input",
-              "ref": "turn:1",
-              "quote": "在吗，想问下白河县天宝梯彩农园景区的门票"
+              "type": "perception",
+              "ref": "p1"
             },
             {
-              "type": "input",
-              "ref": "turn:3",
-              "quote": "我周末打算带孩子过去，门票多少钱呀？小孩有没有优惠票？另外景区能停车不？"
+              "type": "raw",
+              "ref": "turns[0].text",
+              "quote": "想问下白河县天宝梯彩农园景区的门票"
             },
             {
-              "type": "input",
-              "ref": "turn:7",
-              "quote": "好的，那我提前线上买票。谢谢啦"
+              "type": "raw",
+              "ref": "turns[2].text",
+              "quote": "门票多少钱呀？小孩有没有优惠票？另外景区能停车不？"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[6].text",
+              "quote": "那我提前线上买票"
             }
           ]
         },
@@ -314,12 +1004,16 @@
           "no": 2,
           "stage": "提取",
           "title": "意图候选与槽位",
-          "content": "第 3 轮拆出三个候选诉求：①门票价格（收费）②儿童优惠票（收费）③停车（状态）。槽位：事项「门票」、票种「成人票 / 儿童票」；事项「停车场」。「周末」不是具体日期，「带孩子」没说几个人，日期、人数取不到。",
+          "content": "第 3 轮拆出三个候选诉求：①门票价格（收费）②儿童优惠票（收费）③停车（状态）。卡片（p1）与第 4 轮文字报价一致，票种槽位取成人票、儿童票；「周末」不是具体日期，「带孩子」没说几个人，日期、人数取不到。",
           "evidence": [
             {
-              "type": "input",
-              "ref": "turn:3",
-              "quote": "门票多少钱呀？小孩有没有优惠票？另外景区能停车不？"
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[3].text",
+              "quote": "成人票旺季120元，淡季60元，优惠票60元"
             },
             {
               "type": "rule",
@@ -332,7 +1026,7 @@
           "no": 3,
           "stage": "对照",
           "title": "对照意图定义与拆分口径",
-          "content": "门票价格和儿童优惠共享对象「门票」，都是问价格，属同一诉求，按口径不拆，合成 1 个收费类意图、票种 2 个槽位值；停车是另一个对象「停车场」，问的是能不能停（状态），拆成第 2 个意图。两个意图各自能单独作答，没有拆错。",
+          "content": "门票价格和儿童优惠共享对象「门票」、都问价格，属同一诉求，按口径不拆，合成 1 个收费类意图；停车是另一个对象、问能不能停（状态），拆成第 2 个意图。两个意图各自能单独作答。",
           "evidence": [
             {
               "type": "rule",
@@ -355,21 +1049,20 @@
           "no": 4,
           "stage": "排除",
           "title": "不另立的诉求、缺失槽位不补",
-          "content": "第 1 轮是同一诉求的引子、第 7 轮是告知，不另立意图；visit_date、people_count 取不到，按「缺失即省略」不写；客服没有说明儿童优惠的具体政策，回复里不补数字，照原话写以景区官方公告为准。",
+          "content": "第 1 轮是引子、第 7 轮是告知，不另立意图；visit_date、people_count 取不到，不写；卡片没有优惠票的适用条件（p2），客服也说以公告为准，回复里不补身高年龄数字。",
           "evidence": [
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
             {
               "type": "rule",
               "ref": "T2-槽位规则(2)",
               "quote": "无法提取的槽位不写该 key，禁止填 null / 未知"
             },
             {
-              "type": "rule",
-              "ref": "T2-回复规则(3)",
-              "quote": "无依据时不得给出看似精确的假数字"
-            },
-            {
-              "type": "input",
-              "ref": "turn:6",
+              "type": "raw",
+              "ref": "turns[5].text",
               "quote": "孩子具体身高年龄的优惠政策，这个以景区官方公告为准"
             }
           ]
@@ -378,22 +1071,22 @@
           "no": 5,
           "stage": "结论",
           "title": "意图 / 槽位 / 回复",
-          "content": "2 个意图，按原文语序编号：①收费 · 门票（成人票、儿童票）②状态 · 停车场；回复取自第 4~6 轮客服原话。",
+          "content": "2 个意图，按原文语序编号：①收费 · 门票（成人票、儿童票）②状态 · 停车场；回复取自第 4~6 轮客服原话和卡片。",
           "evidence": [
             {
-              "type": "input",
-              "ref": "turn:4",
-              "quote": "亲，景区不是免费的哈。成人票旺季120元，淡季60元，优惠票60元，您可以先看看这张卡片~"
+              "type": "raw",
+              "ref": "turns[3].text",
+              "quote": "成人票旺季120元，淡季60元，优惠票60元"
             },
             {
-              "type": "input",
-              "ref": "turn:6",
+              "type": "raw",
+              "ref": "turns[5].text",
               "quote": "景区有停车场，一共200个车位"
             }
           ]
         }
       ],
-      "summary": "第3轮游客一句话问了门票多少钱、小孩有没有优惠票、能不能停车。前两问共享对象门票且都问价格，按口径不拆，合为1个收费类意图，票种槽位为成人票和儿童票；停车是另一对象、问能否停，拆为状态类意图。周末不是具体日期、人数未说，槽位省略。回复只用客服第4至6轮原话，儿童优惠细则以景区公告为准。"
+      "summary": "第3轮游客一句话问了门票多少钱、小孩有没有优惠票、能不能停车。客服第5轮门票卡片与第4轮文字报价一致。前两问共享对象门票且都问价格，按口径不拆，合为1个收费类意图，票种槽位为成人票和儿童票；停车是另一对象，拆为状态类意图。周末不是具体日期、人数未说，槽位省略；卡片无儿童优惠条件，回复不补数字。"
     },
     "output": {
       "intents": [
@@ -440,11 +1133,35 @@
           "pass": true
         },
         {
-          "rule": "回复里的价格、数量和对话原文一致",
+          "rule": "回复里的价格、数量和对话 / 卡片原文一致",
           "pass": true
         },
         {
-          "rule": "每个意图能单独作答",
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
           "pass": true
         }
       ]
@@ -452,28 +1169,457 @@
     "meta": {
       "dataset": "cs_label",
       "model": "（样例：按标注规则人工撰写）",
-      "prompt_version": "cs_label_v1（待接入）",
-      "labeled_at": "2026-12-02 17:00:00",
+      "prompt_version": "cs_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
       "confidence": 0.9,
       "watermark": {
         "dataset": "cs_label",
         "key": "cs_20260701_3056388360|1",
         "run_id": "样例"
       },
-      "source_record_id": "cs_20260701_3056388360"
+      "source_record_id": "cs_20260701_3056388360",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "多意图",
+        "卡片与文字互证"
+      ],
+      "notes": "raw 取自交付会话；visitor_id、scenic_id、start_time、related_order_id、session_duration_sec、各轮 ts、agent_id 手头没有原值，置 null / 省略。"
     }
   },
   {
-    "schema": "ai-label/1.0",
+    "schema": "ai-label/2.0",
+    "sample_id": "csl_cs_20260815_000231_v1",
+    "task": "CS",
+    "task_name": "智能客服对话",
+    "modalities": [
+      "image",
+      "audio",
+      "text"
+    ],
+    "raw": {
+      "session_id": "cs_20260815_000231",
+      "channel": "小程序-在线客服",
+      "visitor_id": "V52318764",
+      "scenic_id": "PFTSCE01001756",
+      "scenic_name": "天坛公园",
+      "start_time": "2026-08-15 09:12:05",
+      "related_order_id": null,
+      "turns": [
+        {
+          "turn": 1,
+          "role": "user",
+          "msg_type": "text",
+          "text": "你好",
+          "ts": "09:12:05"
+        },
+        {
+          "turn": 2,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "您好，很高兴为您服务～请问有什么可以帮您？",
+          "ts": "09:12:09",
+          "agent_id": "ROBOT"
+        },
+        {
+          "turn": 3,
+          "role": "user",
+          "msg_type": "image",
+          "text": "https://dimg04.c-ctrip.com/images/1mh6c12000h7w8zjk3C96_W_640_10000.jpg?proc=autoorient",
+          "ts": "09:12:31"
+        },
+        {
+          "turn": 4,
+          "role": "user",
+          "msg_type": "voice",
+          "text": "我现在就在这个大殿前面 这个能进去里面参观吗 门票里含不含",
+          "ts": "09:12:40"
+        },
+        {
+          "turn": 5,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "亲，殿内是否开放参观、是否需要另购联票，请以景区当天公告和现场指引为准哈～",
+          "ts": "09:13:26",
+          "agent_id": "A1027"
+        },
+        {
+          "turn": 6,
+          "role": "user",
+          "msg_type": "text",
+          "text": "好吧 那厕所在哪",
+          "ts": "09:14:02"
+        },
+        {
+          "turn": 7,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "您可以在小程序首页点「导览地图」，查看离您最近的卫生间位置～",
+          "ts": "09:14:39",
+          "agent_id": "A1027"
+        }
+      ],
+      "session_duration_sec": 214
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "img1",
+        "type": "image",
+        "role": "第 3 轮游客发送的现场照片",
+        "url_path": "turns[2].text",
+        "text_path": null
+      },
+      {
+        "id": "aud1",
+        "type": "audio",
+        "role": "第 4 轮游客语音（识别文字）",
+        "url_path": null,
+        "text_path": "turns[3].text"
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "img1",
+        "aspect": "主体形态",
+        "desc": "正面拍摄一座圆形平面、三重檐攒尖顶的殿宇，底层有朱红门窗",
+        "region": {
+          "bbox": [
+            110,
+            50,
+            945,
+            640
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "img1",
+        "aspect": "参照物",
+        "desc": "拍摄位置在殿前台阶下方，殿门正对镜头，台阶上游客很多",
+        "region": {
+          "bbox": [
+            170,
+            560,
+            870,
+            1000
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p3",
+        "media": "aud1",
+        "aspect": "诉求",
+        "desc": "问指代对象「这个」能不能进去参观",
+        "region": {
+          "char": [
+            12,
+            22
+          ]
+        },
+        "quote": "这个能进去里面参观吗",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p4",
+        "media": "aud1",
+        "aspect": "诉求",
+        "desc": "问门票是否包含（进殿参观）",
+        "region": {
+          "char": [
+            23,
+            29
+          ]
+        },
+        "quote": "门票里含不含",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p5",
+        "media": "aud1",
+        "aspect": "指代",
+        "desc": "「这个大殿」没有说名字，要靠前一轮照片确定",
+        "region": {
+          "char": [
+            5,
+            9
+          ]
+        },
+        "quote": "这个大殿",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p6",
+        "media": "aud1",
+        "aspect": "识别质量",
+        "desc": "语音识别文字无标点、口语化，没有明显错字",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      }
+    ],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "逐轮读对话、找诉求句",
+          "content": "第 3 轮游客发来照片（p1、p2），第 4 轮语音说「这个大殿」（p5），问能不能进去参观（p3）和门票含不含（p4），语音转写可读（p6）；第 6 轮文字问厕所在哪。第 1 轮是寒暄。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p5"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "perception",
+              "ref": "p6"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[5].text",
+              "quote": "那厕所在哪"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "意图候选与槽位（跨模态指代）",
+          "content": "语音里的「这个大殿」指第 3 轮照片里正对镜头的圆形三重檐殿宇（p1、p2），事项记为「大殿」；对它有两个诉求：能否进入参观（p3）、门票是否包含（p4）。第 6 轮另有一个诉求：卫生间位置。日期、人数、订单号都没提。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-指代消解",
+              "quote": "指代词要回溯上文（含图片、语音）确定对象，确定不了不臆造"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照意图定义与拆分口径",
+          "content": "「能否进殿参观」问状态，「门票含不含」问门票包含范围、属政策，同一对象但诉求类型不同，按口径拆成 2 个；「厕所在哪」问位置，属导览。共 3 个意图，没超上限。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T2-多意图拆分(2)",
+              "quote": "共享业务对象 + 诉求类型不同 → 拆"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-意图判定",
+              "quote": "问位置 → 导览；问是否包含 / 规则 → 政策；问开放 → 状态"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "不另立的诉求、缺失槽位不补",
+          "content": "照片只用来确定「这个」指哪座建筑，不在标注里写图外的建筑名称；客服没有给出殿内是否开放、是否含票的确切答案，回复照原话写以景区公告为准，不编。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "turns[4].text",
+              "quote": "请以景区当天公告和现场指引为准"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-回复规则(3)",
+              "quote": "无依据时不得给出看似精确的假数字"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "意图 / 槽位 / 回复",
+          "content": "3 个意图：①状态 · 大殿（能否进入参观）②政策 · 大殿（门票是否包含）③导览 · 卫生间（位置）；回复取自第 5、7 轮客服原话。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "turns[4].text",
+              "quote": "殿内是否开放参观、是否需要另购联票"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[6].text",
+              "quote": "查看离您最近的卫生间位置"
+            }
+          ]
+        }
+      ],
+      "summary": "游客第3轮发来现场照片，第4轮语音说这个大殿能不能进去参观、门票含不含。语音里的这个大殿指照片中正对镜头的圆形三重檐殿宇，对它问开放和含票两件事，诉求类型不同拆为状态与政策两个意图；第6轮问厕所位置为导览意图。客服没给确切答复，回复照原话写以公告为准；照片只用于消解指代，不写图外名称。"
+    },
+    "output": {
+      "intents": [
+        {
+          "no": 1,
+          "intent": "状态",
+          "item": "大殿",
+          "need": "能否进入参观",
+          "turn": 4,
+          "slots": {
+            "facility": "大殿",
+            "need_type": "是否开放"
+          },
+          "answer": "殿内是否开放参观请以景区当天公告和现场指引为准。"
+        },
+        {
+          "no": 2,
+          "intent": "政策",
+          "item": "大殿",
+          "need": "门票是否包含进殿参观",
+          "turn": 4,
+          "slots": {
+            "facility": "大殿",
+            "policy": "门票包含范围"
+          },
+          "answer": "是否需要另购联票请以景区当天公告和现场指引为准。"
+        },
+        {
+          "no": 3,
+          "intent": "导览",
+          "item": "卫生间",
+          "need": "位置",
+          "turn": 6,
+          "slots": {
+            "facility": "卫生间",
+            "need_type": "位置"
+          },
+          "answer": "可在小程序首页点「导览地图」查看离您最近的卫生间位置。"
+        }
+      ],
+      "no_business_intent": false
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "意图不超过 3 个，按原文语序编号",
+          "pass": true
+        },
+        {
+          "rule": "指代对象由图片确定，不写图外名称",
+          "pass": true
+        },
+        {
+          "rule": "回复只用客服原话，无依据不编",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "cs_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "cs_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.85,
+      "watermark": {
+        "dataset": "cs_label",
+        "key": "cs_20260815_000231|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "cs_20260815_000231",
+      "origin": "构造",
+      "difficulty": "难",
+      "tags": [
+        "图片指代",
+        "语音消息",
+        "多意图"
+      ],
+      "notes": "按原始数据规则 2.2 的数据字典构造的难例（游客发图 + 语音指代），图片为真实游客点评图。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
     "sample_id": "gel_ge_20260630_00373484_v1",
     "task": "GE",
     "task_name": "讲解内容评价",
-    "input": {
+    "modalities": [
+      "audio",
+      "text"
+    ],
+    "raw": {
       "eval_task_id": "ge_20260630_00373484",
-      "poi_name": "黑水县知木林核桃园旅游景区",
+      "poi": {
+        "poi_id": null,
+        "poi_name": "黑水县知木林核桃园旅游景区",
+        "scenic_id": null,
+        "province": null,
+        "city": null,
+        "district": null
+      },
       "kb_entry": {
         "kb_id": "SCN_PFTSCF02002956",
         "kb_version": "2026-06-29",
+        "source": null,
         "facts": [
           {
             "attr": "景区简介",
@@ -512,6 +1658,7 @@
             "value": "乡村农业"
           }
         ],
+        "coverage": null,
         "gaps": [
           "民宿区的住宿价格和房型",
           "采摘园开放时间和采摘品种",
@@ -519,35 +1666,206 @@
         ]
       },
       "guide_clip": {
+        "clip_id": null,
         "source": "录音笔",
+        "guide_id": null,
         "duration_sec": 49,
         "asr_confidence": 0.94,
+        "media_url": null,
         "asr_text": "嗯，各位游客大家好啊，欢迎来到咱们黑水县知木林核桃园旅游景区。呃，咱们这个景区啊，在阿坝州黑水县知木林镇维多村，离县城大概43公里，海拔呢是2613米左右，是远近闻名的那个核桃之乡。嗯，景区总面积是120亩左右啊，里面有民宿区、科普区、休闲区、种植区这些功能片区。呃，大家往前看，那个是核桃叠泉，还有蘑菇小屋啊，特别受小朋友欢迎。嗯，这边还融合了藏式民族文化和国家级非遗阿尔麦多声部民歌，夏秋两季来玩最舒服，建议待个一天左右。好，咱们啊，继续往前走。",
         "collect_time": "2026-06-30 11:34:31"
       }
     },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "aud1",
+        "type": "audio",
+        "role": "讲解录音（ASR 转写）",
+        "url_path": "guide_clip.media_url",
+        "text_path": "guide_clip.asr_text",
+        "duration_sec": 49
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "aud1",
+        "aspect": "识别质量",
+        "desc": "转写口播特征明显（嗯、呃、啊较多），没有发现同音错字",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "位置：阿坝州黑水县知木林镇维多村",
+        "region": {
+          "char": [
+            41,
+            55
+          ]
+        },
+        "quote": "在阿坝州黑水县知木林镇维多村",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p3",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "距县城约 43 公里",
+        "region": {
+          "char": [
+            56,
+            65
+          ]
+        },
+        "quote": "离县城大概43公里",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p4",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "海拔约 2613 米",
+        "region": {
+          "char": [
+            66,
+            77
+          ]
+        },
+        "quote": "海拔呢是2613米左右",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p5",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "称号：核桃之乡",
+        "region": {
+          "char": [
+            78,
+            90
+          ]
+        },
+        "quote": "是远近闻名的那个核桃之乡",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p6",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "面积约 120 亩",
+        "region": {
+          "char": [
+            93,
+            105
+          ]
+        },
+        "quote": "景区总面积是120亩左右",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p7",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "四个功能片区：民宿、科普、休闲、种植",
+        "region": {
+          "char": [
+            107,
+            131
+          ]
+        },
+        "quote": "里面有民宿区、科普区、休闲区、种植区这些功能片区",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p8",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "景点：核桃叠泉、蘑菇小屋",
+        "region": {
+          "char": [
+            140,
+            154
+          ]
+        },
+        "quote": "那个是核桃叠泉，还有蘑菇小屋",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p9",
+        "media": "aud1",
+        "aspect": "评价性说法",
+        "desc": "说蘑菇小屋特别受小朋友欢迎",
+        "region": {
+          "char": [
+            156,
+            164
+          ]
+        },
+        "quote": "特别受小朋友欢迎",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p10",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "藏式民族文化与国家级非遗阿尔麦多声部民歌",
+        "region": {
+          "char": [
+            170,
+            193
+          ]
+        },
+        "quote": "融合了藏式民族文化和国家级非遗阿尔麦多声部民歌",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p11",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "夏秋宜游，建议一天左右",
+        "region": {
+          "char": [
+            194,
+            212
+          ]
+        },
+        "quote": "夏秋两季来玩最舒服，建议待个一天左右",
+        "clarity": "清晰"
+      }
+    ],
     "reasoning": {
       "steps": [
         {
           "no": 1,
           "stage": "观察",
           "title": "读转写、找事实陈述",
-          "content": "录音笔转写 49 秒，ASR 置信度 0.94，高于 0.7，可以评；知识库版本 2026-06-29 早于讲解日 2026-06-30。讲解员依次讲了位置、距县城、海拔、核桃之乡、面积、功能片区、核桃叠泉和蘑菇小屋、藏式文化与非遗民歌、季节和游玩时长，语气词较多。",
+          "content": "录音笔 49 秒，转写置信度 0.94，高于 0.7 可以评；口播语气词多但无同音错字（p1）。知识库版本 2026-06-29 早于讲解日 2026-06-30，可用。",
           "evidence": [
             {
-              "type": "input",
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "raw",
               "ref": "guide_clip.asr_confidence",
               "quote": "0.94"
             },
             {
-              "type": "input",
+              "type": "raw",
               "ref": "kb_entry.kb_version",
               "quote": "2026-06-29"
             },
             {
-              "type": "input",
+              "type": "raw",
               "ref": "guide_clip.collect_time",
-              "quote": "2026-06-30 11:34:31"
+              "quote": "2026-06-30"
             }
           ]
         },
@@ -555,22 +1873,47 @@
           "no": 2,
           "stage": "提取",
           "title": "待核对的事实点",
-          "content": "拎出 9 个事实点：知木林镇维多村；离县城约 43 公里；海拔约 2613 米；核桃之乡；总面积约 120 亩；民宿、科普、休闲、种植四个片区；核桃叠泉与蘑菇小屋；藏式文化与国家级非遗阿尔麦多声部民歌；夏秋宜游、建议一天左右。另有一句评价「特别受小朋友欢迎」。没有同音错字。",
+          "content": "转写里逐句拎出 9 个事实点：位置（p2）、距县城（p3）、海拔（p4）、核桃之乡（p5）、面积（p6）、功能片区（p7）、景点（p8）、文化与非遗（p10）、季节与时长（p11）；另有 1 句评价性说法（p9）。",
           "evidence": [
             {
-              "type": "input",
-              "ref": "guide_clip.asr_text",
-              "quote": "离县城大概43公里，海拔呢是2613米左右"
+              "type": "perception",
+              "ref": "p2"
             },
             {
-              "type": "input",
-              "ref": "guide_clip.asr_text",
-              "quote": "景区总面积是120亩左右啊"
+              "type": "perception",
+              "ref": "p3"
             },
             {
-              "type": "input",
-              "ref": "guide_clip.asr_text",
-              "quote": "蘑菇小屋啊，特别受小朋友欢迎"
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "perception",
+              "ref": "p5"
+            },
+            {
+              "type": "perception",
+              "ref": "p6"
+            },
+            {
+              "type": "perception",
+              "ref": "p7"
+            },
+            {
+              "type": "perception",
+              "ref": "p8"
+            },
+            {
+              "type": "perception",
+              "ref": "p10"
+            },
+            {
+              "type": "perception",
+              "ref": "p11"
+            },
+            {
+              "type": "perception",
+              "ref": "p9"
             }
           ]
         },
@@ -578,17 +1921,26 @@
           "no": 3,
           "stage": "对照",
           "title": "逐点对照知识库",
-          "content": "8 个事实点和知识库一致（43 公里、2613 米与简介相同，景点、片区、非遗、季节、时长与对应条目相同）；「面积约 120 亩」与知识库「155 亩」相差约 22.6%，超出 ±2% 容差，判错误。讲解按位置、规模、景点、文化、建议的顺序展开，没有前后矛盾。",
+          "content": "8 个事实点与知识库一致：位置、43 公里、2613 米、核桃之乡、片区、非遗与简介相同，景点、季节、时长与对应条目相同；面积说约 120 亩（p6），知识库为 155 亩，相差约 22.6%，超出 ±2% 容差，判错误。叙述顺序清楚，没有前后矛盾。",
           "evidence": [
             {
+              "type": "perception",
+              "ref": "p6"
+            },
+            {
               "type": "knowledge",
-              "ref": "kb:面积",
+              "ref": "kb_entry.facts[4].value",
               "quote": "155 亩"
             },
             {
               "type": "knowledge",
-              "ref": "kb:景区简介",
+              "ref": "kb_entry.facts[0].value",
               "quote": "距县城43公里，平均海拔2613米"
+            },
+            {
+              "type": "knowledge",
+              "ref": "kb_entry.facts[3].value",
+              "quote": "核桃叠泉,蘑菇小屋"
             },
             {
               "type": "rule",
@@ -601,22 +1953,21 @@
           "no": 4,
           "stage": "排除",
           "title": "未提及、盲区与合规",
-          "content": "「特别受小朋友欢迎」知识库没有收录，不下结论；称号、山水资源等没讲的不算错；没有涉及 gaps 里的住宿、采摘、餐饮；没有硬推销、绝对化、低俗、歧视，也没有危险区域需要提示，合规。语气词是口播噪声，不算逻辑问题。",
+          "content": "「特别受小朋友欢迎」（p9）知识库没有收录，不下结论；没讲的称号、山水资源不算错；没有涉及 gaps 里的住宿、采摘、餐饮；没有推销、绝对化、低俗，合规。语气词是口播噪声，不算逻辑问题。",
           "evidence": [
             {
-              "type": "rule",
-              "ref": "T3-事实准确性(1)",
-              "quote": "只比知识库已有属性，没覆盖的不下结论"
+              "type": "perception",
+              "ref": "p9"
+            },
+            {
+              "type": "knowledge",
+              "ref": "kb_entry.gaps[0]",
+              "quote": "民宿区的住宿价格和房型"
             },
             {
               "type": "rule",
               "ref": "T3-事实准确性(6)",
               "quote": "未提及 ≠ 错误"
-            },
-            {
-              "type": "knowledge",
-              "ref": "kb:gaps",
-              "quote": "民宿区的住宿价格和房型；采摘园开放时间和采摘品种；景区内餐饮和购物配套"
             },
             {
               "type": "rule",
@@ -632,19 +1983,18 @@
           "content": "事实准确性：错误（1 处数值偏差，一般）；逻辑连贯性：连贯；服务合规性：合规。只有 1 处一般错误，综合评分 3。",
           "evidence": [
             {
-              "type": "rule",
-              "ref": "T3-评分(1)",
-              "quote": "3 = 1 处轻微错；2 = 多处事实错或 1 处严重错"
+              "type": "perception",
+              "ref": "p6"
             },
             {
               "type": "rule",
-              "ref": "T3-评分(6)",
-              "quote": "三个维度各自独立取值，互不抵扣"
+              "ref": "T3-评分(1)",
+              "quote": "3 = 1 处轻微错；2 = 多处事实错或 1 处严重错"
             }
           ]
         }
       ],
-      "summary": "转写置信度0.94可评。讲解共9个事实点，位置、距县城43公里、海拔2613米、功能片区、核桃叠泉等8点与知识库一致；面积说约120亩，知识库为155亩，差约23%超出±2%容差，判事实错误。「特别受小朋友欢迎」知识库未收录，不下结论。叙述顺序清楚无矛盾，连贯；无推销与绝对化，合规。1处一般错误，评3分。"
+      "summary": "转写置信度0.94可评，无同音错字。逐句拎出9个事实点，位置、距县城43公里、海拔2613米、功能片区、核桃叠泉等8点与知识库一致；面积说约120亩，知识库为155亩，差约23%超出±2%容差，判事实错误。「特别受小朋友欢迎」知识库未收录，不下结论。叙述顺序清楚，连贯；无推销与绝对化，合规。1处一般错误，评3分。"
     },
     "output": {
       "fact_accuracy": {
@@ -654,7 +2004,7 @@
             "point": "面积数值偏差",
             "said": "景区总面积是120亩左右",
             "correct": "景区面积为155亩",
-            "kb_ref": "kb:面积",
+            "kb_ref": "kb_entry.facts[4]",
             "severity": "一般"
           }
         ],
@@ -684,15 +2034,39 @@
           "pass": true
         },
         {
-          "rule": "判错的点写明原话和正确信息",
-          "pass": true
-        },
-        {
-          "rule": "评分和维度结论一致（取最低）",
+          "rule": "判错的点写明原话、正确信息和知识库路径",
           "pass": true
         },
         {
           "rule": "评语固定三段：①事实 ②逻辑 ③合规",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
           "pass": true
         }
       ]
@@ -700,45 +2074,68 @@
     "meta": {
       "dataset": "ge_label",
       "model": "（样例：按标注规则人工撰写）",
-      "prompt_version": "ge_label_v1（待接入）",
-      "labeled_at": "2026-12-02 17:00:00",
+      "prompt_version": "ge_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
       "confidence": 0.88,
       "watermark": {
         "dataset": "ge_label",
         "key": "ge_20260630_00373484|1",
         "run_id": "样例"
       },
-      "source_record_id": "ge_20260630_00373484"
+      "source_record_id": "ge_20260630_00373484",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "数值偏差",
+        "库外评价"
+      ],
+      "notes": "raw 取自交付样本（转写为合成数据，media_url 本来就为空，没有真实音频）；poi 的 poi_id / scenic_id / 省市区、kb_entry.source / coverage、clip_id、guide_id 手头没有原值，置 null。"
     }
   },
   {
-    "schema": "ai-label/1.0",
+    "schema": "ai-label/2.0",
     "sample_id": "senl_772157863_v1",
     "task": "SEN",
     "task_name": "游客反馈情感分析",
-    "input": {
-      "review_id": "772157863",
+    "modalities": [
+      "text"
+    ],
+    "raw": {
+      "review_id": 772157863,
+      "poi_id": null,
       "poi_name": "天山天池",
+      "user_id": null,
+      "user_level": null,
       "rating": 3.0,
       "publish_time": "2026-07-31 14:52:40",
+      "content": "故事吸引人，天池也好看，但是这个性价比不高。不过有一个地方点赞的，就是区间车很新很干净，而且不需要排队，效率高，坐车要系安全带，安全意识点赞",
+      "content_len": 70,
+      "images": null,
+      "useful_count": null,
+      "source": null,
       "travel_type": null,
-      "content": "故事吸引人，天池也好看，但是这个性价比不高。不过有一个地方点赞的，就是区间车很新很干净，而且不需要排队，效率高，坐车要系安全带，安全意识点赞"
+      "reply": null,
+      "is_deleted": null
     },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
     "reasoning": {
       "steps": [
         {
           "no": 1,
           "stage": "观察",
           "title": "读评论原文和元数据",
-          "content": "评论 70 字，评分 3 星（只作参考，不作判断依据）。先夸故事和天池，再用「但是」说性价比不高，又用「不过」转回夸区间车和坐车系安全带。",
+          "content": "评论 70 字，没有配图，评分 3 星（只作参考）。先夸故事和天池，再用「但是」说性价比不高，又用「不过」转回夸区间车和坐车系安全带。",
           "evidence": [
             {
-              "type": "input",
-              "ref": "review",
-              "quote": "故事吸引人，天池也好看，但是这个性价比不高。不过有一个地方点赞的，就是区间车很新很干净，而且不需要排队，效率高，坐车要系安全带，安全意识点赞"
+              "type": "raw",
+              "ref": "content",
+              "quote": "但是这个性价比不高"
             },
             {
-              "type": "input",
+              "type": "raw",
               "ref": "rating",
               "quote": "3.0"
             },
@@ -756,28 +2153,23 @@
           "content": "拆出 5 个评价对象：故事（文化内容）、天池（景观）、性价比（价格）、区间车（车况与排队效率）、坐车系安全带（安全管理）。",
           "evidence": [
             {
-              "type": "input",
-              "ref": "review",
+              "type": "raw",
+              "ref": "content",
               "quote": "故事吸引人"
             },
             {
-              "type": "input",
-              "ref": "review",
+              "type": "raw",
+              "ref": "content",
               "quote": "天池也好看"
             },
             {
-              "type": "input",
-              "ref": "review",
-              "quote": "但是这个性价比不高"
-            },
-            {
-              "type": "input",
-              "ref": "review",
+              "type": "raw",
+              "ref": "content",
               "quote": "区间车很新很干净，而且不需要排队，效率高"
             },
             {
-              "type": "input",
-              "ref": "review",
+              "type": "raw",
+              "ref": "content",
               "quote": "坐车要系安全带，安全意识点赞"
             }
           ]
@@ -786,7 +2178,7 @@
           "no": 3,
           "stage": "对照",
           "title": "对照实体码表、判极性",
-          "content": "故事吸引人 → 正面；天池好看 → 正面；性价比不高 → 负面；区间车新、干净、不排队、效率高 → 正面；要求系安全带、安全意识点赞 → 正面。都是明确褒贬，没有反讽、疑问或期望句。",
+          "content": "故事吸引人、天池好看、区间车新干净不排队、要求系安全带 → 正面；性价比不高 → 负面。都是明确褒贬，没有反讽、疑问或期望句。",
           "evidence": [
             {
               "type": "rule",
@@ -804,17 +2196,12 @@
           "no": 4,
           "stage": "排除",
           "title": "合并、拆分与剔除",
-          "content": "区间车「新、干净」和「不排队、效率高」是同一对象、同一极性，按规则合并 1 条；安全带属于安全维度，不和区间车合并；评论与景区相关、不是广告、对象明确，正常标注；共 5 条，没有超过上限。",
+          "content": "区间车「新、干净」和「不排队、效率高」是同一对象同一极性，合并 1 条；安全带属安全维度，不和区间车合并；内容与景区相关、不是广告，正常标注；共 5 条，没超上限。",
           "evidence": [
             {
               "type": "rule",
               "ref": "T4-抽取粒度(2)",
               "quote": "同一维度内多条相近表达合并 1 条"
-            },
-            {
-              "type": "rule",
-              "ref": "T4-抽取粒度(4)",
-              "quote": "一个情感只覆盖 1 个评价维度"
             },
             {
               "type": "rule",
@@ -827,7 +2214,7 @@
           "no": 5,
           "stage": "结论",
           "title": "情感反馈",
-          "content": "正常标注，5 条情感反馈：正面 4 条、负面 1 条（性价比）。",
+          "content": "正常标注，5 条情感反馈：正面 4 条、负面 1 条（性价比）；无配图，图证一律为无图。",
           "evidence": [
             {
               "type": "rule",
@@ -837,7 +2224,7 @@
           ]
         }
       ],
-      "summary": "评论先夸故事和天池，再说性价比不高，又夸区间车与安全提示，3星评分只作参考。按维度拆为5条：故事传说正面、天池景观正面、景区性价比负面、区间车车况与效率正面（新、干净、不排队合并为1条）、乘车安全带要求正面。安全与交通属不同维度不合并；内容与景区相关、对象明确，正常标注。"
+      "summary": "评论无配图，先夸故事和天池，再说性价比不高，又夸区间车与安全提示，3星评分只作参考。按维度拆为5条：故事传说正面、天池景观正面、景区性价比负面、区间车车况与效率正面（新、干净、不排队合并为1条）、乘车安全带要求正面。安全与交通属不同维度不合并；内容与景区相关、对象明确，正常标注。"
     },
     "output": {
       "discard": "正常标注",
@@ -848,7 +2235,8 @@
           "entity": "景区故事",
           "polarity": "正面",
           "opinion": "景区讲述的故事传说很吸引人",
-          "quote": "故事吸引人"
+          "quote": "故事吸引人",
+          "image_support": "无图"
         },
         {
           "level1": "景观资源",
@@ -856,7 +2244,8 @@
           "entity": "天池",
           "polarity": "正面",
           "opinion": "天池湖景好看，景色本身令人满意",
-          "quote": "天池也好看"
+          "quote": "天池也好看",
+          "image_support": "无图"
         },
         {
           "level1": "价格",
@@ -864,7 +2253,8 @@
           "entity": "景区整体",
           "polarity": "负面",
           "opinion": "景区整体游览的性价比不高",
-          "quote": "但是这个性价比不高"
+          "quote": "但是这个性价比不高",
+          "image_support": "无图"
         },
         {
           "level1": "交通",
@@ -872,7 +2262,8 @@
           "entity": "区间车",
           "polarity": "正面",
           "opinion": "区间车新且干净，无需排队，运行效率高",
-          "quote": "区间车很新很干净，而且不需要排队，效率高"
+          "quote": "区间车很新很干净，而且不需要排队，效率高",
+          "image_support": "无图"
         },
         {
           "level1": "安全",
@@ -880,7 +2271,8 @@
           "entity": "区间车安全带",
           "polarity": "正面",
           "opinion": "区间车要求系安全带，安全意识到位",
-          "quote": "坐车要系安全带，安全意识点赞"
+          "quote": "坐车要系安全带，安全意识点赞",
+          "image_support": "无图"
         }
       ]
     },
@@ -893,10 +2285,6 @@
           "pass": true
         },
         {
-          "rule": "极性只用三值，褒贬分开",
-          "pass": true
-        },
-        {
           "rule": "核心观点 10~30 字、含对象和评价点",
           "pass": true
         },
@@ -904,31 +2292,401 @@
           "rule": "实体在码表内",
           "pass": true,
           "note": "码表待产品确认，这里用的是暂定的一级 / 二级维度"
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
         }
       ]
     },
     "meta": {
       "dataset": "sen_label",
       "model": "（样例：按标注规则人工撰写）",
-      "prompt_version": "sen_label_v1（待接入）",
-      "labeled_at": "2026-12-02 17:00:00",
+      "prompt_version": "sen_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
       "confidence": 0.9,
       "watermark": {
         "dataset": "sen_label",
         "key": "772157863|1",
         "run_id": "样例"
       },
-      "source_record_id": "772157863"
+      "source_record_id": "772157863",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "一评多维",
+        "评分与情感不一致"
+      ],
+      "notes": "raw 只有 review_id、poi_name、rating、publish_time、content、travel_type 的原值，其余字段（含 images）手头没有原值，置 null。"
     }
   },
   {
-    "schema": "ai-label/1.0",
+    "schema": "ai-label/2.0",
+    "sample_id": "senl_684170023_v1",
+    "task": "SEN",
+    "task_name": "游客反馈情感分析",
+    "modalities": [
+      "image",
+      "text"
+    ],
+    "raw": {
+      "review_id": 684170023,
+      "poi_id": 75599,
+      "poi_name": "天坛公园",
+      "user_id": "U70231456",
+      "user_level": "V2",
+      "rating": 4,
+      "publish_time": "2026-08-10 17:26:41",
+      "content": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看！就是人也太多了吧，台阶上全是人，想拍张没人的照片根本不可能😅 检票倒是挺快的",
+      "content_len": 59,
+      "images": [
+        "https://dimg04.c-ctrip.com/images/1mh6c12000h7w8zjk3C96_W_640_10000.jpg?proc=autoorient"
+      ],
+      "useful_count": 6,
+      "source": "OTA评论",
+      "travel_type": "朋友结伴",
+      "reply": null,
+      "is_deleted": 0
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "img1",
+        "type": "image",
+        "role": "评论配图第 1 张",
+        "url_path": "images[0]",
+        "text_path": null
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "img1",
+        "aspect": "主体形态",
+        "desc": "圆形三重檐攒尖顶殿宇，屋面深蓝色琉璃瓦，顶端金色圆球宝顶",
+        "region": {
+          "bbox": [
+            110,
+            48,
+            945,
+            640
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "img1",
+        "aspect": "人流",
+        "desc": "殿前台基、台阶和前景挤满游客，台阶上几乎没有空位",
+        "region": {
+          "bbox": [
+            0,
+            620,
+            1000,
+            1000
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p3",
+        "media": "img1",
+        "aspect": "环境光线",
+        "desc": "晴天，光线充足，主体清晰",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p4",
+        "media": "img1",
+        "aspect": "设施状况",
+        "desc": "画面里没有检票口、闸机或排队队列",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      }
+    ],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读评论原文、配图和元数据",
+          "content": "评论 1 张配图：晴天正面拍的圆形三重檐蓝瓦殿宇（p1、p3），殿前和台阶挤满游客（p2）。文字先夸祈年殿震撼好看，再抱怨人太多，最后说检票快；评分 4 星只作参考。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "raw",
+              "ref": "rating",
+              "quote": "4"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(4)",
+              "quote": "评分不作为依据，必须独立判断文本情感"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评价维度与片段（图文对齐）",
+          "content": "文字拆出 3 个评价对象：祈年殿建筑外观、游客拥挤、检票效率。图文对齐：「蓝瓦金顶」对应图中深蓝琉璃瓦和金色宝顶（p1）；「台阶上全是人」对应图中台阶人群（p2）；检票在图里没有对应画面（p4）。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "台阶上全是人"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "检票倒是挺快的"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照实体码表、判极性",
+          "content": "建筑外观震撼好看 → 正面；人太多拍不了照 → 负面（拥挤）；检票快 → 正面。情感都以文字为准，配图对前两条是佐证，对检票无关。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(1)",
+              "quote": "三值：正面 / 中性 / 负面，不设混合"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-多模态(1)",
+              "quote": "情感以文字为准，图只作佐证；图文矛盾以文字为准并写明"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "合并、拆分与剔除",
+          "content": "「震撼」「好看」同一对象同一极性，合并 1 条；拥挤和检票是不同维度，分开；图里能看到的晴天、栏杆等文字没评价，不单凭图新增情感；表情符号不改变极性。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-抽取粒度(2)",
+              "quote": "同一维度内多条相近表达合并 1 条"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-多模态(2)",
+              "quote": "不单凭图片新增情感"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "情感反馈",
+          "content": "正常标注，3 条：建筑外观正面（图佐证）、游客拥挤负面（图佐证）、检票效率正面（图无关）。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-核心观点(1)(2)",
+              "quote": "含对象 + 评价点，10~30 字"
+            }
+          ]
+        }
+      ],
+      "summary": "评论配图为晴天正面拍的蓝瓦金顶三重檐殿宇，殿前台阶挤满游客。文字夸祈年殿震撼好看，与图中蓝瓦金顶互证，记正面；抱怨人多拍不了照，与图中台阶人群互证，记拥挤负面；检票快图中没有对应画面，记正面、图证无关。情感以文字为准，不单凭图新增；4星评分只作参考，正常标注3条。"
+    },
+    "output": {
+      "discard": "正常标注",
+      "feedbacks": [
+        {
+          "level1": "景观资源",
+          "level2": "人文景观",
+          "entity": "祈年殿",
+          "polarity": "正面",
+          "opinion": "祈年殿建筑震撼，蓝瓦金顶外观好看",
+          "quote": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看",
+          "image_support": "佐证"
+        },
+        {
+          "level1": "游览环境",
+          "level2": "拥挤程度",
+          "entity": "祈年殿台阶",
+          "polarity": "负面",
+          "opinion": "祈年殿台阶游客过多，难拍到无人照片",
+          "quote": "就是人也太多了吧，台阶上全是人，想拍张没人的照片根本不可能",
+          "image_support": "佐证"
+        },
+        {
+          "level1": "服务",
+          "level2": "入园效率",
+          "entity": "检票",
+          "polarity": "正面",
+          "opinion": "检票速度较快，入园顺畅",
+          "quote": "检票倒是挺快的",
+          "image_support": "无关"
+        }
+      ]
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "不超过 5 条，一条只覆盖一个维度",
+          "pass": true
+        },
+        {
+          "rule": "情感以文字为准，图只作佐证",
+          "pass": true
+        },
+        {
+          "rule": "实体在码表内",
+          "pass": true,
+          "note": "码表待产品确认，这里用的是暂定的一级 / 二级维度"
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "sen_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "sen_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.88,
+      "watermark": {
+        "dataset": "sen_label",
+        "key": "684170023|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "684170023",
+      "origin": "构造",
+      "difficulty": "中",
+      "tags": [
+        "图文互证",
+        "一评多维"
+      ],
+      "notes": "按原始数据规则 5.2 的数据字典构造的图文评论，配图为真实游客点评图。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
     "sample_id": "narl_nar_20260630_05058812_v1",
     "task": "NAR",
     "task_name": "智能叙事与个性化讲解",
-    "input": {
+    "modalities": [
+      "text"
+    ],
+    "raw": {
       "request_id": "nar_20260630_05058812",
+      "scene": null,
+      "request_time": null,
       "poi": {
+        "poi_id": null,
+        "poi_name": null,
+        "scenic_id": null,
+        "sub_poi_id": null,
         "sub_poi_name": "龙兴寺风景区",
         "province": "安徽省",
         "city": "滁州市",
@@ -985,12 +2743,26 @@
         ]
       },
       "visitor_profile": {
+        "visitor_id": null,
+        "性别": null,
+        "年龄": null,
         "年龄段": "36-45",
+        "客源省份": null,
         "客源城市": "成都市",
+        "客源城市等级": null,
+        "出游客群编码": null,
         "出游客群名称": "亲子家庭",
         "同行结构描述": "父母带1个孩子",
+        "同行成人数": null,
         "同行儿童数": 1,
+        "同行长者数": null,
         "儿童年龄": 12,
+        "收入水平": null,
+        "价格敏感度": null,
+        "会员等级": null,
+        "首选购票渠道": null,
+        "提前预订习惯": null,
+        "年出游次数": null,
         "偏好景区类别Top3": [
           "博物馆",
           "人文景观",
@@ -1000,7 +2772,9 @@
           "建筑美学",
           "宫廷史",
           "书画艺术"
-        ]
+        ],
+        "客户价值分层": null,
+        "最近到访日期": null
       },
       "task_params": {
         "字数上限": 300,
@@ -1014,6 +2788,10 @@
         "当前所处位置": "龙兴寺风景区附近"
       }
     },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
     "reasoning": {
       "steps": [
         {
@@ -1023,24 +2801,24 @@
           "content": "听众是亲子家庭：父母带 1 个 12 岁孩子，兴趣标签为建筑美学、宫廷史、书画艺术；当前在龙兴寺风景区附近，字数上限 300，没有指定风格。知识库 9 条；禁忌：不编数字、不渲染野史、不评论宗教信仰。",
           "evidence": [
             {
-              "type": "input",
+              "type": "raw",
               "ref": "visitor_profile.出游客群名称",
               "quote": "亲子家庭"
             },
             {
-              "type": "input",
+              "type": "raw",
               "ref": "visitor_profile.儿童年龄",
               "quote": "12"
             },
             {
-              "type": "input",
+              "type": "raw",
               "ref": "task_params.字数上限",
               "quote": "300"
             },
             {
-              "type": "input",
-              "ref": "sub_poi_knowledge.taboos",
-              "quote": "不得编造具体数字；不得渲染野史传闻；不得评论宗教信仰"
+              "type": "raw",
+              "ref": "sub_poi_knowledge.taboos[2]",
+              "quote": "不得评论宗教信仰"
             }
           ]
         },
@@ -1048,26 +2826,26 @@
           "no": 2,
           "stage": "提取",
           "title": "可用的知识点",
-          "content": "可讲：朱元璋敕建，前身是他早年出家礼佛的於皇寺（后称皇觉寺），洪武十六年（1383 年）始建；寺在凤凰山日精峰下；龙兴古刹牌楼、大雄宝殿、龙兴寺碑、第一山碑等景点；建议游玩 1-2 小时。",
+          "content": "可讲：朱元璋敕建，前身是他早年出家礼佛的於皇寺（后称皇觉寺），洪武十六年（1383 年）始建；寺在凤凰山日精峰下；龙兴古刹牌楼、大雄宝殿、龙兴寺碑、第一山碑；建议游玩 1-2 小时。",
           "evidence": [
             {
               "type": "knowledge",
-              "ref": "kb:景区简介",
-              "quote": "始建于明洪武十六年（1383年），是明朝开国皇帝朱元璋敕建的皇家寺庙，其前身为朱元璋早年出家礼佛的於皇寺（后称皇觉寺）"
+              "ref": "sub_poi_knowledge.facts[0].value",
+              "quote": "始建于明洪武十六年（1383年），是明朝开国皇帝朱元璋敕建的皇家寺庙"
             },
             {
               "type": "knowledge",
-              "ref": "kb:主要景点",
+              "ref": "sub_poi_knowledge.facts[3].value",
               "quote": "龙兴古刹牌楼,大雄宝殿,龙兴寺碑,第一山碑"
             },
             {
               "type": "knowledge",
-              "ref": "kb:山水资源",
+              "ref": "sub_poi_knowledge.facts[5].value",
               "quote": "凤凰山日精峰"
             },
             {
               "type": "knowledge",
-              "ref": "kb:建议游玩时长",
+              "ref": "sub_poi_knowledge.facts[6].value",
               "quote": "1-2小时"
             }
           ]
@@ -1076,7 +2854,7 @@
           "no": 3,
           "stage": "对照",
           "title": "对照画像定风格与篇幅",
-          "content": "出游客群为亲子家庭，优先于兴趣标签，定为亲子趣味型；12 岁孩子听得懂故事和小任务，用「找一找」「猜一猜」「比一比」互动；兼顾家长的宫廷史和书法兴趣，点到碑刻；控制在 300 字以内。",
+          "content": "出游客群为亲子家庭，优先于兴趣标签，定为亲子趣味型；12 岁孩子听得懂故事和小任务，用「找一找」「猜一猜」「比一比」互动；兼顾家长的书法和建筑兴趣，点到碑刻；控制在 300 字以内。",
           "evidence": [
             {
               "type": "rule",
@@ -1084,14 +2862,9 @@
               "quote": "出游客群 = 亲子家庭 → 亲子趣味型，压过兴趣标签"
             },
             {
-              "type": "rule",
-              "ref": "NAR-个性化",
-              "quote": "个性化落到画像字段：亲子看互动"
-            },
-            {
-              "type": "input",
+              "type": "raw",
               "ref": "visitor_profile.兴趣标签",
-              "quote": "建筑美学、宫廷史、书画艺术"
+              "quote": "书画艺术"
             }
           ]
         },
@@ -1099,7 +2872,7 @@
           "no": 4,
           "stage": "排除",
           "title": "舍弃的知识点与库外内容",
-          "content": "舍弃面积 1282.5 亩（对孩子太抽象）、3A 等级和称号（与现场游览无关）、文保和获评年份（数字多、孩子不感兴趣）；不加入知识库以外的传说和评价，不谈宗教信仰，不推销。",
+          "content": "舍弃面积 1282.5 亩（对孩子太抽象）、3A 等级和称号（与现场游览无关）、文保和获评年份；不加入知识库以外的传说和评价，不谈宗教信仰，不推销。",
           "evidence": [
             {
               "type": "rule",
@@ -1107,9 +2880,9 @@
               "quote": "知识只能来自知识库，宁可讲得薄，不可讲得假"
             },
             {
-              "type": "input",
-              "ref": "task_params.禁止事项",
-              "quote": "编造未收录事实、绝对化表述、商业推销"
+              "type": "raw",
+              "ref": "task_params.禁止事项[2]",
+              "quote": "商业推销"
             }
           ]
         },
@@ -1178,11 +2951,35 @@
           "pass": true
         },
         {
-          "rule": "风格标签与正文一致（亲子互动语气）",
+          "rule": "不评论宗教信仰、不推销",
           "pass": true
         },
         {
-          "rule": "不评论宗教信仰、不推销",
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
           "pass": true
         }
       ]
@@ -1190,15 +2987,22 @@
     "meta": {
       "dataset": "nar_label",
       "model": "（样例：按标注规则人工撰写）",
-      "prompt_version": "nar_label_v1（待接入）",
-      "labeled_at": "2026-12-02 17:00:00",
+      "prompt_version": "nar_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
       "confidence": 0.85,
       "watermark": {
         "dataset": "nar_label",
         "key": "nar_20260630_05058812|1",
         "run_id": "样例"
       },
-      "source_record_id": "nar_20260630_05058812"
+      "source_record_id": "nar_20260630_05058812",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "纯文本",
+        "亲子画像"
+      ],
+      "notes": "raw 取自交付样本；scene、request_time、poi 的 poi_id / poi_name / scenic_id / sub_poi_id、visitor_profile 中 16 个字段手头没有原值，置 null。本任务输入没有媒体，感知层为空。"
     }
   }
 ]

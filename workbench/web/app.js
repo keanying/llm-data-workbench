@@ -1750,7 +1750,7 @@
   function LbExportMenu({ f, label, theme, formats, disabled }) {
     return html`<${Dropdown} trigger="click" position="bottomRight" disabled=${disabled} render=${html`<${Dropdown.Menu}>
         <${Dropdown.Title}>完整结构 = 四张表按 label_task_id 拼好<//>
-        ${Object.entries(formats || {}).map(([k, t]) => html`<${Dropdown.Item} key=${k} onClick=${() => { window.location.href = lbExportUrl(f, k); }}>${t}${k === 'sft_jsonl' || k === 'std_sft_jsonl' ? html` <span className="muted sm">只出质检通过的</span>` : ''}<//>`)}<//>`}>
+        ${Object.entries(formats || {}).map(([k, t]) => html`<${Dropdown.Item} key=${k} onClick=${() => { window.location.href = lbExportUrl(f, k); }}>${t}${k.startsWith('sft_') ? html` <span className="muted sm">只出质检通过的</span>` : ''}<//>`)}<//>`}>
       <${Button} theme=${theme || 'light'} disabled=${disabled} icon=${html`<${Ic.IconDownload} />`}>${label}<//>
     <//>`;
   }
@@ -1759,10 +1759,16 @@
   function LbView({ d }) {
     const rec = d.record, lb = rec.label, q = rec.quality;
     const [big, setBig] = useState(false);
+    const [hl, setHl] = useState(null);  // 鼠标停在哪条图特征上：高亮它的 bbox
+    const boxes = rec.features.filter((f) => f.bbox);
     return html`<div className="lb-view">
       <div className="lb-top">
         <div className="lb-img">
-          <img src=${rec.image.image_url} referrerpolicy="no-referrer" onClick=${() => setBig(true)} alt="" />
+          <div className="lb-imgbox">
+            <img src=${rec.image.image_url} referrerpolicy="no-referrer" onClick=${() => setBig(true)} alt="" />
+            ${boxes.map((f) => html`<div key=${f.seq} className=${'lb-box' + (hl === f.seq ? ' on' : '')}
+              style=${{ left: f.bbox[0] / 10 + '%', top: f.bbox[1] / 10 + '%', width: (f.bbox[2] - f.bbox[0]) / 10 + '%', height: (f.bbox[3] - f.bbox[1]) / 10 + '%' }}><span>${f.seq}</span></div>`)}
+          </div>
           <div className="muted sm" style=${{ marginTop: 6, lineHeight: 1.6 }}>来源：<b style=${{ color: 'var(--ink)' }}>${rec.image.scenic_name}</b>${rec.image.poi_name && rec.image.poi_name !== rec.image.scenic_name ? ` · POI ${rec.image.poi_name}` : ''}
             <br />${[rec.image.province, rec.image.city, rec.image.district].filter(Boolean).join(' ')} · ${rec.image.image_width || '?'}×${rec.image.image_height || '?'}
             <br /><span className="num">${rec.image.record_id}</span> · <a href=${rec.image.image_url} target="_blank" rel="noreferrer">原图</a></div>
@@ -1785,8 +1791,10 @@
             <div className="m sm"><${Tag} size="small" color=${c.role === '来源' ? 'violet' : 'white'}>${c.role}<//> <span className="muted">${c.role === '来源' ? '' : c.pick_rule}</span></div>
             <div className="r">${c.reason || '—'}</div>
           </div>`)}</div>
-          <h4>② 图特征 <span className="muted sm">${rec.features.length} 条</span></h4>
-          ${rec.features.length ? html`<div className="lb-feats">${rec.features.map((f) => html`<div key=${f.seq}><${Tag} size="small" color="blue">${f.type}<//><span>${f.desc}</span></div>`)}</div>` : html`<div className="muted sm">—</div>`}
+          <h4>② 图特征（感知层） <span className="muted sm">${rec.features.length} 条 · ${boxes.length} 条带 bbox，鼠标停留在左图高亮</span></h4>
+          ${rec.features.length ? html`<div className="lb-feats">${rec.features.map((f) => html`<div key=${f.seq} onMouseEnter=${() => setHl(f.seq)} onMouseLeave=${() => setHl(null)}>
+            <b className="num muted">${f.seq}</b><${Tag} size="small" color="blue">${f.type}<//><span>${f.desc}</span>
+            ${f.bbox ? html`<span className="muted sm num">[${f.bbox.join(',')}]</span>` : f.type === '环境光线' ? html`<span className="muted sm">整图</span>` : html`<span className="lb-warn sm">未定位</span>`}</div>`)}</div>` : html`<div className="muted sm">—</div>`}
         </div>
       </div>
       <h4>③ 推理链 <span className="muted sm">主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论</span></h4>

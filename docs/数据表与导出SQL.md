@@ -46,12 +46,12 @@
 | 表 | 主键 | 内容 |
 |---|---|---|
 | `dwd_img_label_task_di` | `label_task_id` | 景点图像识别：一张图一次标注一行（图片、来源景区、标注结果、与来源是否一致、推理描述、预检、质检、模型、原始输出） |
-| `dwd_img_label_candidate_di` | `label_task_id` + `candidate_no` | 3 个候选：来源 / 干扰项、怎么挑的、模型判定（选中 / 排除 / 无法区分 / 不符）和理由 |
-| `dwd_img_label_feature_di` | `label_task_id` + `feature_seq` | 图特征（类型 + 描述） |
+| `dwd_img_label_candidate_di` | `label_task_id` + `candidate_no` | 3 个候选：来源 / 干扰项、怎么挑的、给模型看的核心景点 / 简介（shown_core / shown_desc）、模型判定（选中 / 排除 / 无法区分 / 不符）和理由 |
+| `dwd_img_label_feature_di` | `label_task_id` + `feature_seq` | 图特征（类型 + 描述 + bbox_x1 / y1 / x2 / y2，0~1000 归一化） |
 | `dwd_img_label_reason_step_di` | `label_task_id` + `step_no` | 推理链：主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论 |
 
 - `dwd_img_label_task_di.record_id` = 交付图片的 `record_id`（`ods_prd_poi_image_di` / `scenic_poi_image`）；`scenic_id` 是图片来源景区，候选表的 `scenic_id` 对客户景区表。
-- 导出（`GET /api/label/export?fmt=…`，筛选同「AI 标注」页）：`full_jsonl` / `full_json` 四张表拼好的完整结构；`sft_jsonl` 微调样本（只出 `model_called = 1 AND needs_review = 0`）；
+- 导出（`GET /api/label/export?fmt=…`，筛选同「AI 标注」页）：`std_jsonl` 标准 JSON（ai-label/2.0）；`sft_jsonl` / `sft_split_jsonl` / `sft_swift_jsonl` 微调样本（只出 `model_called = 1 AND needs_review = 0`，且标准校验通过）；`full_jsonl` / `full_json` 四张表拼好的完整结构；
   `csv_task` / `csv_candidate` / `csv_feature` / `csv_step` 各表原样（明细表按任务表的筛选条件 JOIN）。
 
 ### 4c. 生成水印（断点续跑）

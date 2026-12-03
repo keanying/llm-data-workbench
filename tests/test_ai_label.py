@@ -1,4 +1,4 @@
-"""ai_label（AI 标注 · 景点图像识别）的规则测试：候选、校验、四表组装、微调样本。不连数据库、不调模型。
+"""ai_label（AI 标注 · 景点图像识别）的规则测试：候选、校验（含 bbox 定位）、四表组装、标准 JSON、微调样本。不连数据库、不调模型。
 
     python -m pytest -q tests
 """
@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workbench.services.labeling import img_label as ai_label  # noqa: E402
+from workbench.services.labeling import standard  # noqa: E402
 
 
 def row(i, name, city, sub="湖泊湿地型", main="自然风光", grade="4A", province="某省"):
@@ -46,16 +47,34 @@ def good(cands, pick="A"):
     text = (f"图中主体为开阔湖面，近处有木质栈道和亲水平台，远处为低缓的荒漠山体轮廓，水色蓝绿，岸边芦苇成片，天空晴朗顺光。"
             f"排除{by[others[0]]}：图中没有其应有的城市楼群背景；排除{by[others[1]]}：图中芦苇荡与荒漠山体不符合其平原湖区外观。"
             f"综合判断为{by[pick]}。")
-    return {"features": [{"type": "主体形态", "desc": "开阔湖面"}, {"type": "参照物", "desc": "木质栈道"}, {"type": "颜色", "desc": "蓝绿水色"}],
+    return {"features": [{"type": "主体形态", "desc": "开阔湖面", "bbox": [0, 300, 1000, 800]}, {"type": "参照物", "desc": "木质栈道", "bbox": [100, 650, 520, 980]},
+                         {"type": "颜色", "desc": "蓝绿水色", "bbox": [0, 320, 1000, 700]}, {"type": "环境光线", "desc": "晴朗顺光", "bbox": None}],
             "candidates": [{"no": n, "decision": "选中" if n == pick else "排除", "reason": "图中芦苇和栈道与该候选外观" + ("一致" if n == pick else "不符，缺少其城市背景")} for n in by],
-            "steps": [{"step": s, "text": s + "的描述"} for s in ai_label.STEPS], "reasoning": text, "result": pick, "boundary": "无", "confidence": 0.9}
+            "steps": [{"step": s, "text": s + "的描述：按图中细节逐条说明" + (f"，判为{by[pick]}" if s == "结论" else "")} for s in ai_label.STEPS],
+            "reasoning": text, "result": pick, "boundary": "无", "confidence": 0.9}
 
 
 def test_check_accepts_rule_compliant_output():
     cands = ai_label.make_candidates(IMG, POOL, 7, 1)
     norm, flags = ai_label.check(good(cands), cands)
     assert flags == [], flags
-    assert norm["result_type"] == "match" and len(norm["features"]) == 3 and len(norm["steps"]) == 5
+    assert norm["result_type"] == "match" and len(norm["features"]) == 4 and len(norm["steps"]) == 5
+    assert norm["features"][0]["bbox"] == [0, 300, 1000, 800] and norm["features"][3]["bbox"] is None
+
+
+def test_check_requires_grounded_features():
+    cands = ai_label.make_candidates(IMG, POOL, 7, 1)
+    js = good(cands)
+    for f in js["features"]:
+        f["bbox"] = [500, 500, 400, 600]  # x1 > x2：无效
+    _, flags = ai_label.check(js, cands)
+    assert any("有效 bbox" in f for f in flags)
+    js = good(cands)
+    js["features"][1]["desc"] = f"{cands[0]['scenic_name']}的木质栈道"
+    _, flags = ai_label.check(js, cands)
+    assert any("写了景区名" in f for f in flags)
+    assert ai_label.norm_bbox([0.1, 0.2, 0.5, 0.9]) == [100, 200, 500, 900]  # 0~1 小数换算
+    assert ai_label.norm_bbox("[1,2,3,4]") is None
 
 
 def test_check_flags_rule_violations():
@@ -89,14 +108,33 @@ def test_rows_assemble_and_sft():
     for pick, consistent in ((src, 1), (wrong, 0)):
         norm, flags = ai_label.check(good(cands, pick), cands)
         rows = ai_label.build_rows(IMG, 1, cands, norm=norm, flags=flags, model="m")
-        assert len(rows["candidates"]) == 3 and len(rows["steps"]) == 5 and len(rows["features"]) == 3
+        assert len(rows["candidates"]) == 3 and len(rows["steps"]) == 5 and len(rows["features"]) == 4
         assert rows["task"]["is_consistent"] == consistent and rows["task"]["needs_review"] == (0 if consistent else 1)
         rec = ai_label.assemble(rows)
+        assert rec["features"][0]["bbox"] == [0, 300, 1000, 800] and rec["features"][3]["bbox"] is None
+        std = standard.from_img_record(rec)
+        assert standard.validate(std) == [], standard.validate(std)
+        assert std["raw"]["record_id"] == IMG["record_id"] and "scenic_name" in std["raw_hidden"]
+        assert std["perception"][0]["region"] == {"bbox": [0, 300, 1000, 800]} and std["perception"][3]["region"] == {"whole": True}
         sft = ai_label.sft_sample(rec)
-        out = json.loads(sft["messages"][2]["content"])
-        assert out["标注结果"] == rec["label"]["result"] and len(out["候选判断"]) == 3 and len(out["推理链"]) == 5
-        s = json.dumps(sft, ensure_ascii=False)  # 候选是来源还是干扰项、怎么挑的，不能进训练样本
-        assert all(x not in s for x in ("pick_rule", "candidate_role", "图片来源景区", "同子类型", "(来源)"))
+        content = sft["messages"][2]["content"]
+        assert content.startswith("<think>\n【感知】") and "bbox[0,300,1000,800]" in content
+        out = json.loads(content.split("</think>")[1])
+        assert out["result"] == rec["label"]["result"] and len(out["candidates"]) == 3
+        s = json.dumps(sft, ensure_ascii=False)  # 候选是来源还是干扰项、怎么挑的、来源景区，不能进训练样本
+        assert all(x not in s for x in ("pick_rule", "candidate_role", "图片来源景区", "同子类型", "(来源)", IMG["record_id"]))
+
+
+def test_v1_rows_without_bbox_go_to_review():
+    """img_label_v1 的旧数据没有 bbox：转成标准 JSON 时标需复核，不进微调样本。"""
+    cands = ai_label.make_candidates(IMG, POOL, 7, 1)
+    src = next(c["no"] for c in cands if c["role"] == "来源")
+    norm, flags = ai_label.check(good(cands, src), cands)
+    rows = ai_label.build_rows(IMG, 1, cands, norm=norm, flags=flags, model="m")
+    for f in rows["features"]:
+        f.update(bbox_x1=None, bbox_y1=None, bbox_x2=None, bbox_y2=None)
+    std = standard.from_img_record(ai_label.assemble(rows))
+    assert std["quality"]["needs_review"] and any(f.startswith("MM7") for f in std["quality"]["flags"])
 
 
 def test_precheck_invalid_rows_without_model():

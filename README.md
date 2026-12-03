@@ -95,12 +95,19 @@ cd llm-data-workbench
 | guide_eval / guide_narr 讲解评价 / 个性化讲解 | 知识单元ID\|版本 |
 | img_label AI 标注 · 景点图像识别 | label_task_id |
 
-## 标注输出标准（带思维链）
+## 标注输出标准（多模态思维链）
 
-五个数据集（景点图像识别、智能客服、讲解内容评价、评价情感、个性化讲解）用同一个结构 `ai-label/1.0`：
-`input` → `reasoning`（固定 5 步：观察 → 提取 → 对照 → 排除 → 结论，每步 `{no, stage, title, content, evidence}`，加 80~200 字推理描述）→ `output` → `quality` → `meta`。
-说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，五个数据集的样例在 `docs/样例/标准JSON_五个数据集.json`。
-AI 标注页导出里有「标准 JSON」和「微调样本 · 标准结构」。
+五个数据集（景点图像识别、智能客服、讲解内容评价、评价情感、个性化讲解）用同一套结构 `ai-label/2.0`：
+
+- `raw` 原样放 L1 原始记录（字段与交付表 / 原始数据字典一致，Schema 按数据集锁定，不改名不压平）；`prelabel` 是平台注入的候选 / 预标；
+- `media` 用路径指向 raw 里的图片、语音、录音转写、客服卡片（`image_url`、`turns[2].text`、`guide_clip.asr_text`）；
+- `perception` 感知层：逐个媒体写看到 / 听到的，图片带 bbox（0~1000），转写 / 卡片带字符区间；
+- `reasoning` 固定 5 步（观察 → 提取 → 对照 → 排除 → 结论），证据引用感知编号或 raw 路径 + 原文；`output` 英文 key；
+- 整条样本是纯对象，导出微调样本时才序列化（think / reasoning_content / ms-swift 三种）。
+
+`standard.validate()` 校验 Schema 和多模态规则 MM1~MM7（媒体全覆盖、定位合法、证据可回查、先看再想、感知不认名字……）。
+说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（8 条，含图片 / 语音 / 录音转写 / 卡片）在
+`docs/样例/标准JSON_五个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。
 
 ## 项目结构
 

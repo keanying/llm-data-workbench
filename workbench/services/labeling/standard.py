@@ -1,45 +1,68 @@
-"""AI 标注输出标准（ai-label/1.0）：五个数据集共用一个结构、同一套 5 步思维链。
+"""AI 标注输出标准 ai-label/2.0：多模态思维链（Multimodal CoT），五个数据集一个结构。
 
-    {
-      "schema": "ai-label/1.0", "sample_id": "...", "task": "IMG|CS|GE|SEN|NAR", "task_name": "...",
-      "input":     { 交给模型的输入（各任务不同） },
-      "reasoning": { "steps": [ 5 步，每步 {no, stage, title, content, evidence[]} ], "summary": "推理描述 80~200 字" },
-      "output":    { 标注结果（各任务不同，对应标注界面字段） },
-      "quality":   { "needs_review": bool, "checks": [{rule, pass, note}], "flags": [] },
-      "meta":      { dataset, model, prompt_version, labeled_at, confidence, watermark{dataset,key,run_id}, source_record_id }
-    }
+按「三层数据模型」组织，原始数据保持真实结构，思维链统一一套体系：
 
-5 步思维链的阶段固定：观察 → 提取 → 对照 → 排除 → 结论（stage 字段），title 写这一步在本任务里的叫法：
+    raw          L1 原始记录：字段名、层级、取值与交付数据 / 原始数据字典完全一致（Schema 按任务锁定字段，不改名、不压平）
+    raw_hidden   不给模型看的 raw 顶层字段（IMG 的来源景区等会泄漏答案的字段）
+    prelabel     L2 平台注入的预标 / 候选集（IMG 的 3 个候选，和标注时模型看到的候选资料一致）；没有为 null
+    media        多模态索引：不搬运数据，只用路径指向 raw 里的图片链接 / 转写 / 卡片文字（image_url、images[0]、turns[2].text、guide_clip.asr_text）
+    perception   感知层：逐个媒体的客观观察，每条带定位 —— 图片 bbox（0~1000 归一化）、转写 / 卡片的字符区间（可加时间）
+    reasoning    推理层：固定 5 步 观察 → 提取 → 对照 → 排除 → 结论；证据引用感知编号或 raw 路径（引用原文必须逐字取自该路径）
+    output       L3 标注结果（各任务字段，英文 key）
+    quality / meta
 
-    阶段  IMG 景点图像识别     CS 智能客服            GE 讲解内容评价            SEN 评价情感             NAR 个性化讲解
-    观察  主体形态与环境光线   逐轮读对话、找诉求句   读转写、找事实陈述         读评论原文和元数据       读画像（谁在听）和知识
-    提取  可验证视觉特征       意图候选与槽位         待核对的事实点、疑似错字   评价维度与对应片段       可用的知识点
-    对照  逐个对照 3 个候选    对照意图定义与拆分口径 逐点对照知识库（±2%）      对照实体码表、判极性     对照画像定风格与篇幅
-    排除  排除干扰项、看边界   不拆的、缺失槽位不补   ASR 还原、未提及、盲区     剔除规则、疑问 / 反讽    舍弃的知识点、库外内容
-    结论  标注结果             意图 / 槽位 / 回复     三维度 + 评分 + 评语       每条情感反馈             风格 + 讲解正文
+整条样本都是对象，不出现「字符串里套 JSON」。只有导出成对话微调格式（messages）时，因为对话协议的 content 只能是字符串，
+才在最后一步把模型输入、模型输出各序列化一次（to_sft / to_swift）。
 
-证据 evidence 统一写法：{type: input|knowledge|candidate|rule, ref: 定位, quote: 原文或要点}。
-完整定义（可机器校验）：docs/schema/ai_label.schema.json；样例：docs/样例/标准JSON_五个数据集.json。
+多模态规则（validate 逐条检查，编号写在问题前面）：
+    MM1 模态声明    modalities = media 的类型 + text，顺序固定；media id 不重复；url_path / text_path 在 raw 里取得到
+    MM2 媒体全覆盖  每个媒体至少 1 条感知（无关 / 失效也写一条「画面质量」），不能静默忽略
+    MM3 定位合法    图片要 bbox 或 whole；bbox 在 0~1000 内且 x1<x2、y1<y2；字符区间在文本长度内、quote 与原文逐字一致；时间不超时长
+    MM4 证据可追溯  感知编号存在且每条感知都被推理用到；raw / knowledge / prelabel 的路径取得到，quote 是该处原文
+    MM5 推理落地    有媒体的样本，第 1、2 步都要引用感知（先看再想）
+    MM6 感知中立    感知不写候选景区名（文字标识除外）、不写「显然」「一看就是」
+    MM7 任务约束    IMG 选中结果至少 2 条带 bbox 的可验证视觉特征且结论写出所选景区；raw_hidden 字段不能出现在推理和感知里
 """
+import copy
 import json
 import re
 
 from workbench.config import ROOT
 
-SCHEMA_VERSION = "ai-label/1.0"
+SCHEMA_VERSION = "ai-label/2.0"
 SCHEMA_FILE = ROOT / "docs" / "schema" / "ai_label.schema.json"
 STAGES = ["观察", "提取", "对照", "排除", "结论"]
 TASK_NAME = {"IMG": "景点图像识别", "CS": "智能客服对话", "GE": "讲解内容评价", "SEN": "游客反馈情感分析", "NAR": "智能叙事与个性化讲解"}
 DATASET = {"IMG": "img_label", "CS": "cs_label", "GE": "ge_label", "SEN": "sen_label", "NAR": "nar_label"}
+RAW_ID = {"IMG": "record_id", "CS": "session_id", "GE": "eval_task_id", "SEN": "review_id", "NAR": "request_id"}
 
-# 微调样本的系统提示：五个任务同一个开头（输出结构一样），后面接各自的任务规则要点
-SFT_SYSTEM_HEAD = ("你是文旅数据标注助手。按「观察 → 提取 → 对照 → 排除 → 结论」五步推理，每一步写清依据（引用输入原文、知识条目或规则）；"
-                   "不使用输入以外的知识，不做无依据断言，信息不足时如实说明。只输出 JSON：{\"reasoning\": {\"steps\": [...], \"summary\": \"...\"}, \"output\": {...}}。")
+MEDIA_TYPES = ["image", "video", "audio", "card"]
+MODALITY_ORDER = MEDIA_TYPES + ["text"]
+MEDIA_NAME = {"image": "图片", "video": "视频", "audio": "音频", "card": "卡片"}
+BBOX_SCALE = 1000  # bbox：按图片宽高归一化到 0~1000，左上角为原点（与豆包视觉、Qwen2-VL 的定位输出一致；Qwen2.5-VL 等用像素坐标的导出时换算）
+IMG_VERIFIABLE = {"主体形态", "层数", "顶部造型", "颜色", "材质结构", "参照物", "倒影", "文字标识"}
+ASSERT_RE = re.compile(r"显然|一看就是|一眼就(能|可)?(看出|认出)|毫无疑问|众所周知|肯定是")
+MM_RULES = {"MM1": "模态声明与媒体索引", "MM2": "媒体全覆盖（每个媒体都有感知）", "MM3": "定位合法（bbox / 字符区间 / 时间）",
+            "MM4": "证据可追溯（感知被引用、raw 路径与原文一致）", "MM5": "推理落地（第 1、2 步引用感知）", "MM6": "感知中立（不认名字、不下断言）",
+            "MM7": "任务约束与答案隔离"}
+
+# ---------------------------------------------------------------- 微调样本的系统提示
+SFT_SYSTEM_HEAD = (
+    "你是文旅多模态数据标注助手。输入是一条原始记录（JSON，字段保持业务系统原样）和其中的媒体（[img1]、[aud1]、[card1] 等）。先感知、再推理：\n"
+    "1. 感知：逐个媒体写客观观察，编号 p1、p2…；图片写 bbox [x1,y1,x2,y2]（按宽高归一化到 0~1000），转写 / 卡片写字符区间并原样引用；"
+    "只写看到 / 听到的，不认名字、不下结论；看不清、听不清如实写。\n"
+    "2. 推理：按「观察 → 提取 → 对照 → 排除 → 结论」五步，每步注明依据（感知编号、原始记录字段路径、知识条目、规则）；"
+    "不使用输入以外的知识，不做无依据断言，信息不足时如实说明。\n")
+SFT_SYSTEM_TAIL = {
+    "think": "先在 <think></think> 里写【感知】和【推理】，再输出标注结果 JSON。",
+    "split": "思考过程写【感知】和【推理】；最终回答只输出标注结果 JSON。",
+    "json": "只输出一个 JSON 对象，包含 perception、reasoning、output 三部分。",
+}
 SFT_SYSTEM_TASK = {
-    "IMG": "任务：景点图像识别。从 3 个候选景区中判断图中景点；至少引用 2 个可验证视觉特征，逐个点名排除干扰项；信息不足答「无法判断」，与候选都不符答「错配」，纯色或文字截图答「无效」。",
-    "CS": "任务：智能客服对话标注。识别游客诉求的意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖），同一对象同一诉求不拆，最多 3 个；槽位用英文 key，取不到就不写；回复只用对话里有依据的内容。",
-    "GE": "任务：讲解内容评价。按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；给 1~5 分和三段评语。",
-    "SEN": "任务：游客反馈情感分析。一个评价维度一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据；核心观点 10~30 字，含对象和评价点。",
+    "IMG": "任务：景点图像识别。从 3 个候选景区中判断图中景点；至少 2 个带 bbox 的可验证视觉特征，逐个点名排除干扰项；信息不足答「无法判断」，与候选都不符答「错配」，纯色或文字截图答「无效」。",
+    "CS": "任务：智能客服对话标注。游客发的图片 / 语音、客服发的卡片先感知，再和文字里的指代（这个、那张）对上；识别诉求意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖），同一对象同一诉求不拆，最多 3 个；槽位用英文 key，取不到就不写；回复只用对话里有依据的内容。",
+    "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；给 1~5 分和三段评语。",
+    "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；一个评价维度一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
     "NAR": "任务：个性化讲解。风格由画像推出（出游客群优先），只用知识库里的内容，宁可讲得薄、不可讲得假；不超过字数上限。",
 }
 
@@ -52,8 +75,108 @@ def _chars(s):
     return len(re.sub(r"\s", "", str(s or "")))
 
 
+def _norm_name(n):
+    return re.sub(r"(国家)?(AAAAA|AAAA|AAA|5A|4A|3A)?(级)?(旅游)?(风景名胜区|风景区|旅游区|旅游景区|景区|度假区|景点|游览区)$", "", str(n or ""))
+
+
+# ---------------------------------------------------------------- 路径：在 raw / prelabel 里取值
+_MISSING = object()  # get_path 不给 default 时：取不到就抛 KeyError
+_ABSENT = object()   # validate 用：取不到返回它
+_TOKEN = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
+
+
+def get_path(obj, path, default=_MISSING):
+    """按路径取值：turns[2].text、kb_entry.facts[4].value、images[0]。取不到返回 default（不给则抛 KeyError）。"""
+    cur = obj
+    for name, idx in _TOKEN.findall(str(path or "")):
+        try:
+            cur = cur[int(idx)] if idx else cur[name]
+        except (KeyError, IndexError, TypeError):
+            if default is _MISSING:
+                raise KeyError(path) from None
+            return default
+    return cur
+
+
+def media_url(std, m):
+    return get_path(std["raw"], m["url_path"], None) if m.get("url_path") else None
+
+
+def media_text(std, m):
+    return (get_path(std["raw"], m["text_path"], None) or "") if m.get("text_path") else ""
+
+
+def locate(text, quote, start=0):
+    """quote 在 text 里的字符区间 [s, e)（Python 切片）。找不到抛 ValueError。"""
+    s = text.find(quote, start)
+    if s < 0:
+        raise ValueError(f"原文里找不到「{quote}」")
+    return [s, s + len(quote)]
+
+
+def bbox_abs(bbox, width, height):
+    """0~1000 归一化 bbox → 像素坐标。"""
+    x1, y1, x2, y2 = bbox
+    return [round(x1 * width / BBOX_SCALE), round(y1 * height / BBOX_SCALE), round(x2 * width / BBOX_SCALE), round(y2 * height / BBOX_SCALE)]
+
+
+def modalities_of(std):
+    types = {m.get("type") for m in std.get("media") or []}
+    types.add("text")  # raw 总有文本字段（候选、对话、知识库、评论正文……）
+    return [t for t in MODALITY_ORDER if t in types]
+
+
+def model_view(std):
+    """模型看到的原始记录：raw 去掉 raw_hidden 字段，其余原样（顺序、字段名、层级不变）。"""
+    hidden = set(std.get("raw_hidden") or [])
+    return {k: v for k, v in (std.get("raw") or {}).items() if k not in hidden}
+
+
+# ---------------------------------------------------------------- 校验
+def _region_problems(std, p, m):
+    out, r = [], p.get("region") or {}
+    pid, t = p.get("id"), m.get("type")
+    if "bbox" in r:
+        b = r["bbox"]
+        if t not in ("image", "video"):
+            out.append(f"MM3 感知 {pid}：{MEDIA_NAME.get(t, t)}不能用 bbox")
+        elif not (isinstance(b, list) and len(b) == 4 and all(isinstance(v, (int, float)) for v in b)):
+            out.append(f"MM3 感知 {pid}：bbox 要 4 个数字 [x1,y1,x2,y2]")
+        elif not (all(0 <= v <= BBOX_SCALE for v in b) and b[0] < b[2] and b[1] < b[3]):
+            out.append(f"MM3 感知 {pid}：bbox {b} 越界或坐标顺序不对（0~{BBOX_SCALE}，x1<x2，y1<y2）")
+    if t == "image" and not ("bbox" in r or r.get("whole") is True):
+        out.append(f"MM3 感知 {pid}：图片感知要写 bbox，整图属性写 whole: true")
+    if "char" in r:
+        text, c = media_text(std, m), r["char"]
+        if not text:
+            out.append(f"MM3 感知 {pid}：媒体 {m.get('id')} 没有 text_path，不能用字符区间")
+        elif not (isinstance(c, list) and len(c) == 2 and 0 <= c[0] < c[1] <= len(text)):
+            out.append(f"MM3 感知 {pid}：字符区间 {c} 超出 {m.get('text_path')} 的长度 {len(text)}")
+        elif p.get("quote") != text[c[0]:c[1]]:
+            out.append(f"MM3 感知 {pid}：quote 与 {m.get('text_path')}[{c[0]}:{c[1]}] 不一致（原文是「{text[c[0]:c[1]]}」）")
+    elif t in ("audio", "card") and not r.get("whole"):
+        out.append(f"MM3 感知 {pid}：{MEDIA_NAME[t]}感知要写字符区间 char（整段属性写 whole: true）")
+    if "time" in r:
+        a, dur = r["time"], m.get("duration_sec")
+        if not (isinstance(a, list) and len(a) == 2 and 0 <= a[0] < a[1] and (dur is None or a[1] <= dur)):
+            out.append(f"MM3 感知 {pid}：时间区间 {a} 不合法（时长 {dur} 秒）")
+    return out
+
+
+def _quote_ok(val, quote):
+    if quote is None:
+        return True
+    if isinstance(val, str):
+        return quote in val
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return quote == str(val)
+    if isinstance(val, list) and all(isinstance(x, str) for x in val):
+        return quote in val or all(q in val for q in quote.split("、"))
+    return True
+
+
 def validate(std):
-    """校验一条标准 JSON：结构（JSON Schema）+ 几条通用规则。返回问题列表，空 = 通过。"""
+    """校验一条标准 JSON：结构（JSON Schema，含各任务 raw 的真实字段）+ 通用规则 + 多模态规则 MM1~MM7。返回问题列表，空 = 通过。"""
     problems = []
     try:
         import jsonschema
@@ -61,8 +184,14 @@ def validate(std):
         for e in sorted(v.iter_errors(std), key=lambda e: list(e.absolute_path)):
             problems.append(f"{'/'.join(str(p) for p in e.absolute_path) or '(根)'}：{e.message}")
     except ImportError:
-        problems += [f"缺少字段 {k}" for k in ("schema", "sample_id", "task", "input", "reasoning", "output", "quality", "meta") if k not in std]
+        problems += [f"缺少字段 {k}" for k in ("schema", "sample_id", "task", "modalities", "raw", "raw_hidden", "prelabel", "media", "perception",
+                                               "reasoning", "output", "quality", "meta") if k not in std]
+    raw = std.get("raw") or {}
+    media = std.get("media") or []
+    percs = std.get("perception") or []
     steps = (std.get("reasoning") or {}).get("steps") or []
+
+    # 思维链形状
     if [s.get("stage") for s in steps] != STAGES:
         problems.append(f"思维链阶段必须是 {' → '.join(STAGES)}")
     n = _chars((std.get("reasoning") or {}).get("summary"))
@@ -71,64 +200,319 @@ def validate(std):
     for s in steps[1:4]:
         if not s.get("evidence"):
             problems.append(f"第 {s.get('no')} 步（{s.get('stage')}）没有写证据")
+    task = std.get("task")
+    if task in RAW_ID and str(raw.get(RAW_ID[task])) != str((std.get("meta") or {}).get("source_record_id")):
+        problems.append(f"meta.source_record_id 应等于 raw.{RAW_ID[task]}")
+
+    # MM1 模态声明与媒体索引
+    if std.get("modalities") != modalities_of(std):
+        problems.append(f"MM1 modalities 应为 {modalities_of(std)}，现在是 {std.get('modalities')}")
+    by_media = {}
+    for m in media:
+        if m.get("id") in by_media:
+            problems.append(f"MM1 媒体 id 重复：{m.get('id')}")
+        by_media[m.get("id")] = m
+        for k in ("url_path", "text_path"):
+            if m.get(k) and get_path(raw, m[k], _ABSENT) is _ABSENT:
+                problems.append(f"MM1 媒体 {m.get('id')} 的 {k}「{m[k]}」在 raw 里取不到")
+        if not m.get("url_path") and not m.get("text_path"):
+            problems.append(f"MM1 媒体 {m.get('id')} 的 url_path、text_path 至少要有一个")
+
+    # MM2 / MM3 / MM6 感知
+    by_perc, covered = {}, set()
+    cand_names = [c.get("name") for c in (std.get("prelabel") or {}).get("candidates") or [] if c.get("name")]
+    for p in percs:
+        pid = p.get("id")
+        if pid in by_perc:
+            problems.append(f"MM4 感知编号重复：{pid}")
+        by_perc[pid] = p
+        m = by_media.get(p.get("media"))
+        if m is None:
+            problems.append(f"MM2 感知 {pid} 引用的媒体 {p.get('media')} 不存在")
+            continue
+        covered.add(m["id"])
+        problems += _region_problems(std, p, m)
+        desc = str(p.get("desc") or "")
+        hit = ASSERT_RE.search(desc)
+        if hit:
+            problems.append(f"MM6 感知 {pid} 出现无依据断言「{hit.group(0)}」")
+        if p.get("aspect") != "文字标识":
+            for nm in cand_names:
+                if nm in desc or (len(_norm_name(nm)) >= 2 and _norm_name(nm) in desc):
+                    problems.append(f"MM6 感知 {pid} 写了候选名「{nm}」：感知只写看到的，认名字放到推理里")
+    for mid in by_media:
+        if mid not in covered:
+            problems.append(f"MM2 媒体 {mid} 没有任何感知：无关或失效也要写一条说明")
+
+    # MM4 证据可追溯 / MM5 推理落地
+    used = set()
+    for s in steps:
+        for e in s.get("evidence") or []:
+            t, ref = e.get("type"), e.get("ref")
+            if t == "perception":
+                if ref not in by_perc:
+                    problems.append(f"MM4 第 {s.get('no')} 步引用的感知 {ref} 不存在")
+                used.add(ref)
+            elif t in ("raw", "knowledge", "prelabel"):
+                src = raw if t != "prelabel" else (std.get("prelabel") or {})
+                val = get_path(src, ref, _ABSENT)
+                if val is _ABSENT:
+                    problems.append(f"MM4 第 {s.get('no')} 步引用的 {t} 路径「{ref}」取不到")
+                elif not _quote_ok(val, e.get("quote")):
+                    problems.append(f"MM4 第 {s.get('no')} 步引用 {ref} 的 quote「{e.get('quote')}」不是该处原文")
+                elif t != "prelabel" and ref.split(".")[0].split("[")[0] in set(std.get("raw_hidden") or []):
+                    problems.append(f"MM7 第 {s.get('no')} 步引用了不给模型看的字段 {ref}")
+    for pid in by_perc:
+        if pid not in used:
+            problems.append(f"MM4 感知 {pid} 没有被推理引用")
+    if media:
+        for s in steps[:2]:
+            if not any(e.get("type") == "perception" for e in s.get("evidence") or []):
+                problems.append(f"MM5 第 {s.get('no')} 步（{s.get('stage')}）要引用感知：先看再想")
+
+    # MM7 任务约束
+    out = std.get("output") or {}
+    if task == "IMG" and out.get("result_type") == "match":
+        grounded = [p for p in percs if p.get("aspect") in IMG_VERIFIABLE and "bbox" in (p.get("region") or {})]
+        if len(grounded) < 2:
+            problems.append("MM7 IMG 选中结果至少要 2 条带 bbox 的可验证视觉特征")
+        last = steps[-1].get("content", "") if steps else ""
+        if out.get("result") and out["result"] not in last and _norm_name(out["result"]) not in last:
+            problems.append(f"MM7 结论步没有写出所选景区「{out['result']}」")
     return problems
 
 
-def to_sft(std):
-    """标准 JSON → 微调样本（messages）。五个任务转换方式一样：user = 输入，assistant = {reasoning, output}。
-    IMG 的图片放成 image_url，其余输入原样转成 JSON 文本；quality、meta 不进样本。"""
-    task, inp = std["task"], dict(std["input"])
-    content = []
-    if task == "IMG":
-        content.append({"type": "image_url", "image_url": {"url": inp.pop("image_url")}})
-    content.append({"type": "text", "text": json.dumps(inp, ensure_ascii=False)})
-    answer = {"reasoning": std["reasoning"], "output": std["output"]}
-    return {"id": std["sample_id"], "task": task, "messages": [
-        {"role": "system", "content": SFT_SYSTEM_HEAD + SFT_SYSTEM_TASK[task]},
-        {"role": "user", "content": content},
-        {"role": "assistant", "content": json.dumps(answer, ensure_ascii=False)}]}
+def mm_checks(std):
+    """多模态规则逐条的通过情况，用于填 quality.checks。"""
+    probs = validate(std)
+    out = []
+    for k, name in MM_RULES.items():
+        hit = [p[4:] for p in probs if p.startswith(k + " ")]
+        out.append({"rule": f"{k} {name}", "pass": not hit, **({"note": "；".join(hit)[:300]} if hit else {})})
+    return out
+
+
+# ---------------------------------------------------------------- 思维链文本（<think> / reasoning_content）
+def _region_str(p, media_by_id=None, bbox="norm"):
+    r = p.get("region") or {}
+    bits = []
+    if "time" in r:
+        bits.append(f"{r['time'][0]}~{r['time'][1]}s")
+    if "bbox" in r:
+        b = r["bbox"]
+        m = (media_by_id or {}).get(p.get("media")) or {}
+        if bbox == "abs" and m.get("width") and m.get("height"):
+            b = bbox_abs(b, m["width"], m["height"])
+        bits.append(f"bbox[{','.join(str(v) for v in b)}]")
+    if "char" in r:
+        bits.append(f"char[{r['char'][0]},{r['char'][1]}]")
+    return " ".join(bits) or "整体"
+
+
+def render_cot(std, bbox="norm"):
+    """感知 + 五步推理 → 一段文本（放进 <think> 或 reasoning_content）。"""
+    media_by_id = {m["id"]: m for m in std.get("media") or []}
+    lines = []
+    if std.get("perception"):
+        lines.append("【感知】")
+        for p in std["perception"]:
+            q = f"「{p['quote']}」" if p.get("quote") else ""
+            clar = f"（{p['clarity']}）" if p.get("clarity") and p["clarity"] != "清晰" else ""
+            lines.append(f"[{p['id']}] {p['media']}·{p['aspect']} {_region_str(p, media_by_id, bbox)}{q}：{p['desc']}{clar}")
+    lines.append("【推理】")
+    for s in std["reasoning"]["steps"]:
+        refs = "、".join(dict.fromkeys(e["ref"] for e in s.get("evidence") or []))
+        lines.append(f"{'①②③④⑤'[s['no'] - 1]} {s['stage']}｜{s['title']}：{s['content']}" + (f"（依据：{refs}）" if refs else ""))
+    lines.append("【小结】" + std["reasoning"]["summary"])
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 微调样本（导出时的最后一步序列化）
+def _is_fetchable(url):
+    return isinstance(url, str) and url.startswith(("http://", "https://", "data:"))
+
+
+def _media_head(m):
+    bits = [f"[{m['id']}]", m.get("role") or MEDIA_NAME.get(m["type"], m["type"])]
+    if m.get("width"):
+        bits.append(f"{m['width']}×{m.get('height')}")
+    if m.get("duration_sec"):
+        bits.append(f"{m['duration_sec']} 秒")
+    if m.get("text_path"):
+        bits.append(f"（文字在 {m['text_path']}）")
+    return " ".join(str(b) for b in bits)
+
+
+def user_parts(std, audio=True):
+    """user 消息内容（OpenAI / 方舟 content parts）：媒体逐个「[id] 标签 + 媒体本身」，然后是原始记录（raw 去掉隐藏字段，字段原样）和预标。
+    音频 / 语音 / 卡片的文字本来就在原始记录里，不另抄一份；audio=False 时不附音频文件（目标模型听不了音频时用转写）。"""
+    parts = []
+
+    def text(s):
+        if parts and parts[-1]["type"] == "text":
+            parts[-1]["text"] += "\n" + s
+        else:
+            parts.append({"type": "text", "text": s})
+
+    for m in std.get("media") or []:
+        text(_media_head(m))
+        url = media_url(std, m)
+        if m["type"] == "image" and url:
+            parts.append({"type": "image_url", "image_url": {"url": url}})
+        elif m["type"] == "video" and _is_fetchable(url):
+            parts.append({"type": "video_url", "video_url": {"url": url}})
+        elif m["type"] == "audio" and audio and _is_fetchable(url):
+            parts.append({"type": "audio_url", "audio_url": {"url": url}})
+    text("原始记录：" + json.dumps(model_view(std), ensure_ascii=False))
+    if std.get("prelabel"):
+        text("候选 / 预标：" + json.dumps(std["prelabel"], ensure_ascii=False))
+    return parts
+
+
+def _target(std, style, bbox="norm"):
+    """模型要学的输出：(content, reasoning_content)。"""
+    out = json.dumps(std["output"], ensure_ascii=False)
+    if style == "think":
+        return f"<think>\n{render_cot(std, bbox)}\n</think>\n\n{out}", None
+    if style == "split":
+        return out, render_cot(std, bbox)
+    if style == "json":
+        perc = copy.deepcopy(std.get("perception") or [])
+        if bbox == "abs":
+            mb = {m["id"]: m for m in std.get("media") or []}
+            for p in perc:
+                m = mb.get(p["media"]) or {}
+                if "bbox" in p["region"] and m.get("width"):
+                    p["region"]["bbox"] = bbox_abs(p["region"]["bbox"], m["width"], m["height"])
+        return json.dumps({"perception": perc, "reasoning": std["reasoning"], "output": std["output"]}, ensure_ascii=False), None
+    raise ValueError(f"未知 style：{style}（think / split / json）")
+
+
+def to_sft(std, style="think", audio=True, bbox="norm"):
+    """标准 JSON → 对话微调样本（OpenAI / 方舟 messages）。五个任务转换方式一样，quality、meta 不进样本。
+    style：think（默认）= assistant 输出 <think>感知 + 五步推理</think> + 结果 JSON；
+           split = reasoning_content 放思维链、content 只放结果 JSON（方舟 / DeepSeek 风格）；
+           json  = assistant 输出 {perception, reasoning, output}（结构化思维链，适合要程序解析中间过程的场景）。
+    bbox：norm = 0~1000 归一化（默认）；abs = 换算成像素坐标（需要 media 有 width / height）。"""
+    task = std["task"]
+    content, reasoning = _target(std, style, bbox)
+    asst = {"role": "assistant", "content": content}
+    if reasoning is not None:
+        asst["reasoning_content"] = reasoning
+    return {"id": std["sample_id"], "task": task, "modalities": std.get("modalities") or [], "messages": [
+        {"role": "system", "content": SFT_SYSTEM_HEAD + SFT_SYSTEM_TAIL[style] + "\n" + SFT_SYSTEM_TASK[task]},
+        {"role": "user", "content": user_parts(std, audio=audio)},
+        asst]}
+
+
+def to_swift(std, style="think", audio=True, bbox="norm"):
+    """标准 JSON → ms-swift / LLaMA-Factory 多模态格式：文本里用 <image> <audio> <video> 占位，媒体链接放 images / audios / videos。"""
+    if style not in ("think", "json"):
+        raise ValueError("to_swift 只支持 style=think / json")
+    lines, extra = [], {"images": [], "audios": [], "videos": []}
+    for p in user_parts(std, audio=audio):
+        if p["type"] == "text":
+            lines.append(p["text"])
+        else:
+            kind = p["type"].split("_")[0]
+            lines.append(f"<{kind}>")
+            extra[kind + "s"].append(p[p["type"]]["url"])
+    content, _ = _target(std, style, bbox)
+    row = {"id": std["sample_id"], "task": std["task"], "messages": [
+        {"role": "system", "content": SFT_SYSTEM_HEAD + SFT_SYSTEM_TAIL[style] + "\n" + SFT_SYSTEM_TASK[std["task"]]},
+        {"role": "user", "content": "\n".join(lines)},
+        {"role": "assistant", "content": content}]}
+    row.update({k: v for k, v in extra.items() if v})
+    return row
 
 
 # ---------------------------------------------------------------- 景点图像识别：现有结果（四张表拼好的完整结构）→ 标准 JSON
+IMG_HIDDEN = ["record_id", "poi_id", "poi_name", "scenic_id", "scenic_name", "lon", "lat", "province", "city", "district", "total_count", "review_id"]
+
+
+def _int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def img_raw(img):
+    """图片交付表一行（ods_prd_poi_image_di 的字段）。rec['image'] 里没有的字段为 null。"""
+    return {"record_id": img["record_id"], "poi_id": _int(img.get("poi_id")), "poi_name": img.get("poi_name"),
+            "scenic_id": img["scenic_id"], "scenic_name": img.get("scenic_name"), "image_url": img["image_url"],
+            "lon": img.get("lon"), "lat": img.get("lat"), "province": img.get("province"), "city": img.get("city"), "district": img.get("district"),
+            "total_count": _int(img.get("total_count")), "review_id": _int(img.get("review_id")), "image_id": int(img["image_id"]),
+            "width": _int(img.get("image_width") or img.get("width")), "height": _int(img.get("image_height") or img.get("height")),
+            "collect_time": img.get("collect_time"), "data_source": img.get("data_source"), "is_modified": _int(img.get("is_modified"))}
+
+
 def from_img_record(rec, run_id=None):
-    """img_label.assemble() 的结果 → ai-label/1.0。现有推理链是 T1 的 5 步（主体形态 / 材质结构 / 环境光线 / 逐一排除 / 结论），
-    按统一阶段归并：观察 = 主体形态 + 环境光线；提取 = 材质结构 + 图特征；对照 = 3 个候选逐个比对；排除 = 逐一排除；结论。"""
+    """img_label.assemble() 的结果 → ai-label/2.0。
+    图特征 → 感知层（带 bbox 的成为可定位感知；img_label_v1 的旧数据没有 bbox，记成 whole，校验会报 MM7、转为需复核）。
+    T1 的 5 步按统一阶段归并：观察 = 主体形态 + 环境光线；提取 = 材质结构 + 其余图特征；对照 = 3 个候选；排除 = 逐一排除；结论。"""
     st = {s["step"]: s["text"] for s in rec["reasoning"]["steps"]}
-    feats = rec["features"]
-    cands = rec["candidates"]
-    ev_img = lambda q: {"type": "input", "ref": "image", "quote": q}  # noqa: E731
+    feats, cands, img = rec["features"], rec["candidates"], rec["image"]
+    lb, q, src = rec["label"], rec["quality"], rec["source"]
+    perception = []
+    for i, f in enumerate(feats, 1):
+        bb = f.get("bbox")
+        perception.append({"id": f"p{i}", "media": "img1", "aspect": f["type"], "desc": f["desc"],
+                           "region": {"bbox": bb} if bb and f["type"] != "环境光线" else {"whole": True}, "clarity": "清晰"})
+    if not perception:  # 预检判无效、没调模型：也要说明图怎么了
+        perception.append({"id": "p1", "media": "img1", "aspect": "画面质量", "desc": f"预检：{q.get('precheck') or '无可用特征'}",
+                           "region": {"whole": True}, "clarity": "模糊"})
+    first = {"主体形态", "环境光线", "画面质量"}
+    ev = lambda ps: [{"type": "perception", "ref": p["id"]} for p in ps]  # noqa: E731
+    p1 = [p for p in perception if p["aspect"] in first] or perception[:1]
+    p2 = [p for p in perception if p not in p1] or perception[:1]
+    ci = {c["no"]: i for i, c in enumerate(cands)}
     steps = [
-        dict(no=1, stage="观察", title="主体形态与环境光线", content=" ".join(x for x in (st.get("主体形态"), st.get("环境光线")) if x) or "—",
-             evidence=[ev_img(f["desc"]) for f in feats if f["type"] in ("主体形态", "环境光线")]),
-        dict(no=2, stage="提取", title="可验证视觉特征", content=st.get("材质结构") or "；".join(f"{f['type']}：{f['desc']}" for f in feats),
-             evidence=[ev_img(f"{f['type']}：{f['desc']}") for f in feats if f["type"] not in ("主体形态", "环境光线")]),
-        dict(no=3, stage="对照", title="逐个对照 3 个候选", content="；".join(f"{c['no']} {c['scenic_name']}：{c['reason']}" for c in cands),
-             evidence=[{"type": "candidate", "ref": f"candidate:{c['no']}", "quote": c["scenic_name"]} for c in cands]),
+        dict(no=1, stage="观察", title="主体形态与环境光线", content=" ".join(x for x in (st.get("主体形态"), st.get("环境光线")) if x) or lb["result"],
+             evidence=ev(p1)),
+        dict(no=2, stage="提取", title="可验证视觉特征", content=st.get("材质结构") or "；".join(f"{p['aspect']}：{p['desc']}" for p in p2),
+             evidence=ev(p2)),
+        dict(no=3, stage="对照", title="逐个对照 3 个候选", content="；".join(f"{c['no']} {c['scenic_name']}：{c['reason'] or '—'}" for c in cands),
+             evidence=[{"type": "prelabel", "ref": f"candidates[{ci[c['no']]}]"} for c in cands]),
         dict(no=4, stage="排除", title="排除干扰项、检查边界", content=st.get("逐一排除") or "—",
-             evidence=[{"type": "candidate", "ref": f"candidate:{c['no']}", "quote": f"{c['decision']}：{c['reason']}"} for c in cands
+             evidence=[{"type": "prelabel", "ref": f"candidates[{ci[c['no']]}].name", "quote": c["scenic_name"]} for c in cands
                        if c["decision"] in ("排除", "无法区分", "不符")]
              + [{"type": "rule", "ref": "T1-推理描述(4)", "quote": "每条排除都要带理由，逐个点名"}]),
-        dict(no=5, stage="结论", title="标注结果", content=st.get("结论") or rec["label"]["result"],
-             evidence=[{"type": "rule", "ref": "T1-边界与丢弃", "quote": f"边界情况：{rec['label']['boundary'] or '无'}"}]),
+        dict(no=5, stage="结论", title="标注结果", content=st.get("结论") or lb["result"],
+             evidence=[{"type": "rule", "ref": "T1-边界与丢弃", "quote": f"边界情况：{lb['boundary'] or '无'}"}]),
     ]
-    lb, q, src = rec["label"], rec["quality"], rec["source"]
-    return {
+    raw = img_raw(img)
+    media = {"id": "img1", "type": "image", "role": "待识别图片（游客点评图）", "url_path": "image_url", "text_path": None}
+    if raw["width"] and raw["height"]:
+        media.update(width=raw["width"], height=raw["height"])
+    std = {
         "schema": SCHEMA_VERSION, "sample_id": rec["label_task_id"], "task": "IMG", "task_name": TASK_NAME["IMG"],
-        "input": {"image_url": rec["image"]["image_url"],
-                  "candidates": [{"no": c["no"], "name": c["scenic_name"], "region": f"{c['province'] or ''}{c['city'] if c['city'] != c['province'] else ''}"}
-                                 for c in cands]},
-        "reasoning": {"steps": steps, "summary": rec["reasoning"]["text"]},
+        "modalities": ["image", "text"], "raw": raw, "raw_hidden": IMG_HIDDEN,
+        "prelabel": {"candidates": [{"no": c["no"], "scenic_id": c["scenic_id"], "name": c["scenic_name"],
+                                     "region": f"{c['province'] or ''}{c['city'] if c['city'] != c['province'] else ''}",
+                                     "main_type": c.get("main_type"), "sub_type": c.get("sub_type"), "core": c.get("core"), "desc": c.get("desc")}
+                                    for c in cands]},
+        "media": [media],
+        "perception": perception,
+        "reasoning": {"steps": steps, "summary": rec["reasoning"]["text"] or lb["result"]},
         "output": {"result_type": lb["result_type"], "result": lb["result"], "candidate_no": lb["candidate_no"],
-                   "candidates": [{"no": c["no"], "name": c["scenic_name"], "decision": c["decision"] or "不符", "reason": c["reason"] or "—"} for c in cands],
-                   "features": [{"type": f["type"], "desc": f["desc"]} for f in feats], "boundary": lb["boundary"] or "无"},
-        "quality": {"needs_review": bool(q["needs_review"]), "flags": list(q["check_flags"]),
-                    "checks": [{"rule": "T1 规则检查（字数、特征、逐个排除、图外知识、无依据断言）", "pass": not q["check_flags"]},
-                               {"rule": "选中项与图片来源景区一致", "pass": lb["is_consistent"] in (1, True, None),
-                                "note": "非选中结果不比对" if lb["is_consistent"] is None else ""}]},
+                   "candidates": [{"no": c["no"], "decision": c["decision"] or "不符", "reason": c["reason"] or "—"} for c in cands],
+                   "boundary": lb["boundary"] or "无"},
+        "quality": {"needs_review": bool(q["needs_review"]), "flags": list(q["check_flags"]), "checks": []},
         "meta": {"dataset": "img_label", "model": src.get("model") or "", "prompt_version": src.get("prompt_version") or "",
                  "labeled_at": src.get("labeled_at") or "",
                  **({"confidence": lb["confidence"]} if lb.get("confidence") is not None else {}),
                  "watermark": {"dataset": "img_label", "key": rec["label_task_id"],
                                "run_id": run_id or ((src.get("watermark") or {}).get("run_id") or "")},
-                 "source_record_id": rec["image"]["record_id"]},
+                 "source_record_id": img["record_id"], "origin": "真实",
+                 **({"tags": [lb["boundary"]]} if lb.get("boundary") and lb["boundary"] != "无" else {})},
     }
+    checks = [{"rule": "T1 规则检查（字数、特征、逐个排除、图外知识、无依据断言）", "pass": not q["check_flags"]},
+              {"rule": "选中项与图片来源景区一致", "pass": lb["is_consistent"] in (1, True, None),
+               **({"note": "非选中结果不比对"} if lb["is_consistent"] is None else {})}]
+    mm = mm_checks(std)
+    std["quality"]["checks"] = checks + mm
+    if not all(c["pass"] for c in mm):
+        std["quality"]["needs_review"] = True
+        std["quality"]["flags"] += [f"{c['rule']}：{c.get('note', '')}" for c in mm if not c["pass"]]
+    return std

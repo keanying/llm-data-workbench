@@ -46,7 +46,7 @@ from workbench.config import settings
 
 OUT_ROOT = settings.path("out_dir")
 SCENIC_CSV = settings.path("data_dir") / "scenic" / "pft_ai_dim_prd_scenic_base_yr_f.csv"
-PROMPT_VERSION = "img_label_v1"
+PROMPT_VERSION = "img_label_v2"  # v2：图特征带 bbox（感知可定位），候选资料入库
 
 TASK_TABLE = settings.tables.img_label_task  # config.yaml tables 段
 CAND_TABLE = settings.tables.img_label_candidate
@@ -58,8 +58,9 @@ STEP_TABLE = settings.tables.img_label_step
 RESULT_NAME = {"match": "景区名称", "unsure": "无法判断", "mismatch": "错配", "invalid": "无效"}
 RESULT_TYPE = {v: k for k, v in RESULT_NAME.items() if k != "match"}
 STEPS = ["主体形态", "材质结构", "环境光线", "逐一排除", "结论"]
-FEATURE_TYPES = ["主体形态", "层数", "顶部造型", "颜色", "材质结构", "参照物", "倒影", "文字标识", "环境光线"]
-VERIFIABLE = set(FEATURE_TYPES) - {"环境光线"}  # 「可验证视觉特征」：光线不算
+FEATURE_TYPES = ["主体形态", "层数", "顶部造型", "颜色", "材质结构", "参照物", "倒影", "文字标识", "环境光线", "人流", "画面质量"]
+VERIFIABLE = set(FEATURE_TYPES) - {"环境光线", "人流", "画面质量"}  # 「可验证视觉特征」：光线、人流、画面质量不算
+BBOX_COLS = ("bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2")
 DECISIONS = ["选中", "排除", "无法区分", "不符"]
 BOUNDARIES = ["无", "局部特写或遮挡", "同框多主体", "夜景雾天逆光", "主体与候选不符", "纯色或文字截图"]
 REASON_MIN, REASON_MAX = 80, 200
@@ -322,15 +323,22 @@ def data_uri(data, ctype):
 
 
 # ---------------------------------------------------------------- 提示词与校验
+def shown(c, n=90):
+    """候选资料里真正给模型看的那一段（核心景点、简介都截断过）：提示词和入库（L2 预标）用同一份。"""
+    core = (c.get("core") or "")[:40] or None
+    d = re.sub(r"\s+", "", c.get("desc") or "")
+    return core, ((d[:n] + "…" if len(d) > n else d) or None)
+
+
 def _brief(c, n=90):
     bits = [f"{c['province']}{c['city'] if c['city'] != c['province'] else ''}" or "地区未知"]
     if c["main_type"] or c["sub_type"]:
         bits.append("类型 " + "·".join(x for x in (c["main_type"], c["sub_type"]) if x))
-    if c["core"]:
-        bits.append("核心景点 " + c["core"][:40])
-    if c["desc"]:
-        d = re.sub(r"\s+", "", c["desc"])
-        bits.append("简介 " + (d[:n] + "…" if len(d) > n else d))
+    core, desc = shown(c, n)
+    if core:
+        bits.append("核心景点 " + core)
+    if desc:
+        bits.append("简介 " + desc)
     return f"{c['no']}. {c['scenic_name']}｜" + "｜".join(bits)
 
 
@@ -347,6 +355,8 @@ def build_prompt(cands, fix=None):
 标注规则：
 1. 推理顺序固定：主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论。
 2. 至少引用 2 个图中直接看得到、可验证的视觉特征（层数、颜色、顶部造型、参照物、倒影、材质、匾额 / 招牌上的文字等）。
+   每个特征写 bbox = [x1,y1,x2,y2]：这个特征在图中的位置，坐标按图片宽高归一化到 0~1000，左上角为原点；环境光线、画面质量这类整图属性 bbox 写 null。
+   features 只写看到的东西，不写景区名（匾额、招牌上能读出的文字除外，type 用「文字标识」）。
 3. 禁止图外知识：不能写建造年代、高度数字、「地标」「著名」「始建于」之类图上看不出的信息；排除理由可以拿图中特征对比候选景区应有的外观。
 4. 禁止无依据断言：不能写「显然」「一看就是」；另外两个候选都要点名，并各给一条具体理由，不能一句「其他都不像」。
 5. 推理描述 {REASON_MIN}~{REASON_MAX} 字。
@@ -358,7 +368,7 @@ def build_prompt(cands, fix=None):
    - 纯色图、纯文字截图、看不清内容 → 「{RESULT_NAME['invalid']}」。
 
 只输出一个 JSON 对象，不要输出其他文字{llm.QUOTE_NOTE}：
-{{"features":[{{"type":"{'|'.join(FEATURE_TYPES)}","desc":"图中看得到的具体特征"}}],
+{{"features":[{{"type":"{'|'.join(FEATURE_TYPES)}","desc":"图中看得到的具体特征","bbox":[x1,y1,x2,y2]}}],
  "candidates":[{{"no":"A","decision":"选中|排除|无法区分|不符","reason":"理由：拿图中特征对比这个候选"}},{{"no":"B",...}},{{"no":"C",...}}],
  "steps":[{{"step":"主体形态","text":"..."}},{{"step":"材质结构","text":"..."}},{{"step":"环境光线","text":"..."}},{{"step":"逐一排除","text":"..."}},{{"step":"结论","text":"..."}}],
  "reasoning":"把 5 步连成一段 {REASON_MIN}~{REASON_MAX} 字的推理描述",
@@ -367,6 +377,20 @@ def build_prompt(cands, fix=None):
  "confidence":0到1的小数}}
 decision：result 是某个候选时，它「选中」、另两个「排除」；result 是「{RESULT_NAME['unsure']}」时区分不了的写「无法区分」（能排除的仍写「排除」）；
 「{RESULT_NAME['mismatch']}」「{RESULT_NAME['invalid']}」时三个都写「不符」。{redo}"""
+
+
+def norm_bbox(b):
+    """模型给的 bbox → [x1,y1,x2,y2]（0~1000 整数）；不合法返回 None。"""
+    if not (isinstance(b, (list, tuple)) and len(b) == 4):
+        return None
+    try:
+        v = [round(float(x)) for x in b]
+    except (TypeError, ValueError):
+        return None
+    if all(0 <= x <= 1 for x in v) and any(isinstance(x, float) and x < 1 for x in b):  # 给了 0~1 小数
+        v = [round(float(x) * 1000) for x in b]
+    v = [min(1000, max(0, x)) for x in v]
+    return v if v[0] < v[2] and v[1] < v[3] else None
 
 
 ASSERT_RE = re.compile(r"显然|一看就是|一眼就(能|可)?(看出|认出)|毫无疑问|众所周知|肯定是")
@@ -387,7 +411,8 @@ def check(js, cands):
         rtype = RESULT_TYPE[res]
     else:
         return None, [f"result 必须是 A/B/C/{RESULT_NAME['unsure']}/{RESULT_NAME['mismatch']}/{RESULT_NAME['invalid']} 之一，现在是「{res or '空'}」"]
-    feats = [dict(type=str(f.get("type") or "").strip(), desc=str(f.get("desc") or "").strip()) for f in js.get("features") or [] if isinstance(f, dict)]
+    feats = [dict(type=str(f.get("type") or "").strip(), desc=str(f.get("desc") or "").strip(), bbox=norm_bbox(f.get("bbox")))
+             for f in js.get("features") or [] if isinstance(f, dict)]
     feats = [f for f in feats if f["desc"]]
     for f in feats:
         if f["type"] not in FEATURE_TYPES:
@@ -423,6 +448,8 @@ def check(js, cands):
                 flags.append(f"推理描述里没有点名排除「{by_no[n]['scenic_name']}」")
         if len([f for f in feats if f["type"] in VERIFIABLE]) < 2:
             flags.append("features 至少要有 2 个可验证视觉特征（层数、颜色、顶部造型、参照物、倒影、材质结构、文字标识）")
+        elif len([f for f in feats if f["type"] in VERIFIABLE and f["bbox"]]) < 2:
+            flags.append("features 至少要有 2 个可验证视觉特征带有效 bbox [x1,y1,x2,y2]（0~1000，x1<x2，y1<y2）")
         if res in by_no and by_no[res]["scenic_name"] not in text and norm_name(by_no[res]["scenic_name"]) not in text:
             flags.append(f"推理描述的结论里没有写出选中的「{by_no[res]['scenic_name']}」")
     elif rtype == "unsure":
@@ -443,6 +470,11 @@ def check(js, cands):
             flags.append(f"steps 缺少：{'、'.join(lost)}（推理链 5 步都要有）")
     elif not text:
         flags.append("reasoning 不能为空：说明图里是什么、为什么和候选都不符 / 无效")
+    for f in feats:
+        if f["type"] != "文字标识" and any(c["scenic_name"] in f["desc"] or (len(norm_name(c["scenic_name"])) >= 2 and norm_name(c["scenic_name"]) in f["desc"])
+                                          for c in cands):
+            flags.append(f"图特征「{f['desc'][:20]}」写了景区名：features 只写看到的，认名字放到推理里")
+            break
     all_text = text + "".join(steps.values()) + "".join(d["reason"] for d in dec.values()) + "".join(f["desc"] for f in feats)
     m = ASSERT_RE.search(all_text)
     if m:
@@ -492,11 +524,12 @@ def build_rows(img, variant, cands, norm=None, precheck=None, flags=(), model=""
     dec = (norm or {}).get("decisions") or {}
     cand_rows = [dict(label_task_id=tid, candidate_no=c["no"], scenic_id=c["scenic_id"], scenic_name=c["scenic_name"], province=c["province"],
                       city=c["city"], scenic_main_type=c["main_type"], scenic_sub_type=c["sub_type"], scenic_grade_level=c["grade"],
-                      candidate_role=c["role"], pick_rule=c["pick_rule"],
+                      candidate_role=c["role"], pick_rule=c["pick_rule"], shown_core=shown(c)[0], shown_desc=shown(c)[1],
                       ai_decision=(dec.get(c["no"]) or {}).get("decision") or ("不符" if norm is None else None),
                       decision_reason=(dec.get(c["no"]) or {}).get("reason") or (f"预检：{precheck}" if norm is None else None), travel_date=day)
                  for c in cands]
-    feat_rows = [dict(label_task_id=tid, feature_seq=i, feature_type=f["type"], feature_desc=f["desc"], travel_date=day)
+    feat_rows = [dict(label_task_id=tid, feature_seq=i, feature_type=f["type"], feature_desc=f["desc"],
+                      **dict(zip(BBOX_COLS, f.get("bbox") or (None,) * 4)), travel_date=day)
                  for i, f in enumerate((norm or {}).get("features") or [], 1)]
     steps = (norm or {}).get("steps") or {}
     step_rows = [dict(label_task_id=tid, step_no=i, step_type=s, step_text=steps[s], travel_date=day) for i, s in enumerate(STEPS, 1) if s in steps]
@@ -521,9 +554,11 @@ def assemble(rows):
                                        "scenic_id", "scenic_name", "province", "city", "district")},
         "candidates": [dict(no=c["candidate_no"], scenic_id=c["scenic_id"], scenic_name=c["scenic_name"], province=c["province"], city=c["city"],
                             main_type=c["scenic_main_type"], sub_type=c["scenic_sub_type"], grade=c["scenic_grade_level"], role=c["candidate_role"],
-                            pick_rule=c["pick_rule"], decision=c["ai_decision"], reason=c["decision_reason"])
+                            pick_rule=c["pick_rule"], core=c.get("shown_core"), desc=c.get("shown_desc"), decision=c["ai_decision"], reason=c["decision_reason"])
                        for c in sorted(rows["candidates"], key=lambda c: c["candidate_no"])],
-        "features": [dict(seq=f["feature_seq"], type=f["feature_type"], desc=f["feature_desc"]) for f in sorted(rows["features"], key=lambda f: f["feature_seq"])],
+        "features": [dict(seq=f["feature_seq"], type=f["feature_type"], desc=f["feature_desc"],
+                          bbox=[int(f[k]) for k in BBOX_COLS] if all(f.get(k) is not None for k in BBOX_COLS) else None)
+                     for f in sorted(rows["features"], key=lambda f: f["feature_seq"])],
         "reasoning": dict(steps=[dict(no=s["step_no"], step=s["step_type"], text=s["step_text"]) for s in sorted(rows["steps"], key=lambda s: s["step_no"])],
                           text=t["reasoning_text"], char_count=t["reasoning_char_qty"]),
         "label": dict(result=t["label_result"], result_type=t["label_result_type"], candidate_no=t["label_candidate_no"], scenic_id=t["label_scenic_id"],
@@ -540,24 +575,10 @@ def _f(v):
     return None if v is None else float(v)
 
 
-SFT_SYSTEM = ("你是景点图像识别助手。根据游客图片，从 3 个候选景区中判断图中是哪个景点。先列出图中可验证的视觉特征，"
-              "再按「主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论」推理，逐个点名排除干扰项并给出依据；不使用图外知识，不做无依据断言。"
-              f"信息不足时回答「{RESULT_NAME['unsure']}」，图片与候选都不符回答「{RESULT_NAME['mismatch']}」，纯色图或文字截图回答「{RESULT_NAME['invalid']}」。只输出 JSON。")
-
-
-def sft_sample(rec):
-    """微调样本（OpenAI / 方舟 messages 格式，图片用原始链接）：输入 = 图片 + 3 个候选；输出 = 图特征 + 候选判断 + 推理链 + 结论。
-    候选是来源还是干扰项、怎么挑的不进样本。"""
-    cands = rec["candidates"]
-    user = "候选景区：\n" + "\n".join(f"{c['no']}. {c['scenic_name']}（{c['province'] or ''}{c['city'] if c['city'] != c['province'] else ''}）" for c in cands)
-    out = {"图像特征": [{"类型": f["type"], "描述": f["desc"]} for f in rec["features"]],
-           "候选判断": [{"候选": c["no"], "景区": c["scenic_name"], "结论": c["decision"], "理由": c["reason"]} for c in cands],
-           "推理链": [{"步骤": s["step"], "内容": s["text"]} for s in rec["reasoning"]["steps"]],
-           "推理描述": rec["reasoning"]["text"], "标注结果": rec["label"]["result"]}
-    return {"id": rec["label_task_id"], "messages": [
-        {"role": "system", "content": SFT_SYSTEM},
-        {"role": "user", "content": [{"type": "image_url", "image_url": {"url": rec["image"]["image_url"]}}, {"type": "text", "text": user}]},
-        {"role": "assistant", "content": json.dumps(out, ensure_ascii=False)}]}
+def sft_sample(rec, style="think"):
+    """微调样本：完整结构 → 标准 JSON（ai-label/2.0）→ messages。和五个数据集同一套转换，候选来源 / 干扰项身份不进样本。"""
+    std = standard.from_img_record(rec)
+    return standard.to_swift(std, "think") if style == "swift" else standard.to_sft(std, style)
 
 
 # ---------------------------------------------------------------- 标注一张
@@ -647,6 +668,7 @@ def ddl():
   scenic_main_type VARCHAR(64) NULL, scenic_sub_type VARCHAR(64) NULL, scenic_grade_level VARCHAR(8) NULL,
   candidate_role VARCHAR(8) NOT NULL COMMENT '来源 / 干扰项（不给模型看）',
   pick_rule VARCHAR(32) NULL COMMENT '干扰项怎么挑的：同子类型·名称同类 / 同子类型 / 子类型相近 / 同主类型·名称同类 / 同主类型 / 名称同类 / 随机',
+  shown_core VARCHAR(255) NULL COMMENT '提示词里给模型看的核心景点（截断后）', shown_desc TEXT NULL COMMENT '提示词里给模型看的简介（截断后）',
   ai_decision VARCHAR(8) NULL COMMENT '模型判定：选中 / 排除 / 无法区分 / 不符', decision_reason TEXT NULL COMMENT '选中或排除的理由',
   travel_date INT NOT NULL,
   PRIMARY KEY (label_task_id, candidate_no), KEY idx_scenic (scenic_id)
@@ -654,7 +676,9 @@ def ddl():
         f"""CREATE TABLE IF NOT EXISTS {_t(FEATURE_TABLE)} (
   label_task_id VARCHAR(96) NOT NULL, feature_seq INT NOT NULL,
   feature_type VARCHAR(16) NOT NULL COMMENT '主体形态 / 层数 / 顶部造型 / 颜色 / 材质结构 / 参照物 / 倒影 / 文字标识 / 环境光线',
-  feature_desc TEXT NOT NULL COMMENT '图中看得到的特征描述', travel_date INT NOT NULL,
+  feature_desc TEXT NOT NULL COMMENT '图中看得到的特征描述',
+  bbox_x1 SMALLINT NULL COMMENT '特征位置 bbox：按图片宽高归一化到 0~1000，左上角为原点；四列都空 = 整图属性 / v1 旧数据',
+  bbox_y1 SMALLINT NULL, bbox_x2 SMALLINT NULL, bbox_y2 SMALLINT NULL, travel_date INT NOT NULL,
   PRIMARY KEY (label_task_id, feature_seq)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='AI 标注 · 景点图像识别：图特征（描述图）'""",
         f"""CREATE TABLE IF NOT EXISTS {_t(STEP_TABLE)} (
@@ -665,9 +689,23 @@ def ddl():
     ]
 
 
+NEW_COLUMNS = {  # v2 新增的列：老库建表后补上
+    "candidates": [("shown_core", "VARCHAR(255) NULL COMMENT '提示词里给模型看的核心景点（截断后）' AFTER pick_rule"),
+                   ("shown_desc", "TEXT NULL COMMENT '提示词里给模型看的简介（截断后）' AFTER shown_core")],
+    "features": [("bbox_x1", "SMALLINT NULL COMMENT '特征位置 bbox：0~1000 归一化' AFTER feature_desc"), ("bbox_y1", "SMALLINT NULL AFTER bbox_x1"),
+                 ("bbox_x2", "SMALLINT NULL AFTER bbox_y1"), ("bbox_y2", "SMALLINT NULL AFTER bbox_x2")],
+}
+
+
 def ensure_tables(cur):
     for s in ddl():
         cur.execute(s)
+    for k, cols in NEW_COLUMNS.items():
+        cur.execute(f"SHOW COLUMNS FROM {_t(TABLE_OF[k])}")
+        have = {r["Field"] for r in cur.fetchall()}
+        for name, spec in cols:
+            if name not in have:
+                cur.execute(f"ALTER TABLE {_t(TABLE_OF[k])} ADD COLUMN {name} {spec}")
 
 
 TABLE_OF = {"task": TASK_TABLE, "candidates": CAND_TABLE, "features": FEATURE_TABLE, "steps": STEP_TABLE}
@@ -816,8 +854,12 @@ def summary():
     return r
 
 
-EXPORT_FMTS = {"std_jsonl": "标准 JSON（ai-label/1.0，五个数据集同一结构）", "std_sft_jsonl": "微调样本 · 标准结构（思维链 + 结果）",
-               "full_jsonl": "完整结构 JSONL", "full_json": "完整结构 JSON", "sft_jsonl": "微调样本 JSONL（messages）",
+SFT_FMTS = {"sft_jsonl": "think", "sft_split_jsonl": "split", "sft_swift_jsonl": "swift"}  # 微调样本：只出调过模型、质检通过、标准校验通过的
+EXPORT_FMTS = {"std_jsonl": "标准 JSON（ai-label/2.0 多模态思维链，原始记录原样）",
+               "sft_jsonl": "微调样本 · think（<think>感知 + 五步推理</think> + 结果）",
+               "sft_split_jsonl": "微调样本 · reasoning_content 与结果分开",
+               "sft_swift_jsonl": "微调样本 · ms-swift / LLaMA-Factory（<image> 占位）",
+               "full_jsonl": "完整结构 JSONL", "full_json": "完整结构 JSON",
                "csv_task": f"CSV · {TASK_TABLE}", "csv_candidate": f"CSV · {CAND_TABLE}", "csv_feature": f"CSV · {FEATURE_TABLE}", "csv_step": f"CSV · {STEP_TABLE}"}
 
 
@@ -870,7 +912,7 @@ def export_iter(f, fmt="full_jsonl"):
     ids = []
     try:
         with conn.cursor() as cur:
-            extra = " AND t.model_called = 1 AND t.needs_review = 0" if fmt in ("sft_jsonl", "std_sft_jsonl") else ""  # 微调样本只要调过模型且质检通过的
+            extra = " AND t.model_called = 1 AND t.needs_review = 0" if fmt in SFT_FMTS else ""  # 微调样本只要调过模型且质检通过的
             where = sql + (extra if sql else extra.replace(" AND", " WHERE", 1))
             cur.execute(f"SELECT t.label_task_id FROM {_t(TASK_TABLE)} t{where} ORDER BY t.travel_date, t.label_task_id" + (f" LIMIT {lim}" if lim else ""), p)
             ids = [r["label_task_id"] for r in cur]
@@ -886,11 +928,15 @@ def export_iter(f, fmt="full_jsonl"):
             for k in ("task", "candidates", "features", "steps"):
                 rows[k] = _plain(rows[k]) if k == "task" else [_plain(x) for x in rows[k]]
             rec = assemble(rows)
-            if fmt in ("std_jsonl", "std_sft_jsonl"):
+            if fmt == "std_jsonl":
+                obj = standard.from_img_record(rec)
+            elif fmt in SFT_FMTS:
                 std = standard.from_img_record(rec)
-                obj = standard.to_sft(std) if fmt == "std_sft_jsonl" else std
+                if std["quality"]["needs_review"]:  # 标准校验没过（如 v1 旧数据没有 bbox）不进微调样本
+                    continue
+                obj = standard.to_swift(std, "think") if SFT_FMTS[fmt] == "swift" else standard.to_sft(std, SFT_FMTS[fmt])
             else:
-                obj = sft_sample(rec) if fmt == "sft_jsonl" else rec
+                obj = rec
             s = json.dumps(obj, ensure_ascii=False)
             yield (("," if i else "") + s + "\n") if fmt == "full_json" else s + "\n"
     if fmt == "full_json":
