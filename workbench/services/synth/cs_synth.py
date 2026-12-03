@@ -45,6 +45,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from workbench.core import llm
+from workbench.repositories import watermark
 from workbench.config import settings
 
 DATA_DIR = settings.path("data_dir")  # 仓库里带的数据（客服对话包、景区表、讲解包、RedAttractionQA、对话数据集提取）；不填资料目录时用它
@@ -963,10 +964,17 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         mw.writerow(["session_id", "source_dialogue_id", "variant", "scenic_id", "scenic_name", "source_attraction_id", "source_attraction_name",
                      "intent_type", "scene_type", "turns", "needs_review", "check_flags", "model", "generated_at"])
     sql = None
+    run_id = watermark.new_run_id()
     if args.mysql:
         from workbench.core import db
         mysql_check()
         sql = db
+        # 断点以 MySQL 水印表为准（本机进度文件丢了、换了目录 / 电脑也不会重复调用模型）；「非本景区」跳过的也记在里面，不再重复调用
+        for k in watermark.resume_keys("cs_rewrite", {f"{a}|{b}" for a, b in done}, log=log):
+            a, _, b = k.rpartition("|")
+            if b.isdigit():
+                done.add((a, int(b)))
+        log(f"断点续跑：水印表里客服对话（改写）已完成 / 跳过 {len(done)} 个生成单元，本次任务 {run_id}")
 
     jobs = [(s, sc, hits, v) for s, sc, hits in picked for v in range(1, args.variants + 1) if (s["id"], v) not in done]
     log(f"待生成 {len(jobs)} 条（已生成的 {len(done)} 条跳过），输出到 {out}")
@@ -994,6 +1002,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         ex_.update(response=text, elapsed=elapsed, request_id=meta.get("request_id"))
         try:
             rec = assemble(s, sc, v, js, cfg, rnd, plan)
+            watermark.stamp(rec["source"], "cs_rewrite", f"{s['id']}|{v}", run_id)
             rec["channel"] = channel
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",
                                        "end_type", "satisfaction_score", "session_duration_sec", "source"]}
@@ -1019,10 +1028,20 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                     try:
                         with sql.cursor() as cur:
                             mysql_write(cur, rec)
+                            g = rec["source"]  # 样本写进去之后紧跟着记水印
+                            watermark.mark(cur, "cs_rewrite", g["watermark"]["key"], rec["session_id"], run_id, model=g.get("model"),
+                                           needs_review=g.get("needs_review"))
                     except Exception as e:  # noqa: BLE001
                         log(f"  写 MySQL 失败 {rec['session_id']}：{type(e).__name__}: {e}")
                         if not files:
                             kind, rec = "failed", dict(error=f"写 MySQL 失败：{type(e).__name__}: {e}")
+                if kind == "skipped" and sql:  # 模型判定不是在问这个景区：记成 skipped，以后不再调用
+                    try:
+                        with sql.cursor() as cur:
+                            watermark.mark(cur, "cs_rewrite", f"{s['id']}|{v}", None, run_id, status="skipped", model=cfg.get("ai_model"),
+                                           note=str(rec.get("error") or "")[:200])
+                    except Exception as e:  # noqa: BLE001
+                        log(f"  记水印失败 {s['id']}：{type(e).__name__}: {e}")
                 if files and s["id"] not in have_src:  # 原始数据：原表整行 + 逐轮发言，每通只写一次
                     with f_src.open("a", encoding="utf-8") as f:
                         f.write(json.dumps(dict(dialogue_id=s["id"], row=s["row"], turns=s["turns"]), ensure_ascii=False) + "\n")

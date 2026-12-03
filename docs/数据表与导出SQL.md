@@ -54,6 +54,12 @@
 - 导出（`GET /api/label/export?fmt=…`，筛选同「AI 标注」页）：`full_jsonl` / `full_json` 四张表拼好的完整结构；`sft_jsonl` 微调样本（只出 `model_called = 1 AND needs_review = 0`）；
   `csv_task` / `csv_candidate` / `csv_feature` / `csv_step` 各表原样（明细表按任务表的筛选条件 JOIN）。
 
+### 4c. 生成水印（断点续跑）
+
+| 表 | 主键 | 内容 |
+|---|---|---|
+| `gen_watermark` | `dataset` + `gen_key` | 已完成的生成单元：状态（done / skipped）、产出的样本 ID、任务 run_id、模型、是否需复核。生成任务开始时以它为准跳过已完成的；清理数据时同步删 |
+
 ### 5. 设置
 
 | 表 | 主键 | 内容 |

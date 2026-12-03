@@ -11,6 +11,7 @@ from workbench.services.synth import cs_expand
 from workbench.services.synth import cs_synth
 from workbench.services.synth import guide_synth
 from workbench.services.synth import td_view
+from workbench.repositories import watermark
 
 from workbench.api.service import Job
 
@@ -55,6 +56,14 @@ def register(app, svc):
         allp[a.mode] = keep
         svc.prefs["cs_params"] = allp
         svc.prefs.save()
+
+    @app.get("/api/watermark")
+    def watermark_summary():
+        """断点水印：每个数据集已完成 / 跳过的生成单元数、其中需复核、最近一次任务（停了再开始会从这里接着跑）。"""
+        try:
+            return watermark.summary()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
     @app.get("/api/cs/params")
     def cs_params():

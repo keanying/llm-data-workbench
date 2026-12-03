@@ -74,6 +74,7 @@ tables:                    # 表名（可写 库.表）
   img_label_candidate: dwd_img_label_candidate_di
   img_label_feature: dwd_img_label_feature_di
   img_label_step: dwd_img_label_reason_step_di
+  watermark: gen_watermark                     # 生成水印：已完成的生成单元（断点续跑，停了再开不重复调用模型）
 
 scenic_table:              # 客户景区表
   poi_info_column: ctrip_poi_info   # 存核对结果的字段（没有会自动新增）
