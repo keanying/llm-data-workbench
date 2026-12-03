@@ -235,3 +235,4 @@ debug/
 .pw-profile/
 .pw-profile-service/
 scenic_ctrip_poi_mapping*.csv
+*.xml
