@@ -9,6 +9,7 @@ raw 文件就是交付数据 / 客户语料的原始记录（字段名、层级�
 """
 import argparse
 import copy
+import functools
 import json
 import os
 import sys
@@ -22,7 +23,7 @@ _EXAMPLES = {}
 
 def example(task):
     if task not in _EXAMPLES:
-        _EXAMPLES[task] = json.loads((SKILL / "examples" / f"{task}.json").read_text(encoding="utf-8"))[0]
+        _EXAMPLES[task] = json.loads((SKILL / "examples" / f"{task}.json").read_text(encoding="utf-8"))
     return _EXAMPLES[task]
 
 
@@ -33,6 +34,18 @@ def blank(v):
     if isinstance(v, list):
         return [blank(v[0])] if v and isinstance(v[0], dict) else []
     return "" if isinstance(v, str) else None
+
+
+def merge(a, b):
+    """两个空白模板合并：对象取字段并集（保持先后顺序），其余取第一个。"""
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = merge(a[k], v) if k in a else v
+        return out
+    if isinstance(a, list) and isinstance(b, list) and a and b:
+        return [merge(a[0], b[0])]
+    return a if a not in ([], None) else b
 
 
 def media_of(task, raw):
@@ -70,11 +83,17 @@ def media_of(task, raw):
 
 
 def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="真实"):
-    ex = example(task)
+    exs = example(task)
+    ex = exs[0]
     rid = raw.get(standard.RAW_ID[task])
     if rid is None:
         raise SystemExit(f"raw 里没有主键 {standard.RAW_ID[task]}：确认数据集选对了（{task} {standard.TASK_NAME[task]}）")
-    sid = sample_id or f"{standard.DATASET[task].split('_')[0]}l_{rid}_v1"
+    if sample_id:
+        sid = sample_id
+    elif task == "IMG" and str(rid).startswith("img_"):  # 图片 record_id = img_<景区>_<图片>，样本 ID 和工作台的 label_task_id 一致
+        sid = f"imgl_{str(rid)[4:]}_v1"
+    else:
+        sid = f"{standard.DATASET[task].split('_')[0]}l_{rid}_v1"
     media = media_of(task, raw)
     if task == "IMG" and prelabel is None:
         prelabel = {"candidates": [dict(blank(ex["prelabel"]["candidates"][0]), no=n) for n in "ABC"]}
@@ -95,7 +114,8 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
            "prelabel": prelabel if task == "IMG" else None, "media": media,
            "perception": [{"id": f"p{i}", "media": m["id"], "aspect": "", "desc": "", "region": {"whole": True}, "clarity": "清晰"}
                           for i, m in enumerate(media, 1)],
-           "reasoning": {"steps": steps, "summary": ""}, "output": blank(ex["output"]),
+           "reasoning": {"steps": steps, "summary": ""},
+           "output": functools.reduce(merge, [blank(x["output"]) for x in exs]),  # 同数据集所有样例的字段并集（如 PRI 停标的 missing）
            "quality": {"needs_review": True, "checks": [], "flags": ["未质检"]}, "meta": meta}
     std["modalities"] = standard.modalities_of(std)
     return std

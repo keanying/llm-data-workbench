@@ -108,6 +108,15 @@ cd llm-data-workbench
 - 整条样本是纯对象，导出微调样本时才序列化（think / reasoning_content / ms-swift 三种）；推理渲染成 `【① 步骤名】` + `依据：` 行，结果包在 `<answer>` 里。
 - 票务组合推荐（REC）按客户确认的 [文旅 CoT 数据标注协议 v1.2](docs/CoT标注协议v1.2.md)：逐项判定 `items`、四维评分 `calc`，三层质检、inline / field 渲染（`python run.py cot check|render|clean|new`），样本在 `docs/样例/cot/`。标注团队用的 skill（协议 + 独立脚本，修订 1.2.1）在 `docs/skill/`，和工作台同一套规则。
 
+### 给客户同事用的标注 skill（七个数据集）
+
+`docs/skill/wenlv-ai-label/`（打包好的 `docs/skill/wenlv-ai-label.skill`）：按上面的 ai-label/2.0 标准标注七个数据集，不装工作台，只要 Python + `jsonschema`。
+
+- `SKILL.md` 流程与必守规则；`references/` 通用说明、七个数据集各一份（输入、五步写什么、output、常见退回）、码表、REC 协议全文；`examples/` 15 条样例和渲染好的微调样本。规则条款以客户《标注规则》原文为准，skill 里只写操作口径和条款编号。
+- `scripts/`：`new_sample.py` 生成骨架、`fill_char.py` 按原文补字符区间、`validate.py` 质检、`render.py` 导出微调样本、`rec_protocol.py` REC 协议格式工具。
+- 校验和渲染代码不另写：`python docs/skill/build_wenlv_skill.py` 从工作台复制 `standard.py` / `cot.py` / `cs_intents.py`（只改导入和路径）、Schema、样例，生成码表，并重新打包两个 `.skill`。**改了规则、Schema、样例后跑一次**；`tests/test_skill.py` 会检查是否同步，也会在隔离环境里跑一遍所有脚本。
+- `docs/skill/cot-annotation-protocol/` 只管 REC 的协议格式（标注样本 / 训练样本），其余六类的 draft 模板不用于开标。
+
 ### 生成数据附带多模态思维链
 
 客服对话（改写 / 扩展）、讲解内容评价、个性化讲解生成时，默认每条再调一次模型，按标注规则写「感知 + 五步推理」，组装成上面的 ai-label/2.0 标准 JSON
@@ -183,6 +192,7 @@ python -m pytest -q tests
 测试不需要数据库和模型 Key：覆盖配置分层、所有模块能导入、层间依赖方向、命令和接口都挂上、AI 标注的候选 / 规则检查 / 四表组装 / 微调样本、
 标准 JSON 校验、REC 协议，以及生成数据的思维链（`tests/test_cot_gen.py`：用 docs/样例 的人工样例当假模型回复，覆盖骨架、提示词、组装与定位、重写 / 需复核 / 失败、
 导出格式、思维链表读写、`cot-fill` 补写）。
+`tests/test_skill.py` 检查给客户同事的 skill 和工作台同步，并在隔离环境（不带工作台路径）里跑它的全部脚本。
 
 ## 安全
 

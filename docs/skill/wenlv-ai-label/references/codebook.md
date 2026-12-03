@@ -154,7 +154,8 @@
       "turn": null,
       "slots": {
         "ticket_type": [],
-        "need_type": ""
+        "need_type": "",
+        "facility": ""
       },
       "answer": ""
     }
@@ -243,7 +244,7 @@
 {
   "decision": "",
   "recommend": {
-    "product_id": null,
+    "product_id": "",
     "ticket_id": null,
     "product_name": "",
     "ticket_name": "",
@@ -274,6 +275,7 @@
       "pass": null
     }
   ],
-  "reason": ""
+  "reason": "",
+  "missing": []
 }
 ```

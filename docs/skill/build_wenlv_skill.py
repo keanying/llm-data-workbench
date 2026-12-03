@@ -1,4 +1,4 @@
-"""构建 skill「wenlv-ai-label」（七个数据集的 ai-label/2.0 多模态思维链标注）：从工作台同步代码、Schema、样例，再打包成 .skill。
+"""构建 skill「wenlv-ai-label」（七个数据集的 ai-label/2.0 多模态思维链标注）：从工作台同步代码、Schema、样例，再打包成 .skill（REC 协议 skill cot-annotation-protocol 一起打包）。
 
 skill 给客户同事独立使用：不装工作台，只要 Python 3.9+ 和 jsonschema。校验、渲染不另写一套，直接用工作台的
 standard.py / cot.py / cs_intents.py，只改导入和文件路径（生成到 scripts/ailabel/，文件头标明「不要手改」）。
@@ -9,6 +9,7 @@ standard.py / cot.py / cs_intents.py，只改导入和文件路径（生成到 s
 手写、不由本脚本生成的：SKILL.md、references/ 下除 codebook.md 和 rec_protocol.md 以外的文件、scripts/ 下的命令行脚本。
 """
 import argparse
+import functools
 import json
 import sys
 import zipfile
@@ -18,7 +19,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 NAME = "wenlv-ai-label"
 SKILL = HERE / NAME
-PACK = HERE / f"{NAME}.skill"
 sys.path.insert(0, str(ROOT))
 
 GEN_HEAD = "# 由 docs/skill/build_wenlv_skill.py 从工作台 {src} 生成，不要手改：改工作台的原文件后重新构建。\n"
@@ -79,6 +79,18 @@ def _blank(v):
     return None
 
 
+def _merge(a, b):
+    """两个空白模板合并：对象取字段并集（保持先后顺序），其余取第一个。"""
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = _merge(a[k], v) if k in a else v
+        return out
+    if isinstance(a, list) and isinstance(b, list) and a and b:
+        return [_merge(a[0], b[0])]
+    return a if a not in ([], None) else b
+
+
 def _codebook(standard, cs_intents, samples):
     """references/codebook.md：码表、五步含义、output 字段，全部从代码 / 样例生成，和校验用的是同一份。"""
     L = ["# 码表与字段速查（自动生成）", "",
@@ -111,8 +123,8 @@ def _codebook(standard, cs_intents, samples):
     L += [f"| {a} | {'、'.join(b)} |" for a, b in standard.SEN_CODES.items()]
     L += ["", "## output 字段模板（取自样例，空白处按 references/<代码>.md 填）", ""]
     for t in TASKS:
-        x = next(s for s in samples if s["task"] == t)
-        L += [f"### {t} {standard.TASK_NAME[t]}", "", "```json", json.dumps(_blank(x["output"]), ensure_ascii=False, indent=2), "```", ""]
+        tpl = functools.reduce(_merge, [_blank(s["output"]) for s in samples if s["task"] == t])
+        L += [f"### {t} {standard.TASK_NAME[t]}", "", "```json", json.dumps(tpl, ensure_ascii=False, indent=2), "```", ""]
     return "\n".join(L).rstrip() + "\n"
 
 
@@ -136,27 +148,39 @@ def build_files():
     return files
 
 
-def _pack():
-    """打包 .skill（zip，目录名为 skill 名；不含 __pycache__）。时间戳固定，内容不变时包也不变。"""
-    paths = sorted(p for p in SKILL.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
-    with zipfile.ZipFile(PACK, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in paths:
-            info = zipfile.ZipInfo(f"{NAME}/{p.relative_to(SKILL).as_posix()}", date_time=(2026, 1, 1, 0, 0, 0))
+PACKED = [NAME, "cot-annotation-protocol"]  # 一起打包、一起检查的 skill（REC 协议 skill 是手写的，只打包）
+
+
+def _files(name):
+    d = HERE / name
+    return {p.relative_to(d).as_posix(): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file() and "__pycache__" not in p.parts}
+
+
+def _pack(name):
+    """打包 docs/skill/<name>.skill（zip，目录名为 skill 名；不含 __pycache__）。时间戳固定，内容不变时包也不变。"""
+    files = _files(name)
+    with zipfile.ZipFile(HERE / f"{name}.skill", "w", zipfile.ZIP_DEFLATED) as z:
+        for k, data in files.items():
+            info = zipfile.ZipInfo(f"{name}/{k}", date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            z.writestr(info, p.read_bytes())
-    return len(paths)
+            z.writestr(info, data)
+    return len(files)
 
 
 def check():
-    """skill 和工作台不一致的文件（生成文件内容不同、包里的文件和目录不同）。空 = 一致。"""
+    """不一致的文件：生成文件和工作台不同、.skill 包和目录不同。空 = 一致。"""
     bad = [k for k, v in build_files().items() if not (SKILL / k).exists() or (SKILL / k).read_text(encoding="utf-8") != v]
-    if not PACK.exists():
-        return bad + [PACK.name]
-    with zipfile.ZipFile(PACK) as z:
-        packed = {n[len(NAME) + 1:]: z.read(n) for n in z.namelist() if not n.endswith("/")}
-    disk = {p.relative_to(SKILL).as_posix(): p.read_bytes() for p in SKILL.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
-    return bad + [f"{PACK.name}:{k}" for k in sorted(set(packed) | set(disk)) if packed.get(k) != disk.get(k)]
+    for name in PACKED:
+        pack = HERE / f"{name}.skill"
+        if not pack.exists():
+            bad.append(pack.name)
+            continue
+        with zipfile.ZipFile(pack) as z:
+            packed = {n[len(name) + 1:]: z.read(n) for n in z.namelist() if not n.endswith("/")}
+        disk = _files(name)
+        bad += [f"{pack.name}:{k}" for k in sorted(set(packed) | set(disk)) if packed.get(k) != disk.get(k)]
+    return bad
 
 
 def main(argv=None):
@@ -174,8 +198,8 @@ def main(argv=None):
         if not p.exists() or p.read_text(encoding="utf-8") != v:
             p.write_text(v, encoding="utf-8")
             print("写入", k)
-    n = _pack()
-    print(f"已打包 {PACK.relative_to(ROOT)}（{n} 个文件）")
+    for name in PACKED:
+        print(f"已打包 docs/skill/{name}.skill（{_pack(name)} 个文件）")
     return 0
 
 

@@ -1,6 +1,6 @@
 ---
 name: cot-annotation-protocol
-description: 按文旅 CoT 标注协议 v1.2（修订 1.2.1）构建、标注、质检思维链微调数据，并把标注样本渲染成训练样本。用于 IMG/CS/GE/NAR/SEN/REC/PRI 七类任务的数据标注、协议修订或训练集导出。
+description: REC 票务组合推荐按《文旅 CoT 标注协议 v1.2（修订 1.2.1）》的协议格式（标注样本 reasoning_content + content / 训练样本 inline、field）标注、质检、清洗输入、渲染训练集，或修订协议本身。七个数据集的 ai-label/2.0 标准 JSON 标注用 wenlv-ai-label skill。
 ---
 
 # 文旅 CoT 数据标注协议（v1.2，修订 1.2.1）
@@ -9,6 +9,8 @@ description: 按文旅 CoT 标注协议 v1.2（修订 1.2.1）构建、标注、
 
 - **标注样本（Annotation Sample）**：人工维护。思维链以结构化 JSON 存放在 `reasoning_content`，答案存放在 `content`。Schema 见 `schemas/annotation_sample.schema.json`。
 - **训练样本（Train Sample）**：只能由 `scripts/render.py` 从审核通过的标注样本生成，不手写。Schema 见 `schemas/train_sample.schema.json`。
+
+> 适用范围：协议格式的 REC 数据（客户确认的口径）。七个数据集（IMG / CS / GE / SEN / NAR / REC / PRI）统一的 ai-label/2.0 标准 JSON（感知 + 五步推理 + 结果）用 **wenlv-ai-label** skill，它对 REC 自动跑本协议的三层质检，也能把标准 JSON 转成本协议格式。本协议里其余 6 类的模板仍是 draft，不用于开标。
 
 完整规则见 `references/protocol.md`。动手前先读该文件的第 2 节（通用思维链模型）和对应任务的细则。
 
