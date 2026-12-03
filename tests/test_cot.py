@@ -104,3 +104,37 @@ def test_standard_sft_uses_protocol_rendering():
     files = {m: [json.loads(x) for x in (DIR / f"REC_训练样本.{m}.jsonl").read_text(encoding="utf-8").splitlines()] for m in ("inline", "field")}
     assert [x["sample_id"] for x in files["inline"]] == [CORPUS["sample_id"], DEMO["sample_id"]]
     assert all(cot.check_train(x) == [] for xs in files.values() for x in xs)
+
+
+def test_skill_matches_workbench():
+    """docs/skill/ 里的 skill（标注团队独立运行的脚本）和工作台同一套规则：模板、Schema 相同，质检、清洗、渲染结果逐条一致；skill 样例通过。"""
+    import importlib
+    sk = ROOT / "docs" / "skill" / "cot-annotation-protocol"
+    for a, b in (("templates/task_templates.json", "task_templates.json"), ("schemas/annotation_sample.schema.json", "annotation_sample.schema.json"),
+                 ("schemas/train_sample.schema.json", "train_sample.schema.json")):
+        assert json.loads((sk / a).read_text(encoding="utf-8")) == json.loads((ROOT / "docs" / "schema" / "cot" / b).read_text(encoding="utf-8")), a
+    sys.path.insert(0, str(sk / "scripts"))
+    try:
+        cotlib, validate = importlib.import_module("cotlib"), importlib.import_module("validate")
+    finally:
+        sys.path.remove(str(sk / "scripts"))
+    T = cotlib.load_templates()
+    ex = json.loads((sk / "examples" / "REC_annotation_sample.json").read_text(encoding="utf-8"))
+    samples = [ORIG, ex, cot.from_standard(CORPUS), cot.from_standard(DEMO)]
+    base = cot.from_standard(DEMO)
+    for f in (lambda st, c: st[3]["calc"]["terms"][2].update(coef=0.85, value=12.75), lambda st, c: c.update(pitch=c["pitch"] + "孩子一定会喜欢的。"),
+              lambda st, c: st[1]["items"].pop(0), lambda st, c: c.update(pitch=c["pitch"].replace("最怕", "最低价也怕"))):
+        x = copy.deepcopy(base)
+        f(x["reasoning_content"]["steps"], x["content"])
+        samples.append(x)
+    for s in samples:
+        assert validate.check_annotation(s, T) == cot.check(s), s["sample_id"]
+        for m in ("inline", "field"):
+            assert cotlib.render_train(s, T["REC"], m) == cot.render_train(s, m)
+    assert validate.check_annotation(ex, T) == ([], [])
+    for m in ("inline", "field"):
+        got = [json.loads(x) for x in (sk / "examples" / f"REC_train_sample.{m}.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert got == [cot.render_train(ex, m)]
+    # 清洗：skill 的 clean_input 与工作台一致，客户语料清洗后就是 skill 样例的 input
+    assert cotlib.clean_rec_input(CORPUS["raw"], ["1137004"]) == cot._clean_rec(CORPUS["raw"], {"1137004"}) == ex["input"]
+    assert cotlib.clean_rec_input(DEMO["raw"]) == cot._clean_rec(DEMO["raw"], set()) == cot.from_standard(DEMO)["input"]

@@ -48,7 +48,7 @@ cd llm-data-workbench
 | `python run.py config` | 打印生效的配置（密码、Key 打码）和每一层的来源 |
 | `python run.py review run\|prefetch\|auto\|images\|export` | 景区 ↔ 携程 POI 核对、预搜索、自动审核、采集点评图片、导出 |
 | `python run.py label img\|export` | AI 标注 · 景点图像识别；导出完整结构 / 微调样本 / 四张表 CSV |
-| `python run.py cot check\|render\|new` | CoT 标注协议 v1.2（REC）：三层质检 / 渲染训练样本（inline / field）/ 空白骨架 |
+| `python run.py cot check\|render\|clean\|new` | CoT 标注协议 v1.2（REC）：三层质检 / 渲染训练样本（inline / field）/ 输入清洗 / 空白骨架 |
 | `python run.py cs-rewrite` / `cs-expand` / `guide` | 训练数据：客服对话改写 / 按景区数据扩展 / 讲解评价与个性化讲解 |
 | `python run.py fix` | 已交付数据修正（客服会话 / 个性化讲解） |
 | `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 |
@@ -105,7 +105,7 @@ cd llm-data-workbench
 - `perception` 感知层：逐个媒体写看到 / 听到的，图片带 bbox（0~1000），转写 / 卡片带字符区间；
 - `reasoning` 固定 5 步（观察 → 提取 → 对照 → 排除 → 结论），证据引用感知编号或 raw 路径 + 原文；`output` 英文 key；
 - 整条样本是纯对象，导出微调样本时才序列化（think / reasoning_content / ms-swift 三种）；推理渲染成 `【① 步骤名】` + `依据：` 行，结果包在 `<answer>` 里。
-- 票务组合推荐（REC）按客户确认的 [文旅 CoT 数据标注协议 v1.2](docs/CoT标注协议v1.2.md)：逐项判定 `items`、四维评分 `calc`，三层质检、inline / field 渲染（`python run.py cot check|render|new`），样本在 `docs/样例/cot/`。
+- 票务组合推荐（REC）按客户确认的 [文旅 CoT 数据标注协议 v1.2](docs/CoT标注协议v1.2.md)：逐项判定 `items`、四维评分 `calc`，三层质检、inline / field 渲染（`python run.py cot check|render|clean|new`），样本在 `docs/样例/cot/`。标注团队用的 skill（协议 + 独立脚本，修订 1.2.1）在 `docs/skill/`，和工作台同一套规则。
 
 `standard.validate()` 校验 Schema 和多模态规则 MM1~MM7（媒体全覆盖、定位合法、证据可回查、先看再想、感知不认名字……）。
 说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（15 条，七个数据集，含图片 / 语音 / 录音转写 / 卡片 / 纯文本 / 结构化）在

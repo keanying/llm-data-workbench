@@ -7,14 +7,16 @@
 
     python run.py cot check  样本.jsonl              # 有 FAIL 退出码 1
     python run.py cot render 样本.jsonl -o train.jsonl --mode inline|field
-    python run.py cot new REC --input input.json --id REC_000123
+    python run.py cot clean  raw.json --truncated 1137004 -o input.json
+    python run.py cot new REC --input input.json --id REC_000123 -o sample.json
 
-协议原文：docs/CoT标注协议v1.2.md。和协议附带脚本（cot-annotation-protocol skill）同一套规则、同样的渲染结果，工作台另外做了：
-  - REC 模板加 input_schema，清洗后的 input 逐字段校验（必须有 purchased_products、desc_truncated 等）；
-  - REC 话术：禁用词不再一刀切「最」（「最晚入园」「最怕」是事实 / 叙述），只拦绝对化搭配；行动召唤看最后一句（句号分句），不看最后一个逗号分句；
+协议：docs/CoT标注协议v1.2.md（修订 1.2.1）。skill 源码在 docs/skill/cot-annotation-protocol/（打包文件 docs/skill/cot-annotation-protocol.skill），
+两边的模板、Schema 相同，质检、清洗、渲染结果逐条一致（tests/test_cot.py 比对）；改规则时两边一起改。1.2.1 相对协议原版的修订：
+  - 没有票 ID 的产品按 product_id 认（模板 item_id）；field 模式用 system_prompt_field，不再要求输出标签；
+  - REC 话术：禁用词不再一刀切「最」（「最晚入园」「最怕」是事实 / 叙述），只拦绝对化搭配；行动召唤看最后一句（句号分句）；
   - REC 四维系数：库存、价格系数可由输入算出，按分档回查；客群只能 1.0 / 0.6，痛点只能 1.0 / 0.5 / 0；
-  - 说明截断（desc_truncated）的产品没在 meta.data_flags 上报「说明截断」时给提醒。
-现在工作台里 REC 按本协议出样本；其余 6 类模板还是 draft（且本协议没有媒体 / 感知层），继续用 ai-label/2.0。
+  - REC 模板加 input_schema；说明只做格式清洗；说明截断（desc_truncated）的产品没在 meta.data_flags 上报「说明截断」时给提醒。
+工作台另有：from_standard（ai-label/2.0 标准 JSON → 协议标注样本）。现在 REC 按本协议出样本；其余 6 类模板还是 draft（且本协议没有媒体 / 感知层），继续用 ai-label/2.0。
 """
 import argparse
 import json
@@ -525,6 +527,11 @@ def clean_rec_input(raw, data_flags=()):
     """REC 原始请求 → 协议 5.1 清洗后的 input：补 trigger_product / travel_date（没有为 null）、已购订单改名 purchased_products（缺失为 []）、
     产品说明去 HTML 实体，被截断的（meta.data_flags 里上报了「说明截断」）加 desc_truncated: true。字段顺序按协议样例。"""
     truncated = {str(f.get("target_id")) for f in data_flags if f.get("code") == "说明截断"}
+    return _clean_rec(raw, truncated)
+
+
+def _clean_rec(raw, truncated):
+    """与 skill 的 cotlib.clean_rec_input 同一逻辑（tests/test_cot.py 比对）。truncated：说明被截断的产品编号；原始数据自带 desc_truncated: true 的也算。"""
     out = {}
     for k in ("request_id", "request_time", "trigger_event"):
         out[k] = raw.get(k)
@@ -534,12 +541,14 @@ def clean_rec_input(raw, data_flags=()):
     out["user_profile"] = raw.get("user_profile")
     prods = []
     for q in raw.get("available_products") or []:
-        x = {}
+        x, cut = {}, item_key(q) in truncated or bool(q.get("desc_truncated"))
         for k, v in q.items():
+            if k == "desc_truncated":
+                continue
             x[k] = clean_desc(v) if k == "product_desc" and isinstance(v, str) else v
             if k == "product_desc":
-                x["desc_truncated"] = item_key(q) in truncated
-        x.setdefault("desc_truncated", item_key(q) in truncated)
+                x["desc_truncated"] = cut
+        x.setdefault("desc_truncated", cut)
         prods.append(x)
     out["available_products"] = prods
     out["purchased_products"] = [{"order_id": o.get("order_id"), "product_id": o.get("product_id"), "ticket_id": o.get("ticket_id"),
@@ -627,7 +636,7 @@ def read_samples(path):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="CoT 标注协议 v1.2：质检 / 渲染 / 空白骨架")
+    ap = argparse.ArgumentParser(description="CoT 标注协议 v1.2（修订 1.2.1）：质检 / 渲染 / 输入清洗 / 空白骨架")
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("check", help="质检标注样本（.json / .jsonl）；--train 质检训练样本")
     a.add_argument("src")
@@ -637,11 +646,24 @@ def main(argv=None):
     a.add_argument("-o", "--out", required=True)
     a.add_argument("--mode", choices=["inline", "field"], default="inline")
     a.add_argument("--include-unapproved", action="store_true")
+    a = sub.add_parser("clean", help="REC 原始请求 → 清洗后的 input（只做格式清洗）")
+    a.add_argument("raw")
+    a.add_argument("--truncated", default="", help="说明被截断的产品编号（ticket_id，没有票的用 product_id），逗号分隔")
+    a.add_argument("-o", "--out", help="写到文件（默认打印）")
     a = sub.add_parser("new", help="按模板生成空白骨架")
     a.add_argument("task", choices=sorted(templates()))
     a.add_argument("--id")
     a.add_argument("--input", help="清洗后的 input JSON 文件")
+    a.add_argument("-o", "--out", help="写到文件（默认打印）")
     args = ap.parse_args(argv)
+
+    def emit(obj):
+        text = json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"已写出 → {args.out}")
+        else:
+            print(text, end="")
     if args.cmd == "check":
         bad = 0
         for s in read_samples(args.src):
@@ -658,8 +680,17 @@ def main(argv=None):
         Path(args.out).write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in rows), encoding="utf-8")
         print(f"完成：写出 {len(rows)} 条 → {args.out}")
         return 0 if rows else 1
+    if args.cmd == "clean":
+        raw = json.loads(Path(args.raw).read_text(encoding="utf-8"))
+        if not (raw.get("purchased_products") or raw.get("purchased_orders")):
+            print("! purchased_products 原始数据未提供，已填 []；请在 data_flags 上报「字段缺失」", file=sys.stderr)
+        for k in ("trigger_product", "travel_date"):
+            if raw.get(k) is None:
+                print(f"! {k} 未提供，已填 null；请在 data_flags 上报「字段缺失」", file=sys.stderr)
+        emit(_clean_rec(raw, {x.strip() for x in args.truncated.split(",") if x.strip()}))
+        return 0
     inp = json.loads(Path(args.input).read_text(encoding="utf-8")) if args.input else None
-    print(json.dumps(new_sample(args.task, inp, args.id), ensure_ascii=False, indent=2))
+    emit(new_sample(args.task, inp, args.id))
     return 0
 
 

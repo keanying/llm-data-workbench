@@ -1,6 +1,6 @@
 {
   "registry_version": "1.2",
-  "note": "每个任务的思维链步骤模板。status=confirmed 表示与客户规范逐项对齐，可直接开标；status=draft 表示步骤来自客户材料或为建议稿，开标前需客户确认。 工作台补充：REC 增加 input_schema（清洗后 input 的字段校验）；CS 答案增加一级 / 二级意图分类（draft）。 REC：逐项覆盖按 ticket_id 认产品，没有票 ID 的按 product_id（item_id）；产品 ID 允许字符串；field 模式用 system_prompt_field（不提 <think> / <answer> 标签）。",
+  "note": "每个任务的思维链步骤模板。status=confirmed 表示与客户规范逐项对齐，可直接开标；status=draft 表示步骤来自客户材料或为建议稿，开标前需客户确认。 v1.2.1：REC 增加 item_id（逐项覆盖按 ticket_id 认产品，没有票 ID 的按 product_id）、input_schema（清洗后 input 的字段校验）、system_prompt_field（field 模式不提 <think> / <answer> 标签）；产品 ID 允许字符串；CS 答案增加一级 / 二级意图分类（draft）。",
   "tasks": {
     "REC": {
       "status": "confirmed",

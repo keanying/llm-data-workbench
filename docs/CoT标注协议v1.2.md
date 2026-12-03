@@ -1,4 +1,4 @@
-# 文旅 CoT 数据标注协议 v1.2
+# 文旅 CoT 数据标注协议 v1.2（修订 1.2.1）
 
 > 适用范围：文旅 7 类模型（IMG 图像识别、CS 客服、GE 讲解评价、NAR 个性化讲解、SEN 情感分析、REC 票务组合推荐、PRI 动态定价）的思维链（CoT）微调数据。
 > 依据：客户《文旅标注核心任务与 AI 模型标注用例》PPT，以及《T1~T4 标注规则》文档。
@@ -11,6 +11,7 @@
 | v1.0 | 初稿：`<think>` + `<answer>`，0~3 个产品的组合推荐 |
 | v1.1 | 按客户 REC 规范修正：唯一推荐品、五步思考链、四维评分、80~150 字话术 |
 | v1.2 | ① `reasoning_content` 从纯文本改为**通用结构化模型**，7 类任务共用；② 定义两个数据模型：**标注样本**（Annotation Sample）和**训练样本**（Train Sample），后者只能由脚本从前者渲染生成；③ 新增任务模板注册表；④ REC 的 `<answer>` 去掉 `traverse`（遍历信息只留在思维链里，避免重复）；⑤ 字段引用由质检脚本回查输入，值对不上直接退回 |
+| v1.2.1 | 数据模型不变（样本仍为 `REC/1.2`），修订模板与脚本：① 没有票 ID 的产品按 `product_id` 认（模板 `item_id`）；② field 模式用 `system_prompt_field`，不再要求输出标签；③ 话术「最」只拦绝对化搭配，行动召唤看最后一句；④ 四维系数按分档回查；⑤ 模板加 `input_schema`，新增 `clean_input.py`，说明只做格式清洗；⑥ 样例改正：产品说明还原为客户原文（原样例补过标点、把编号「4、」改成「7、」），话术去掉输入里没有依据的「趁秋天」 |
 
 ## 1. 数据流
 
@@ -148,6 +149,8 @@ Schema 文件：`schemas/train_sample.schema.json`；生成命令：`python scri
 | `inline`（默认） | `content` = `<think>思维链</think><answer>答案 JSON</answer>` | DeepSeek-R1 蒸馏格式；通用 chat 模板；RL 阶段用正则解析 `<answer>` 做规则奖励 |
 | `field` | `reasoning_content` = 思维链文本，`content` = 答案 JSON | DeepSeek API 格式；Qwen3 等带原生思考模板的基座 |
 
+field 模式没有 `<think>` / `<answer>` 标签，system 消息用模板的 `system_prompt_field`（不要求输出标签）；模板没写时退回 `system_prompt`。
+
 **渲染规则**（结构化 → 文本，由 `scripts/cotlib.py` 实现）：
 
 | 构件 | 渲染为 |
@@ -194,7 +197,9 @@ Schema 文件：`schemas/train_sample.schema.json`；生成命令：`python scri
 | CS 智能客服 | CS-3step-v1 | draft | ① 意图拆分 ② 槽位提取 ③ 回复生成 | 客户未规定步骤，建议稿 |
 | SEN 情感分析 | SEN-4step-v1 | draft | ① 剔除判断 ② 实体识别 ③ 情感判定 ④ 核心观点 | 客户未规定步骤，建议稿 |
 
-每个步骤可声明的约束：`require`（必须非空的构件）、`min_evidence`、`verdicts`（items 允许的结论）、`negative_verdict`、`item_evidence_required`、`items_cover`（必须逐项覆盖的输入路径）、`calc_terms`（固定维度与权重）。
+每个步骤可声明的约束：`require`（必须非空的构件）、`min_evidence`、`verdicts`（items 允许的结论）、`negative_verdict`、`item_evidence_required`、`items_cover`（必须逐项覆盖的输入路径）、`item_id`（逐项覆盖时按哪几个键认编号，依次取第一个非空值；REC 为 `["ticket_id", "product_id"]`）、`calc_terms`（固定维度与权重）。
+
+模板级还可声明：`input_schema`（清洗后 input 的字段校验，REC 已声明）、`system_prompt_field`（field 模式的 system 消息）。
 
 ## 5. REC 任务细则（客户规范）
 
@@ -208,8 +213,11 @@ Schema 文件：`schemas/train_sample.schema.json`；生成命令：`python scri
 | --- | --- |
 | `purchased_products` | **必填**。已购订单：订单号、产品、票数、实付金额、游玩日期、订单状态。缺失时填 `[]` 并上报 `字段缺失` |
 | `trigger_product` / `travel_date` | 没有就填 `null` |
-| `product_desc` | 去掉 `&nbsp;` 等 HTML 实体和重复标签；被截断的加 `desc_truncated: true`，截断部分不得推断 |
+| `product_desc` | **只做格式清洗**：去掉 `&nbsp;` 等 HTML 实体、合并空白、去掉中文标点两侧空格、去掉紧挨着的重复标签；**不改字词、不补标点、不改编号**（原文编号错乱照原样保留）。被截断的加 `desc_truncated: true`，截断部分不得推断，并在 `data_flags` 上报 `说明截断` |
+| 产品编号 | 有 `ticket_id` 用票 ID；只有产品、没有票的（`ticket_id` 为 `null`），items 的 `target_id`、筛选路径都用 `product_id` |
 | `ticket_stock = 0` | 保留在输入中，让模型学会排除 |
+
+清洗命令：`python scripts/clean_input.py raw.json --truncated 1137004 > input.json`（缺失字段会提示上报）。
 
 画像冲突：兴趣标签与本次同行结构冲突时（如兴趣含「亲子研学」但 `companion_child_num=0`），以同行结构为准。这与客户 NAR 规则一致：出游客群优先于兴趣标签。
 
@@ -262,15 +270,16 @@ Schema 文件：`schemas/train_sample.schema.json`；生成命令：`python scri
 ```
 
 - `没有推荐` 时 `recommend` 为 `null`，话术引导用户买基础票或下次再来。
-- `runner_up` 有次优时为 `{ticket_id, score, gap}`，与第 ④ 步 `compare` 一致。
+- `runner_up` 有次优时为 `{ticket_id, score, gap}`（没有票 ID 的产品写 `product_id`），与第 ④ 步 `compare` 一致。
 
 ### 5.6 话术红线
 
-1. 80~150 字，最后一个分句是行动召唤，如「点击加入行程」。
+1. 80~150 字，**最后一句**（以句号 / 感叹号 / 问号分句）是行动召唤，如「现在就把红叶节加入行程吧。」
 2. 价格锚点与列表价完全一致（客户退回原因 Top4）。
 3. 权益只能来自说明或费用包含，写「送讲解器」这类即违规（Top5）。
-4. 禁止绝对化用语（最、第一、唯一、顶级），禁止虚构稀缺（限时、仅剩、名额有限）。
+4. 禁止绝对化用语（最便宜、最低价、最美、最划算、第一、唯一、顶级），禁止虚构稀缺（限时、仅剩、最后 N 张、名额有限）。「最晚入园 16:30」是事实、「最怕排队」是叙述，不算绝对化。
 5. 不暴露画像字段原文，如「您价格敏感度高」「您是 V2 会员」。
+6. 话术里的事实（季节、天气、人流等）同样只能来自输入：没有 `travel_date` 就不写「趁秋天」。
 
 ### 5.7 正误对照
 
@@ -289,16 +298,16 @@ Schema 文件：`schemas/train_sample.schema.json`；生成命令：`python scri
 | 层 | 检查内容 |
 | --- | --- |
 | 1 通用结构 | 符合 `annotation_sample.schema.json`：字段齐全、类型正确、没有多余字段 |
-| 2 通用模板 | `template_id` 与 `protocol_version` 匹配任务；步骤个数、顺序、key、name 与模板一致；`require` 构件非空；`min_evidence`；items 结论在 `verdicts` 内、否定结论有合法归因码和字段引用；`items_cover` 逐项覆盖；**所有 `evidence` 回查输入、值必须一致**；`content` 符合任务 `answer_schema` |
-| 3 任务规则（REC） | 库存 0 和已购产品必须「不推」；至少排除 2 个；第 ③ 步与第 ② 步一致；唯一推荐，与 `content.recommend` 一致，在库存内且库存 > 0；名称和价格锚点与列表一致；四维权重固定、每项 = 权重×系数、总分 = 求和 = `recommend.score`；次优不能是被否决的产品，分差与「接近 / 正常」一致；话术禁用词、画像泄露、行动召唤、金额只能来自列表价或说明 |
+| 2 通用模板 | `template_id` 与 `protocol_version` 匹配任务；步骤个数、顺序、key、name 与模板一致；`require` 构件非空；`min_evidence`；items 结论在 `verdicts` 内、否定结论有合法归因码和字段引用；`items_cover` 逐项覆盖；**所有 `evidence` 回查输入、值必须一致**；`input` 符合模板 `input_schema`；`content` 符合任务 `answer_schema` |
+| 3 任务规则（REC） | 库存 0 和已购产品必须「不推」（已购订单有票 ID 按票比，没有按产品比）；至少排除 2 个；第 ③ 步与第 ② 步一致；唯一推荐，与 `content.recommend` 一致，在库存内且库存 > 0；名称和价格锚点与列表一致；四维权重固定、每项 = 权重×系数、总分 = 求和 = `recommend.score`；**系数分档回查**（客群只能 1.0 / 0.6，痛点只能 1.0 / 0.5 / 0，库存、价格系数由输入按 5.4 算出后比对）；次优不能是被否决的产品，分差与「接近 / 正常」一致；话术禁用词、画像泄露、最后一句行动召唤、金额只能来自列表价或说明；`desc_truncated` 的产品没上报 `说明截断` 时提醒 |
 
-脚本覆盖不到、需要人工复核的：痛点提炼是否合理、系数分档是否选对、话术中的权益文字是否超出说明。
+脚本覆盖不到、需要人工复核的：痛点提炼是否合理、客群和痛点系数是否选对、话术中的权益和事实文字是否超出输入。
 
-已验证：坡峰岭样例通过；10 类故意改坏的样本（引用值不符、引用字段不存在、漏遍历、步骤名错、总分错、多余字段、两个「推」、缺归因码、话术过短、次优是否决项）均被拦下；未审核通过的样本不会被渲染。
+已验证：坡峰岭样例通过；10 类故意改坏的样本（引用值不符、引用字段不存在、漏遍历、步骤名错、总分错、多余字段、两个「推」、缺归因码、话术过短、次优是否决项）均被拦下；v1.2.1 补充的库存 / 价格系数错档、痛点系数不在分档、「最低价」、最后一句不是行动召唤也能拦下，「最晚入园」「最怕」不误报；没有票 ID 的产品示例（P101~P106）按 product_id 通过；未审核通过的样本不会被渲染。
 
 ## 7. 标注员操作流程
 
-1. 拿到清洗后的 `input`，确认 `task_type` 和模板（`templates/task_templates.json`）。
+1. 用 `clean_input.py` 清洗原始数据得到 `input`，确认 `task_type` 和模板（`templates/task_templates.json`）。
 2. 复制空白骨架（见附录 A），按模板逐步填写 `reasoning_content`：先填 `evidence` 和 `items`，再写 `conclusion`。
 3. 填 `content`，把发现的数据问题写进 `meta.data_flags`，`review_status` 设为 `submitted`。
 4. 运行 `validate.py`，FAIL 清零后提交审核。
@@ -346,7 +355,7 @@ Schema 文件：`schemas/train_sample.schema.json`；生成命令：`python scri
 
 ## 附录 B：工作台落地说明
 
-以上为协议原文（随 `cot-annotation-protocol` skill 交付，未改动）。工作台的实现见 `workbench/services/labeling/cot.py`，规则、渲染结果都和 skill 附带脚本一致：协议原例 `REC_000001` 原样通过质检，渲染结果逐字一致（`tests/test_cot.py`）。
+以上为协议正文，与 skill 里的 `references/protocol.md` 相同。工作台的实现见 `workbench/services/labeling/cot.py`，规则、渲染结果都和 skill 附带脚本一致。
 
 ### B.1 文件对应
 
@@ -356,8 +365,9 @@ Schema 文件：`schemas/train_sample.schema.json`；生成命令：`python scri
 | `schemas/annotation_sample.schema.json`、`train_sample.schema.json` | `docs/schema/cot/`（与 skill 相同） |
 | `scripts/validate.py 文件` / `--train` | `python run.py cot check 文件` / `--train` |
 | `scripts/render.py` | `python run.py cot render 文件 -o train.jsonl --mode inline\|field` |
-| `scripts/new_sample.py` | `python -m workbench.services.labeling.cot new REC --input input.json --id REC_000123` |
-| `examples/REC_annotation_sample.json` 等 | `docs/样例/cot/REC_000001_协议原例.*`（原样保存，作测试基准） |
+| `scripts/clean_input.py raw.json --truncated 1137004` | `python run.py cot clean raw.json --truncated 1137004`（从 ai-label 标准 JSON 转换时自动清洗） |
+| `scripts/new_sample.py` | `python run.py cot new REC --input input.json --id REC_000123 -o sample.json` |
+| `examples/REC_annotation_sample.json` 等 | `docs/skill/cot-annotation-protocol/examples/`（1.2.1 改正后的样例）；协议原版样例原样存在 `docs/样例/cot/REC_000001_协议原例.*` |
 
 ### B.2 和工作台标准 JSON 的关系
 
@@ -367,23 +377,28 @@ Schema 文件：`schemas/train_sample.schema.json`；生成命令：`python scri
 - `docs/样例/build_standard_samples.py` 同时生成 `docs/样例/cot/REC_标注样本.json`、`REC_训练样本.inline.jsonl`、`REC_训练样本.field.jsonl`。
 - 其余 6 类任务的模板在协议里还是 draft，而且协议没有媒体 / 感知层（IMG 图片、CS 图片和语音、GE 录音转写都要），所以继续用 ai-label/2.0。训练样本的渲染风格统一成协议的样子：`【① 步骤名】`、`依据：` 行、`<think>…</think><answer>…</answer>`。
 
-### B.3 工作台对脚本的补充
+### B.3 修订 1.2.1（已打包进 skill）
 
-| 项 | 协议脚本 | 工作台 | 原因 |
+协议原版（v1.2）的脚本在对照工作台数据时有几处问题，已改进并同步回 skill：`docs/skill/cot-annotation-protocol/`（源码）、`docs/skill/cot-annotation-protocol.skill`（打包文件）。工作台 `cot.py` 与 skill 脚本的质检结果、渲染结果逐条一致，`tests/test_cot.py` 会比对，只改一边会测试失败。
+
+| 项 | v1.2 | 1.2.1 | 原因 |
 | --- | --- | --- | --- |
 | 产品标识 | 只认 `ticket_id` | 先认 `ticket_id`，没有再认 `product_id`（模板 `item_id`） | 产品文档示例只有产品、没有票 |
 | field 模式系统提示 | 和 inline 同一段，要求输出 `<think>` / `<answer>` | 模板 `system_prompt_field`，不提标签 | field 模式本身没有标签，提示和样本矛盾 |
-| 话术禁用词 | 一刀切「最」 | 只拦绝对化搭配（最低价、最划算…），「最晚入园」「最怕」放行 | 前者是事实，后者是叙述 |
-| 行动召唤 | 看最后一个逗号分句 | 看最后一句（句号分句） | 「…，点击下单吧。」这种写法会被误判 |
+| 话术禁用词 | 一刀切「最」「最后」「错过」 | 只拦绝对化 / 虚构稀缺搭配（最低价、最划算、最后 3 张、错过再等…），「最晚入园」「最怕」放行 | 前者是事实，后者是叙述 |
+| 行动召唤 | 看最后一个逗号分句 | 看最后一句（句号分句） | 「…，点击下单吧。」前面的分句不该影响判断 |
 | 四维系数 | 只核算乘法 | 库存、价格系数由输入算出按分档回查；客群只能 1.0 / 0.6，痛点只能 1.0 / 0.5 / 0 | 系数选错是主要错误来源 |
 | 输入 | 不校验 | 模板加 `input_schema`，清洗后的 input 逐字段校验 | 保证 5.1 的清洗做到了 |
-| 说明清洗 | — | `clean_desc` 只做格式：HTML 实体、空白、中文标点两侧空格、重复【标签】；不补标点、不改字、不改编号 | 原文不能被「润色」 |
+| 说明清洗 | 无脚本 | `clean_input.py` / `run.py cot clean`：只做格式（HTML 实体、空白、中文标点两侧空格、重复【标签】）；不补标点、不改字、不改编号 | 原文不能被「润色」 |
 | 说明截断 | — | `desc_truncated` 的产品没上报「说明截断」时提醒 | 5.1 要求 |
+| 样例 | 产品说明补过标点、编号「4、」改成「7、」；话术有「趁秋天」 | 说明还原为客户原文的格式清洗结果；话术去掉「趁秋天」 | 输入要和原始数据一致；话术事实只能来自输入 |
+
+协议原版样例原样保存在 `docs/样例/cot/REC_000001_协议原例.*`，1.2.1 的脚本照样能通过它（「趁秋天」这类事实性问题脚本查不出，要靠人工复核）。
 
 ### B.4 对照原例发现的问题
 
-1. **原例 input 被手改过**：坡峰岭产品说明补了标点、编号「4、提供赛车服租赁」改成了「7、」。工作台从客户语料清洗，只做格式清洗，所以这两处与原例不同（其余字段逐一相同）。
-2. **话术「趁秋天」没有依据**：输入里没有季节信息（`travel_date` 为空），按 5.6「金额 / 事实只能来自输入」去掉了。
+1. **原例 input 被手改过**（1.2.1 样例已改正）：坡峰岭产品说明补了标点、编号「4、提供赛车服租赁」改成了「7、」。工作台从客户语料清洗，只做格式清洗，所以这两处与原例不同（其余字段逐一相同）。
+2. **话术「趁秋天」没有依据**（1.2.1 样例已改正，并写进 5.6 第 6 条）：输入里没有季节信息（`travel_date` 为空），按 5.6「金额 / 事实只能来自输入」去掉了。
 3. **工作台旧样例的痛点系数 0.7 不在分档内**，已改为 1.0，总分 95.5（与原例一致）。
 4. **次优**：客户示例把已否决的 P103 算作次优（69 分），协议暂定不算。工作台按协议，产品示例那条写「无次优」，并在备注说明客户示例的口径。见 §8 待确认。
 
