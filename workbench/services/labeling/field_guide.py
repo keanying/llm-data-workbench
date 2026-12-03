@@ -1,0 +1,531 @@
+"""多模态思维链字段手册：七个数据集的标准 JSON 样例 + 每个字段的解释 + 字段之间的引用连线（给工作台「字段手册」页用）。
+
+    build() → {tasks, samples, fields, links, ...}
+
+字段解释 = Schema 的 description（类型、枚举、必填、约束也从 Schema 读）+ 下面 COMMON / RAW 按原始数据字典、标注规则补的说明。
+连线 = 一条样本里「谁引用谁」：媒体索引 → raw 字段、感知 → 媒体、字符区间 → 原文、推理证据 → 感知 / raw / 知识 / 候选、
+输出 → 输入、隐藏字段 → raw、meta.source_record_id → raw 主键。路径都是具体路径（raw.images[0]），前端按行定位画线。
+样例来自 docs/样例/标准JSON_七个数据集.json（python docs/样例/build_standard_samples.py 生成并逐条校验）。
+"""
+import copy
+import functools
+import json
+import re
+
+from workbench.config import ROOT
+from workbench.services.labeling import standard as S
+
+SAMPLES_FILE = ROOT / "docs" / "样例" / "标准JSON_七个数据集.json"
+IMG_DIR = ROOT / "docs" / "样例" / "img"
+IMAGES = {  # 样例用到的真实点评图 → 本地文件（页面不依赖外网）
+    "https://dimg04.c-ctrip.com/images/1mh6c12000h7w8zjk3C96_W_640_10000.jpg?proc=autoorient": "qiniandian.jpg",
+    "https://dimg04.c-ctrip.com/images/0EQ0d12000e4zfo527B1A_W_640_10000.jpg?proc=autoorient": "bajiaoting.jpg",
+}
+TASK_ORDER = ["IMG", "CS", "GE", "NAR", "SEN", "REC", "PRI"]
+TITLES = {  # 样例短标题 + 看点
+    "imgl_PFTSCE01001756_2565650886173364356_v1": ("选中天坛公园", "9 条带 bbox 的感知，逐个排除 2 个干扰项，选中来源景区"),
+    "imgl_PFTSCE01001756_5360155062386798170_v1": ("局部特写 → 照样选中来源", "只拍到井亭局部 + 逆光，用井口、彩画、红墙绿瓦作依据选中，boundary 记局部特写"),
+    "csl_cs_20260701_3056388360_v1": ("卡片与文字报价", "客服门票卡片与文字报价互证；卡片没写优惠条件，就不补数字"),
+    "csl_cs_20260815_000231_v1": ("照片 + 语音指代", "「这个大殿」靠第 3 轮照片消解指代，语音诉求用字符区间定位"),
+    "gel_ge_20260630_00373484_v1": ("讲解录音评价", "转写逐句定位事实点，面积偏差超 ±2% 记高级、评 2 分"),
+    "narl_nar_20260630_05058812_v1": ("亲子画像讲解", "纯文本任务，感知层为空，证据全是 raw / 知识库路径"),
+    "senl_684169641_v1": ("一评三维（配图失效）", "产品示例同一条：演出、门票负面，卫生间正面；配图 404 也要写一条感知"),
+    "senl_684169702_v1": ("5 星但有差评", "情感以文字为准，评分只作参考；商家回复不参与标注"),
+    "senl_684169815_v1": ("中性陈述 + 疑似串景区", "游览时长记中性；故宫没有索道，照原文标注并转人工复核"),
+    "senl_772157863_v1": ("纯文字评论", "无配图，image_support 全为「无图」；同一实体两个评价点分列"),
+    "senl_684170023_v1": ("图文评论", "「台阶上全是人」与图中人群区域互证；检票在图里无对应，记「无关」"),
+    "recl_5a97da24f924f00a642e32fb0b5e3c4e_v1": ("独自出行 · 4 选 1", "客户语料：3 个产品客群不符一票否决，只推红叶节直通车成人票"),
+    "recl_demo_V90010101_P102_v1": ("亲子家庭 · 6 选 1", "产品示例：已购去重、客群不符、售罄逐个归因，四维评分 95.5 推 P102"),
+    "pril_demo_P101_2026-12-26_v1": ("强需求上调 120 → 168", "产品示例：一致性校验、决策树命中 T2 即停、取整夹紧限幅、C1~C4 写数值"),
+    "pril_dp_2026-10-05_433572_5027984_v1": ("口径缺失 → 停标上报", "客户语料：当前价和限价为 0、库存对不上，不自行补算，列出缺失口径"),
+}
+LINK_KINDS = {  # 连线类型 → 图例
+    "media": "媒体索引 → raw 字段",
+    "see": "感知 → 媒体",
+    "span": "字符区间 → 原文",
+    "ev_p": "推理证据 → 感知",
+    "ev_raw": "推理证据 → raw / 知识库",
+    "ev_pre": "推理证据 → 候选",
+    "out": "输出 → 输入",
+    "hidden": "隐藏字段 → raw",
+    "id": "主键回查",
+}
+
+# ---------------------------------------------------------------- 字段说明（补 Schema 没写的；键 = 通用路径，数组元素用 []）
+COMMON = {
+    "schema": "标准版本号，固定 ai-label/2.0",
+    "sample_id": "样本 ID：<数据集前缀>_<raw 主键>_v<版本>，与库里主键一致",
+    "task": "数据集代码：IMG 景点图像识别 / CS 智能客服对话 / GE 讲解内容评价 / NAR 个性化讲解 / SEN 游客反馈情感分析 / REC 票务组合推荐 / PRI 票务动态定价",
+    "task_name": "数据集中文名，与 task 一一对应",
+    "raw_hidden[]": "一个隐藏的 raw 顶层字段名",
+    "media": "媒体索引：raw 里每个图片 / 音频 / 卡片记一条，只记「是什么、在 raw 哪个字段」，不搬运内容；纯文本样本为空数组",
+    "media[]": "一个媒体",
+    "media[].type": "媒体类型：image 图片 / video 视频 / audio 音频（含语音消息）/ card 卡片",
+    "media[].height": "图片高（像素）",
+    "media[].duration_sec": "音频 / 视频时长（秒）",
+    "perception": "感知层：先看再想。逐个媒体写客观观察，每条都带定位（图片 bbox / 文本字符区间）；纯文本样本为空数组",
+    "perception[]": "一条感知：某个媒体上的一处客观观察",
+    "perception[].id": "感知编号 p1、p2…，推理证据里用它引用",
+    "perception[].region": "定位：bbox / char / time / whole 至少写一种",
+    "reasoning": "推理层：五步固定顺序「观察 → 提取 → 对照 → 排除 → 结论」，七个数据集同一形状；每个数据集在这五个阶段下有自己的步骤名（title）",
+    "reasoning.steps": "5 步，顺序与阶段名固定",
+    "reasoning.steps[]": "一步推理",
+    "reasoning.steps[].no": "步序 1~5",
+    "reasoning.steps[].stage": "阶段：观察 / 提取 / 对照 / 排除 / 结论",
+    "reasoning.steps[].title": "这一步具体做什么（各数据集自己的说法）",
+    "reasoning.steps[].content": "这一步的推理内容；有媒体的样本，第 1、2 步必须引用感知（MM5）",
+    "reasoning.steps[].evidence": "这一步的依据；每条都能回查（MM4）",
+    "reasoning.steps[].evidence[]": "一条依据",
+    "quality": "质检：规则检查 + 多模态规则 MM1~MM7 的结果；不进微调样本",
+    "quality.needs_review": "true = 转人工复核，不进微调导出",
+    "quality.checks": "逐条检查结果",
+    "quality.checks[]": "一条检查",
+    "quality.checks[].rule": "规则名",
+    "quality.checks[].pass": "是否通过",
+    "quality.checks[].note": "备注 / 不通过的原因",
+    "quality.flags": "需要人工注意的标记（如 与来源不一致）",
+    "quality.flags[]": "一个标记",
+    "meta": "管理信息：来源、模型、版本、水印；不进微调样本",
+    "meta.dataset": "数据集（标注表前缀）",
+    "meta.model": "产出这条标注的模型",
+    "meta.prompt_version": "提示词版本",
+    "meta.labeled_at": "标注时间",
+    "meta.confidence": "模型给出的置信度 0~1",
+    "meta.watermark": "数据水印：追溯到批次与运行",
+    "meta.watermark.dataset": "水印里的数据集名",
+    "meta.watermark.key": "水印键（raw 主键 | 版本）",
+    "meta.watermark.run_id": "运行批次 ID",
+    "meta.difficulty": "难度：易 / 中 / 难",
+    "meta.tags[]": "一个难例 / 边界标签",
+    "modalities[]": "一个模态",
+    "perception[].region.bbox[]": "坐标值（0~1000 整数），顺序 x1, y1, x2, y2",
+    "perception[].region.char[]": "字符位置，顺序 start, end（end 不含）",
+    "perception[].region.time[]": "秒，顺序 开始, 结束",
+}
+RAW = {
+    "IMG": {
+        "raw.record_id": "记录 ID（交付表主键）", "raw.poi_id": "POI ID", "raw.poi_name": "POI 名称",
+        "raw.scenic_id": "景区 ID（客户景区编码）", "raw.scenic_name": "来源景区名称 —— 就是答案，所以放进 raw_hidden 不给模型看",
+        "raw.image_url": "点评图片链接（W_640 版）→ media img1", "raw.lon": "景区经度（客户景区表）", "raw.lat": "景区纬度（客户景区表）",
+        "raw.province": "省", "raw.city": "市", "raw.district": "区 / 县", "raw.total_count": "该 POI 图片总数",
+        "raw.review_id": "点评 ID", "raw.image_id": "图片 ID（由图片文件名算出）", "raw.width": "原图宽（像素）", "raw.height": "原图高（像素）",
+        "raw.collect_time": "采集时间", "raw.data_source": "数据来源：OTA-图片爬取 / 官方素材库 / UGC-点评 / 社交平台",
+        "raw.is_modified": "是否人工修改过：0 否 / 1 是",
+        "prelabel.candidates": "3 个候选景区（1 个来源 + 2 个干扰项，顺序随机）；谁是来源不写在这里，模型盲选",
+        "prelabel.candidates[]": "一个候选景区", "prelabel.candidates[].no": "候选编号 A / B / C", "prelabel.candidates[].scenic_id": "候选景区 ID",
+        "prelabel.candidates[].name": "候选景区名称", "prelabel.candidates[].region": "所在地区", "prelabel.candidates[].main_type": "景区主类型",
+        "prelabel.candidates[].sub_type": "景区子类型",
+        "output.result_type": "结果类型：match 选中 / unsure 无法判断 / mismatch 错配 / invalid 无效",
+        "output.candidate_no": "选中的候选编号；没选中为 null", "output.candidates": "对 3 个候选逐个下判定",
+        "output.candidates[]": "一个候选的判定", "output.candidates[].no": "候选编号", "output.candidates[].decision": "判定：选中 / 排除 / 无法区分 / 不符",
+        "output.candidates[].reason": "理由：引用图中可验证特征", "output.boundary": "边界情况；正常为「无」",
+    },
+    "CS": {
+        "raw.session_id": "会话 ID：cs_{日期}_{序号}", "raw.channel": "渠道：小程序-在线客服 / APP-在线客服 / 公众号 / 官网H5 / 抖音私信",
+        "raw.visitor_id": "游客 ID（V + 8 位）", "raw.scenic_id": "会话所属景区 ID", "raw.scenic_name": "会话所属景区名称",
+        "raw.start_time": "会话开始时间", "raw.related_order_id": "关联订单号（DD + 14 位），没有为 null",
+        "raw.turns": "对话轮次，按 turn 升序；图片 / 语音 / 卡片也是其中一轮", "raw.turns[]": "一轮消息",
+        "raw.turns[].turn": "轮次，从 1 开始", "raw.turns[].role": "发送方：user 游客 / agent 客服",
+        "raw.turns[].msg_type": "消息类型：text 文字 / image 图片 / voice 语音 / card 卡片",
+        "raw.turns[].ts": "发送时间 HH:mm:ss", "raw.turns[].agent_id": "客服 ID：ROBOT 机器人 / A#### 人工（只有 agent 轮有）",
+        "raw.session_duration_sec": "会话时长（秒）",
+        "output.intents": "诉求意图，最多 3 个，按原文顺序编号", "output.intents[]": "一个意图（对应标注界面一行）",
+        "output.intents[].no": "意图编号 1~3", "output.intents[].intent": "意图族：政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖",
+        "output.intents[].slots.ticket_type[]": "一个票种", "output.no_business_intent": "整段没有业务诉求（纯寒暄 / 情绪 / 催单）",
+        "output.over_limit": "诉求超过 3 个、其余丢弃时为 true",
+    },
+    "GE": {
+        "raw.eval_task_id": "评价任务 ID", "raw.poi": "讲解对应的景点", "raw.poi.poi_id": "POI ID", "raw.poi.poi_name": "景点名称",
+        "raw.poi.scenic_id": "景区 ID", "raw.poi.province": "省", "raw.poi.city": "市", "raw.poi.district": "区 / 县",
+        "raw.kb_entry": "景点知识库条目 —— 评价事实对错的唯一依据", "raw.kb_entry.kb_id": "知识库条目 ID",
+        "raw.kb_entry.kb_version": "知识库版本（日期），要早于讲解采集日", "raw.kb_entry.source": "知识来源",
+        "raw.kb_entry.facts": "知识点列表（属性 + 值）", "raw.kb_entry.facts[]": "一个知识点", "raw.kb_entry.facts[].attr": "属性名，如 面积 / 主要景点",
+        "raw.kb_entry.facts[].value": "属性值；判错只对照这里", "raw.kb_entry.coverage": "知识库覆盖的主题", "raw.kb_entry.coverage[]": "一个主题",
+        "raw.kb_entry.gaps": "知识库缺口：库里没有的主题，讲到时不下结论", "raw.kb_entry.gaps[]": "一个缺口主题",
+        "raw.guide_clip": "讲解片段（录音）", "raw.guide_clip.clip_id": "片段 ID",
+        "raw.guide_clip.source": "讲解来源：录音笔 / 音频导览 / 短视频字幕 / 直播切片", "raw.guide_clip.guide_id": "讲解员 ID",
+        "raw.guide_clip.duration_sec": "时长（秒）", "raw.guide_clip.asr_confidence": "转写置信度 0~1；低于 0.7 拒答",
+        "raw.guide_clip.media_url": "录音链接 → media aud1（交付数据为空）",
+        "raw.guide_clip.asr_text": "录音转写全文 —— 感知按字符区间在这里定位", "raw.guide_clip.collect_time": "采集时间",
+        "output.fact_accuracy": "事实准确性", "output.fact_accuracy.value": "结论：正确 / 错误 / 无法判断",
+        "output.fact_accuracy.errors": "判错的点", "output.fact_accuracy.errors[]": "一处错误",
+        "output.fact_accuracy.errors[].point": "错在哪（知识点）", "output.fact_accuracy.errors[].said": "讲解原话",
+        "output.fact_accuracy.errors[].correct": "知识库里的正确说法", "output.fact_accuracy.asr_restored": "先还原的 ASR 同音错字（原→正）",
+        "output.fact_accuracy.not_judged": "知识库未收录、不下结论的说法", "output.fact_accuracy.not_judged[]": "一条不判的说法",
+        "output.logic": "逻辑连贯性", "output.logic.value": "结论：连贯 / 不连贯 / 无法判断", "output.logic.conflicts": "前后矛盾、时间线倒置的地方",
+        "output.compliance": "服务合规性", "output.compliance.value": "结论：合规 / 有风险 / 违规 / 无法判断",
+        "output.compliance.violations": "推销、绝对化、低俗、缺安全提示等问题", "output.comment": "评语，固定三段：①事实 ②逻辑 ③合规",
+        "output.refused": "拒答（转写质量太差等）时为 true",
+    },
+    "SEN": {
+        "raw.review_id": "评论 ID", "raw.poi_id": "POI ID", "raw.poi_name": "景点名称", "raw.user_id": "用户 ID", "raw.user_level": "用户等级 V1~V5",
+        "raw.rating": "评分 1~5 —— 只作参考，不作情感依据", "raw.publish_time": "发布时间", "raw.content": "评论正文 —— 情感以它为准",
+        "raw.content_len": "正文字数", "raw.images": "评论配图链接数组 → media img1、img2…；没有配图为空", "raw.images[]": "一张配图链接",
+        "raw.useful_count": "有用数", "raw.source": "来源：OTA评论 / 小程序点评 / 公众号留言 / 抖音评论",
+        "raw.travel_type": "出游类型：亲子游 / 情侣 / 朋友结伴 / 独自旅行 / 银发游 / 商务出行", "raw.reply": "官方回复", "raw.is_deleted": "是否已删除 0 / 1",
+        "output.discard": "废弃原因；能标注时为「正常标注」", "output.feedbacks": "情感反馈，最多 5 条：一个实体的一个评价点一条",
+        "output.feedbacks[]": "一条情感反馈", "output.feedbacks[].polarity": "极性：正面 / 中性 / 负面（不设混合）",
+        "output.feedbacks[].opinion": "核心观点：对象 + 评价点，10~30 字",
+    },
+    "NAR": {
+        "raw.request_id": "讲解请求 ID", "raw.scene": "请求场景", "raw.request_time": "请求时间", "raw.poi": "讲解对象（景区 + 子景点）",
+        "raw.poi.poi_id": "POI ID", "raw.poi.poi_name": "景区名称", "raw.poi.scenic_id": "景区 ID", "raw.poi.sub_poi_id": "子景点 ID",
+        "raw.poi.sub_poi_name": "子景点名称（讲解对象）", "raw.poi.province": "省", "raw.poi.city": "市", "raw.poi.district": "区 / 县",
+        "raw.sub_poi_knowledge": "子景点知识 —— 讲解内容只能来自这里", "raw.sub_poi_knowledge.kb_id": "知识库条目 ID",
+        "raw.sub_poi_knowledge.kb_version": "知识库版本", "raw.sub_poi_knowledge.facts": "知识点列表（属性 + 值）",
+        "raw.sub_poi_knowledge.facts[]": "一个知识点", "raw.sub_poi_knowledge.facts[].attr": "属性名", "raw.sub_poi_knowledge.facts[].value": "属性值",
+        "raw.sub_poi_knowledge.taboos": "讲解禁忌", "raw.sub_poi_knowledge.taboos[]": "一条禁忌",
+        "raw.sub_poi_knowledge.visit_rules": "游览须知", "raw.sub_poi_knowledge.visit_rules[]": "一条须知",
+        "raw.visitor_profile": "游客画像 —— 中文 key 是客户数据字典原样定义的，不翻译", "raw.visitor_profile.visitor_id": "游客 ID",
+        **{f"raw.visitor_profile.{k}": v for k, v in {
+            "性别": "性别", "年龄": "年龄（岁）", "年龄段": "年龄段，如 36-45", "客源省份": "客源省份", "客源城市": "客源城市", "客源城市等级": "客源城市等级（一线 / 新一线 …）",
+            "出游客群编码": "出游客群编码（与出游客群名称对应）", "同行结构描述": "同行结构，如 父母带1个孩子", "同行成人数": "同行成人人数", "同行长者数": "同行长者人数",
+            "收入水平": "收入水平", "价格敏感度": "价格敏感度", "会员等级": "会员等级", "首选购票渠道": "首选购票渠道", "提前预订习惯": "提前预订习惯",
+            "年出游次数": "年出游次数", "客户价值分层": "客户价值分层", "最近到访日期": "最近到访日期"}.items()},
+        "raw.visitor_profile.出游客群名称": "出游客群 —— 定讲解风格时优先看它", "raw.visitor_profile.同行儿童数": "同行儿童人数",
+        "raw.visitor_profile.儿童年龄": "儿童年龄（岁）", "raw.visitor_profile.偏好景区类别Top3": "偏好的景区类别（前 3）",
+        "raw.visitor_profile.兴趣标签": "兴趣标签", "raw.visitor_profile.兴趣标签[]": "一个兴趣标签", "raw.visitor_profile.偏好景区类别Top3[]": "一个类别",
+        "raw.task_params": "讲解任务参数 —— 中文 key 是客户数据字典原样定义的", "raw.task_params.字数上限": "讲解正文字数上限 → output.char_limit",
+        "raw.task_params.讲解风格": "指定风格；null = 由画像推出", "raw.task_params.输出语言": "输出语言",
+        "raw.task_params.禁止事项": "禁止事项", "raw.task_params.禁止事项[]": "一条禁止事项", "raw.task_params.当前所处位置": "游客当前位置",
+        "output.style": "讲解风格", "output.style_basis": "风格依据（画像里的哪条、按什么优先级）", "output.used_facts": "讲解里用到的知识点（attr）",
+        "output.used_facts[]": "一个知识点属性名", "output.dropped_facts": "舍弃的知识点及原因", "output.dropped_facts[]": "一个舍弃的知识点",
+        "output.dropped_facts[].attr": "知识点属性名", "output.dropped_facts[].why": "舍弃原因", "output.text": "讲解正文",
+        "output.char_count": "正文字数", "output.char_limit": "字数上限（= task_params.字数上限）",
+    },
+    "REC": {
+        "raw.request_id": "推荐请求 ID", "raw.request_time": "请求时间", "raw.trigger_event": "触发事件：预定 / 已购 / 浏览……",
+        "raw.scenic": "游客所在景区", "raw.scenic.scenic_id": "景区 ID", "raw.scenic.scenic_name": "景区名称", "raw.scenic.scenic_province": "省",
+        "raw.scenic.scenic_city": "市", "raw.user_profile": "游客画像 —— 第 1 步「分析用户画像」只看这里",
+        **{f"raw.user_profile.{k}": v for k, v in {
+            "visitor_id": "游客 ID", "visitor_sex": "性别", "visitor_age": "年龄（岁）—— 年龄超限一票否决", "visitor_age_group": "年龄段",
+            "visitor_province": "客源省份", "visitor_city": "客源城市", "visitor_city_tier": "客源城市等级", "visitor_group_code": "出游客群编码",
+            "visitor_group_name": "出游客群名称 —— 和产品适配客群比，不符一票否决", "companion_desc": "同行结构描述，如 2大1小",
+            "companion_adult_num": "同行成人数", "companion_child_num": "同行儿童数", "companion_elder_num": "同行长者数",
+            "companion_child_age": "儿童年龄（岁）数组", "companion_child_age[]": "一个儿童的年龄", "price_sensitivity": "价格敏感度 —— 影响「价格」维度得分",
+            "member_level": "会员等级", "prefer_sales_channel": "首选购票渠道", "prefer_pre_booking_habit": "提前预订习惯",
+            "prefer_scenic_type_top3": "偏好景区类别（前 3）", "prefer_scenic_type_top3[]": "一个类别",
+            "interest_tags_top3": "兴趣标签（前 3）—— 决定「痛点」维度得分", "interest_tags_top3[]": "一个兴趣标签"}.items()},
+        "raw.available_products": "可售产品（实时库存快照）—— 只能从这里选，每个都要在 product_checks 里留一行结论",
+        "raw.available_products[]": "一个可售产品", "raw.available_products[].product_id": "产品 ID", "raw.available_products[].product_name": "产品名称",
+        "raw.available_products[].product_desc": "产品说明 —— 话术里的权益、规则只能取这里的原文", "raw.available_products[].ticket_id": "票 ID",
+        "raw.available_products[].ticket_name": "票名", "raw.available_products[].ticket_price": "列表价 —— 话术里的价格锚点必须与它一致",
+        "raw.available_products[].ticket_stock": "库存；0 = 售罄，一票否决", "raw.available_products[].applicable_tourist_group_name": "适配客群",
+        "raw.purchased_orders[]": "一张已购订单", "raw.purchased_orders[].order_id": "订单号", "raw.purchased_orders[].product_id": "已购产品 ID —— 再推它就是重复消费",
+        "raw.purchased_orders[].product_name": "已购产品名称", "raw.purchased_orders[].ticket_qty": "票数", "raw.purchased_orders[].paid_amount": "实付金额",
+        "raw.purchased_orders[].visit_date": "游玩日期", "raw.purchased_orders[].order_status": "订单状态",
+        "output.recommend.product_id": "推荐产品 ID", "output.recommend.ticket_id": "推荐票 ID", "output.recommend.title": "推荐品名称（产品名 · 票名）",
+        "output.recommend.qty": "建议数量（按同行结构）", "output.product_checks[]": "一个产品的结论", "output.product_checks[].product_id": "产品 ID",
+        "output.product_checks[].ticket_id": "票 ID", "output.product_checks[].verdict": "推 / 不推（「推」只能有 1 个）",
+        "output.product_checks[].reason": "一句归因，落到字段（客群、库存、已购……）", "output.scores[]": "一个产品的四维评分",
+        "output.scores[].product_id": "产品 ID", "output.scores[].crowd": "客群匹配（满分 40）", "output.scores[].pain": "痛点匹配（满分 30）",
+        "output.scores[].stock": "库存充足度（满分 15）", "output.scores[].price": "价格接受度（满分 15）", "output.scores[].total": "总分 = 四维之和",
+        "output.scores[].note": "备注（如 次优对照、差距多少分）", "output.pitch_char_count": "话术字数（去空白）",
+    },
+    "PRI": {
+        "raw.pricing_task_id": "定价任务 ID", "raw.product": "定价对象（票）", "raw.product.ticket_id": "票 / 产品 ID", "raw.product.ticket_name": "票名",
+        "raw.product.scenic_id": "景区 ID", "raw.product.scenic_name": "景区名称", "raw.product.province": "省", "raw.product.city": "市",
+        "raw.product.is_indoor": "是否室内（影响天气敏感度）", "raw.target_date": "目标日期（给哪一天定价）", "raw.weekday": "星期",
+        "raw.booking_data": "预订数据 —— 第 2 步算已售、库存水位并做一致性校验",
+        **{f"raw.booking_data.{k}": v for k, v in {
+            "today_count": "今日实时预订量", "last_day_count": "昨日累计预订量", "total_stock_qty": "总库存",
+            "last_stock_qty": "剩余库存 —— 一致性校验：总库存 − 已售 = 剩余，偏差 ≤5%", "last_3_day_count": "近 3 日日均预订量",
+            "last_7_day_count": "近 7 日日均预订量", "yoy_last_3_day_count": "近 3 日预订同比", "last_7_day_refund_count": "近 7 日退款订单量",
+            "online_reserved_t7": "截至 T-7 累计线上预约人数", "online_reserved_t3": "截至 T-3 累计线上预约人数"}.items()},
+        "raw.forecast.model_name": "客流预测模型名称", "raw.forecast.predict_time": "预测时间（不得晚于快照时点，禁止数据穿越）",
+        "raw.forecast.p90_upper": "预测客流 p90 上界",
+        **{f"raw.region_feature.{k}": v for k, v in {
+            "is_holiday": "是否节假日", "holiday_name": "法定节假日名称", "business_season": "业务季节", "cold_or_summer_vacation": "寒暑假",
+            "tmp_info": "天气预报", "min_tmp": "最低气温", "max_tmp": "最高气温", "actity_name": "节庆活动名称（客户字段名原样拼写）"}.items()},
+        "raw.region_feature": "外部时空特征 —— 第 1 步读取", "raw.supply.max_capacity": "日最大承载量（决策树 T1 用）",
+        "raw.supply.competitor_avg_price": "周边竞品均价", "raw.supply.channel_prices": "各渠道价格（渠道名 → 价格）",
+        "raw.pricing_rules": "定价规则 / 约束 —— 第 4 步公式和第 5 步合规自检的全部参数",
+        **{f"raw.pricing_rules.{k}": v for k, v in {
+            "cur_price": "当前执行价（优先当日执行票价，缺失回落展示价）", "max_guaranteed_price": "最高限价（C1）", "min_guaranteed_price": "最低保底价（C2）",
+            "premium_coef": "溢价系数（上调：当前价 × 系数，向下取整）", "discount_coef": "折扣系数（下调：当前价 × 系数，向上取整）",
+            "max_change_ratio": "调价幅度上限，默认 0.5（C3）", "min_interval_hours": "最小调价间隔小时（C4；不足时幅度上限再减半）",
+            "last_adjust_time": "上次调价时间"}.items()},
+        "output.calc[]": "一步计算：写出算式和数值", "output.checks[]": "一条校验", "output.checks[].id": "编号：D 数据一致性 / C1~C4 合规自检",
+        "output.checks[].rule": "校验规则", "output.checks[].value": "实际数值（必须写数字）", "output.checks[].pass": "是否通过",
+        "output.missing[]": "一项缺失的口径 / 字段", "output.confidence": "置信度 0~1", "output.current_price": "当前执行价（= raw.pricing_rules.cur_price）",
+        "raw.forecast": "客流预测（产品示例有，客户语料暂无）", "raw.supply": "供给与竞品（产品示例有，客户语料暂无）",
+    },
+}
+
+
+# ---------------------------------------------------------------- Schema → 每个数据集的字段表
+def _defs():
+    return S.schema()["$defs"]
+
+
+def _resolve(n):
+    defs = _defs()
+    while "$ref" in n:
+        n = {**defs[n["$ref"].split("/")[-1]], **{k: v for k, v in n.items() if k != "$ref"}}
+    if "allOf" in n:
+        m = {k: v for k, v in n.items() if k != "allOf"}
+        for a in n["allOf"]:
+            a = _resolve(a)
+            m.setdefault("properties", {}).update(a.get("properties", {}))
+            m["required"] = list(dict.fromkeys(m.get("required", []) + a.get("required", [])))
+        n = m
+    return n
+
+
+def _typ(t):
+    return " | ".join(t) if isinstance(t, list) else t
+
+
+def _cons(n):
+    c = []
+    for k, f in (("minItems", "≥{} 项"), ("maxItems", "≤{} 项"), ("minLength", "≥{} 字"), ("maxLength", "≤{} 字"), ("minimum", "≥{}"), ("maximum", "≤{}")):
+        if k in n:
+            c.append(f.format(n[k]))
+    if "pattern" in n:
+        c.append(f"格式 {n['pattern']}")
+    return "，".join(c)
+
+
+def collect(task):
+    """一个数据集的字段表：{通用路径: {t 类型, e 枚举, r 必填, c 约束, d 说明}}。"""
+    schema = S.schema()
+    root = copy.deepcopy(schema)
+    then = next(a["then"] for a in schema["allOf"] if a["if"]["properties"]["task"]["const"] == task)
+    for k, v in then["properties"].items():
+        if "$ref" in v:
+            d = _defs()[v["$ref"].split("/")[-1]]
+            root["properties"][k] = {**d, "description": root["properties"][k].get("description", "") + "。本数据集：" + d.get("description", "")}
+        elif "const" in v:
+            root["properties"][k] = {**root["properties"][k], "const": v["const"]}
+    out = {}
+
+    def walk(n, path, req):
+        n = _resolve(n)
+        info = {}
+        if "enum" in n:
+            info["t"], info["e"] = "枚举", n["enum"]
+        elif "const" in n:
+            info["t"], info["e"] = "常量", [n["const"]]
+        elif n.get("type"):
+            info["t"] = _typ(n["type"])
+        if n.get("description"):
+            info["d"] = n["description"]
+        if req:
+            info["r"] = 1
+        c = _cons(n)
+        if isinstance(n.get("items"), dict) and not _resolve(n["items"]).get("properties"):
+            c = "，".join(filter(None, [c, _cons(_resolve(n["items"]))]))
+        if c:
+            info["c"] = c
+        if path:
+            out[path] = info
+        reqs = set(n.get("required", []))
+        for k, v in (n.get("properties") or {}).items():
+            walk(v, f"{path}.{k}" if path else k, k in reqs)
+        if isinstance(n.get("items"), dict):
+            it = _resolve(n["items"])
+            if "enum" in it and not it.get("properties"):
+                out[path]["e"] = it["enum"]
+            else:
+                walk(n["items"], path + "[]", False)
+        if "prefixItems" in n:
+            walk({"$ref": "#/$defs/step"}, path + "[]", False)
+
+    walk(root, "", False)
+    for k, v in {**COMMON, **RAW.get(task, {})}.items():  # Schema 自带的说明优先，手写的只补空缺
+        out.setdefault(k, {}).setdefault("d", v)
+    return out
+
+
+def generic(path):
+    """具体路径 → 通用路径：raw.images[0] → raw.images[]。"""
+    return re.sub(r"\[\d+\]", "[]", path)
+
+
+MAP_FIELDS = {"raw.supply.channel_prices"}  # 键不固定的对象（渠道名 → 价格）：子键用父字段的说明
+
+
+def field_doc(fields, path):
+    """按具体路径找字段说明；键不固定的对象（MAP_FIELDS）的子键回落到父字段。"""
+    g = generic(path)
+    if g in fields:
+        return fields[g]
+    parent = g.rsplit(".", 1)[0]
+    return fields.get(parent, {}) if parent in MAP_FIELDS else {}
+
+
+def leaf_paths(x):
+    out = []
+
+    def walk(o, p):
+        out.append(p)
+        if isinstance(o, dict):
+            for k, v in o.items():
+                walk(v, f"{p}.{k}" if p else k)
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                walk(v, f"{p}[{i}]")
+
+    walk(x, "")
+    return [p for p in out if p]
+
+
+# ---------------------------------------------------------------- 连线
+def _cpath(prefix, ref):
+    """raw 里的相对路径 → 样本里的具体路径（turns[2].text → raw.turns[2].text）。"""
+    return f"{prefix}.{ref}" if not ref.startswith("[") else prefix + ref
+
+
+def _exists(x, path):
+    return S.get_path(x, path, None) is not None or _has(x, path)
+
+
+def _has(x, path):
+    sentinel = object()
+    return S.get_path(x, path, sentinel) is not sentinel
+
+
+def links(x):
+    """一条样本里的引用关系：[{from, to, kind, tip}]，from / to 都是具体路径。"""
+    out = []
+    raw = x.get("raw") or {}
+    by_media = {m["id"]: i for i, m in enumerate(x.get("media") or [])}
+    by_perc = {p["id"]: i for i, p in enumerate(x.get("perception") or [])}
+
+    def add(a, b, kind, tip):
+        if _has(x, a) and _has(x, b):
+            out.append({"from": a, "to": b, "kind": kind, "tip": tip})
+
+    for i, m in enumerate(x.get("media") or []):
+        for k, what in (("url_path", "链接"), ("text_path", "文字")):
+            if m.get(k):
+                add(f"media[{i}].{k}", _cpath("raw", m[k]), "media",
+                    f"媒体 {m['id']} 的{what}在 raw.{m[k]}：媒体索引只记路径，不搬运内容（MM1）")
+    for j, p in enumerate(x.get("perception") or []):
+        mi = by_media.get(p.get("media"))
+        if mi is not None:
+            add(f"perception[{j}].media", f"media[{mi}]", "see", f"感知 {p['id']} 观察的是媒体 {p['media']}：每个媒体至少一条感知（MM2）")
+            m = x["media"][mi]
+            c = (p.get("region") or {}).get("char")
+            if c and m.get("text_path"):
+                add(f"perception[{j}].region.char", _cpath("raw", m["text_path"]), "span",
+                    f"字符区间 [{c[0]}, {c[1]}) 落在 raw.{m['text_path']}，quote 必须与原文这一段逐字一致（MM3）")
+    for s, st in enumerate((x.get("reasoning") or {}).get("steps") or []):
+        for e, ev in enumerate(st.get("evidence") or []):
+            src = f"reasoning.steps[{s}].evidence[{e}]"
+            t, ref = ev.get("type"), ev.get("ref")
+            if t == "perception" and ref in by_perc:
+                add(src, f"perception[{by_perc[ref]}]", "ev_p", f"第 {st['no']} 步（{st['stage']}）引用感知 {ref}：推理只能从看到的出发（MM4 / MM5）")
+            elif t in ("raw", "knowledge"):
+                what = "知识库条目" if t == "knowledge" else "原始字段"
+                add(src, _cpath("raw", ref), "ev_raw",
+                    f"第 {st['no']} 步引用{what} raw.{ref}" + (f"，quote「{ev['quote']}」必须是该处原文（MM4）" if ev.get("quote") else "（MM4）"))
+            elif t == "prelabel":
+                add(src, _cpath("prelabel", ref), "ev_pre", f"第 {st['no']} 步引用平台注入的候选 prelabel.{ref}（MM4）")
+    for i, h in enumerate(x.get("raw_hidden") or []):
+        add(f"raw_hidden[{i}]", f"raw.{h}", "hidden", f"raw.{h} 不给模型看：推理和感知里都不能出现（MM7 答案隔离）")
+    task = x.get("task")
+    if task in S.RAW_ID:
+        add("meta.source_record_id", f"raw.{S.RAW_ID[task]}", "id", f"meta.source_record_id 等于 raw.{S.RAW_ID[task]}：标注结果按它回查原始记录")
+    out += _output_links(x, raw)
+    return out
+
+
+def _output_links(x, raw):
+    out, o, task = [], x.get("output") or {}, x.get("task")
+
+    def add(a, b, tip):
+        if _has(x, a) and _has(x, b):
+            out.append({"from": a, "to": b, "kind": "out", "tip": tip})
+
+    if task == "IMG":
+        cands = {c.get("no"): k for k, c in enumerate((x.get("prelabel") or {}).get("candidates") or [])}
+        if o.get("candidate_no") in cands:
+            add("output.candidate_no", f"prelabel.candidates[{cands[o['candidate_no']]}]", f"选中候选 {o['candidate_no']}")
+        for i, c in enumerate(o.get("candidates") or []):
+            if c.get("no") in cands:
+                add(f"output.candidates[{i}]", f"prelabel.candidates[{cands[c['no']]}]", f"对候选 {c['no']} 的判定：{c.get('decision')}")
+    elif task == "CS":
+        for i, it in enumerate(o.get("intents") or []):
+            t = it.get("turn")
+            k = next((k for k, tu in enumerate(raw.get("turns") or []) if tu.get("turn") == t), None)
+            if k is not None:
+                add(f"output.intents[{i}].turn", f"raw.turns[{k}]", f"意图 {it.get('no')} 出自第 {t} 轮")
+    elif task == "GE":
+        for i, er in enumerate((o.get("fact_accuracy") or {}).get("errors") or []):
+            if er.get("kb_ref"):
+                add(f"output.fact_accuracy.errors[{i}].kb_ref", _cpath("raw", er["kb_ref"]), "判错只对照知识库这一条")
+    elif task == "SEN":
+        for i, f in enumerate(o.get("feedbacks") or []):
+            add(f"output.feedbacks[{i}].quote", "raw.content", "quote 是评论原文片段：情感以文字为准")
+    elif task == "NAR":
+        add("output.char_limit", "raw.task_params.字数上限", "字数上限来自任务参数，超字数直接退回")
+        facts = {f.get("attr"): k for k, f in enumerate((raw.get("sub_poi_knowledge") or {}).get("facts") or [])}
+        for i, a in enumerate(o.get("used_facts") or []):
+            if a in facts:
+                add(f"output.used_facts[{i}]", f"raw.sub_poi_knowledge.facts[{facts[a]}]", f"讲解用到知识点「{a}」")
+        for i, d in enumerate(o.get("dropped_facts") or []):
+            if d.get("attr") in facts:
+                add(f"output.dropped_facts[{i}]", f"raw.sub_poi_knowledge.facts[{facts[d['attr']]}]", f"舍弃知识点「{d['attr']}」：{d.get('why')}")
+    elif task == "REC":
+        prods = {str(p.get("product_id")): k for k, p in enumerate(raw.get("available_products") or [])}
+        rec = o.get("recommend") or {}
+        if str(rec.get("product_id")) in prods:
+            k = prods[str(rec["product_id"])]
+            add("output.recommend", f"raw.available_products[{k}]", "唯一推荐品：必须在可售列表里且库存 > 0")
+            add("output.recommend.price", f"raw.available_products[{k}].ticket_price", "价格锚点必须与列表价一致")
+        for i, c in enumerate(o.get("product_checks") or []):
+            if str(c.get("product_id")) in prods:
+                add(f"output.product_checks[{i}]", f"raw.available_products[{prods[str(c['product_id'])]}]", f"遍历留痕：{c.get('verdict')}（{c.get('reason_code')}）")
+        for i, sc in enumerate(o.get("scores") or []):
+            if str(sc.get("product_id")) in prods:
+                add(f"output.scores[{i}]", f"raw.available_products[{prods[str(sc['product_id'])]}]", f"四维评分 {sc.get('total')}")
+        po = {str(p.get("product_id")): k for k, p in enumerate(raw.get("purchased_orders") or [])}
+        for i, c in enumerate(o.get("product_checks") or []):
+            if c.get("reason_code") == "重复消费" and str(c.get("product_id")) in po:
+                add(f"output.product_checks[{i}].reason_code", f"raw.purchased_orders[{po[str(c['product_id'])]}]", "已购产品不再推：重复消费一票否决")
+    elif task == "PRI":
+        add("output.current_price", "raw.pricing_rules.cur_price", "当前价取 pricing_rules.cur_price")
+        if o.get("suggest_price") is not None:
+            for k, tip in (("max_guaranteed_price", "C1 建议价 ≤ 最高限价"), ("min_guaranteed_price", "C2 建议价 ≥ 最低保底价")):
+                add("output.suggest_price", f"raw.pricing_rules.{k}", tip)
+            add("output.change_ratio", "raw.pricing_rules.max_change_ratio", "C3 调价幅度 ≤ 幅度上限")
+    return out
+
+
+# ---------------------------------------------------------------- 汇总
+@functools.lru_cache(maxsize=1)
+def _load(mtime):
+    samples = json.loads(SAMPLES_FILE.read_text(encoding="utf-8"))
+    fields = {t: collect(t) for t in S.TASK_NAME}
+    tasks = []
+    for t in TASK_ORDER:
+        xs = [x for x in samples if x["task"] == t]
+        tasks.append({"task": t, "name": S.TASK_NAME[t], "dataset": S.DATASET[t], "raw_id": S.RAW_ID[t], "stage_hint": S.STAGE_HINT.get(t, []),
+                      "samples": [{"id": x["sample_id"], "title": TITLES.get(x["sample_id"], (x["sample_id"], ""))[0],
+                                   "note": TITLES.get(x["sample_id"], ("", ""))[1], "modalities": x["modalities"], "origin": x["meta"].get("origin")}
+                                  for x in xs]})
+    return {"schema": S.SCHEMA_VERSION, "tasks": tasks, "samples": {x["sample_id"]: x for x in samples}, "fields": fields,
+            "links": {x["sample_id"]: links(x) for x in samples}, "link_kinds": LINK_KINDS, "stages": S.STAGES, "mm_rules": S.MM_RULES,
+            "images": {u: f"/api/label/field-guide/img/{f}" for u, f in IMAGES.items() if (IMG_DIR / f).exists()}}
+
+
+def build():
+    return _load(SAMPLES_FILE.stat().st_mtime)
+
+
+def image_file(name):
+    f = IMG_DIR / name
+    return f if name in IMAGES.values() and f.is_file() else None
+
+
+def undocumented():
+    """样例里出现、却没有说明的字段（测试用：新加字段要补说明）。"""
+    d = build()
+    miss = set()
+    for x in d["samples"].values():
+        fs = d["fields"][x["task"]]
+        for p in leaf_paths(x):
+            if not field_doc(fs, p).get("d"):
+                miss.add((x["task"], generic(p)))
+    return sorted(miss)

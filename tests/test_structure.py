@@ -86,7 +86,7 @@ def test_app_mounts_all_routes():
     app = app_mod.create_app(args)
     paths = {r.path for r in app.routes}
     for p in ("/", "/api/health", "/api/rpc/{method}", "/api/overview", "/api/images", "/api/jobs", "/api/cs/start", "/api/td/list",
-              "/api/label/list", "/api/label/export", "/api/settings", "/web"):
+              "/api/label/list", "/api/label/export", "/api/label/field-guide", "/api/settings", "/web"):
         assert p in paths, p
 
 

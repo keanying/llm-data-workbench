@@ -97,7 +97,7 @@ cd llm-data-workbench
 
 ## 标注输出标准（多模态思维链）
 
-五个数据集（景点图像识别、智能客服、讲解内容评价、评价情感、个性化讲解）用同一套结构 `ai-label/2.0`：
+七个数据集（景点图像识别、智能客服、讲解内容评价、个性化讲解、评价情感、票务组合推荐、票务动态定价）用同一套结构 `ai-label/2.0`：
 
 - `raw` 原样放 L1 原始记录（字段与交付表 / 原始数据字典一致，Schema 按数据集锁定，不改名不压平）；`prelabel` 是平台注入的候选 / 预标；
 - `media` 用路径指向 raw 里的图片、语音、录音转写、客服卡片（`image_url`、`turns[2].text`、`guide_clip.asr_text`）；
@@ -106,10 +106,10 @@ cd llm-data-workbench
 - 整条样本是纯对象，导出微调样本时才序列化（think / reasoning_content / ms-swift 三种）。
 
 `standard.validate()` 校验 Schema 和多模态规则 MM1~MM7（媒体全覆盖、定位合法、证据可回查、先看再想、感知不认名字……）。
-说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（8 条，含图片 / 语音 / 录音转写 / 卡片）在
-`docs/样例/标准JSON_五个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。字段手册 `docs/样例/字段手册.html`（浏览器打开即可）用 `python docs/样例/build_field_viewer.py` 重新生成。
+说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（15 条，七个数据集，含图片 / 语音 / 录音转写 / 卡片 / 纯文本 / 结构化）在
+`docs/样例/标准JSON_七个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。
 
-**七个数据集的标注样例说明**（给标注 / 业务同学看的版本）：`docs/样例/七个数据集_标注样例说明.html`，每个数据集按「要求 → 输入（字段解释）→ 思维链（逐步怎么写）→ 输出（字段、码表、本例结果）」讲，含 IMG、CS、GE、NAR、SEN、票务组合推荐（REC）、动态定价（PRI）；用 `python docs/样例/build_dataset_guide.py` 重新生成。
+**字段手册**在工作台左侧栏「字段手册」页（`#/guide`）：七个数据集逐条样例的完整 JSON，鼠标移到字段上看解释（类型、必填、取值、说明、引用了谁 / 被谁引用），移到左侧连线上看引用含义（媒体索引、感知 → 媒体、字符区间 → 原文、推理证据 → 感知 / raw / 候选、输出 → 输入、隐藏字段）。数据来自 `GET /api/label/field-guide`（`workbench/services/labeling/field_guide.py`）。
 
 ## 项目结构
 

@@ -589,7 +589,7 @@ def _f(v):
 
 
 def sft_sample(rec, style="think"):
-    """微调样本：完整结构 → 标准 JSON（ai-label/2.0）→ messages。和五个数据集同一套转换，候选来源 / 干扰项身份不进样本。"""
+    """微调样本：完整结构 → 标准 JSON（ai-label/2.0）→ messages。和七个数据集同一套转换，候选来源 / 干扰项身份不进样本。"""
     std = standard.from_img_record(rec)
     return standard.to_swift(std, "think") if style == "swift" else standard.to_sft(std, style)
 

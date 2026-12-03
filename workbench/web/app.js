@@ -2067,6 +2067,260 @@
   }
 
   // ------------------------------------------------------------ 顶栏 / 侧栏
+  // ------------------------------------------------------------ 字段手册：七个数据集的多模态思维链样例（完整 JSON，鼠标移到字段或连线看解释）
+  const FG_COLORS = { media: '#0891b2', see: '#0d9488', span: '#65a30d', ev_p: '#7c3aed', ev_raw: '#2563eb', ev_pre: '#c026d3', out: '#ea580c', hidden: '#dc2626', id: '#71717a' };
+  const FG_LAYER = {
+    schema: '头部', sample_id: '头部', task: '头部', task_name: '头部', modalities: '头部',
+    raw: '输入 · L1 原始记录', raw_hidden: '输入 · 隐藏字段', prelabel: '输入 · L2 预标 / 候选', media: '输入 · 媒体索引',
+    perception: '思维链 · 感知', reasoning: '思维链 · 推理', output: '输出 · L3 标注结果', quality: '管理 · 质检', meta: '管理 · 元信息',
+  };
+  const fgGeneric = (p) => p.replace(/\[\d+\]/g, '[]');
+  const fgParent = (p) => { const m = p.match(/^(.*)(\.[^.[\]]+|\[\d+\])$/); return m ? m[1] : ''; };
+  const fgGet = (o, p) => {
+    let cur = o;
+    for (const seg of p.match(/[^.[\]]+|\[\d+\]/g) || []) {
+      if (cur == null) return undefined;
+      cur = seg[0] === '[' ? cur[Number(seg.slice(1, -1))] : cur[seg];
+    }
+    return cur;
+  };
+  function fgDoc(fields, path) {
+    const g = fgGeneric(path);
+    if (fields[g]) return fields[g];
+    const p = fgGeneric(fgParent(path));
+    return fields[p] && !/\[\]$/.test(p) ? { ...fields[p], inherited: true } : null;
+  }
+  /** 把一个 JSON 值展开成「行」：每行带具体路径，容器有开、合两行（折叠时一行）。 */
+  function fgLines(v, path, key, depth, last, folded, out) {
+    const comma = last ? '' : ',';
+    const isObj = v && typeof v === 'object';
+    if (!isObj) { out.push({ path, key, depth, val: v, comma }); return out; }
+    const arr = Array.isArray(v);
+    const n = arr ? v.length : Object.keys(v).length;
+    const [o, c] = arr ? ['[', ']'] : ['{', '}'];
+    if (!n) { out.push({ path, key, depth, empty: o + c, comma }); return out; }
+    if (folded.has(path)) { out.push({ path, key, depth, fold: true, o, c, n, arr, comma }); return out; }
+    out.push({ path, key, depth, open: o, n, arr });
+    const ents = arr ? v.map((x, i) => [i, x]) : Object.entries(v);
+    ents.forEach(([k, x], i) => fgLines(x, arr ? `${path}[${k}]` : (path ? `${path}.${k}` : k), arr ? null : k, depth + 1, i === ents.length - 1, folded, out));
+    out.push({ path, depth, close: c, comma, end: true });
+    return out;
+  }
+  function fgVal(v) {
+    if (v === null) return html`<span className="jv-null">null</span>`;
+    if (typeof v === 'string') return html`<span className="jv-str">"${v}"</span>`;
+    if (typeof v === 'boolean') return html`<span className="jv-bool">${String(v)}</span>`;
+    return html`<span className="jv-num">${String(v)}</span>`;
+  }
+
+  function FieldTip({ tip }) {
+    const ref = useRef(null);
+    const [pos, setPos] = useState({ left: -9999, top: -9999 });
+    useEffect(() => {
+      if (!tip || !ref.current) return;
+      const r = ref.current.getBoundingClientRect();
+      let left = tip.x + 16; let top = tip.y + 14;
+      if (left + r.width > window.innerWidth - 12) left = Math.max(12, tip.x - r.width - 16);
+      if (top + r.height > window.innerHeight - 12) top = Math.max(12, tip.y - r.height - 14);
+      setPos({ left, top });
+    }, [tip && tip.x, tip && tip.y, tip && tip.id]); // eslint-disable-line
+    if (!tip) return null;
+    return html`<div className="fg-tip" ref=${ref} style=${pos}>${tip.body}</div>`;
+  }
+
+  function FieldGuidePage({ query }) {
+    const [d, setD] = useState(null);
+    const [err, setErr] = useState(null);
+    useEffect(() => { api('/api/label/field-guide').then(setD).catch((e) => setErr(e.message)); }, []);
+    const task = (d && d.tasks.find((t) => t.task === query.task)) ? query.task : 'IMG';
+    const tinfo = d && d.tasks.find((t) => t.task === task);
+    const sid = tinfo && (tinfo.samples.find((s) => s.id === query.id) ? query.id : tinfo.samples[0].id);
+    const x = d && sid && d.samples[sid];
+    const fields = (d && d.fields[task]) || {};
+    const allLinks = (d && sid && d.links[sid]) || [];
+    const [off, setOff] = useState({});
+    const [folded, setFolded] = useState(() => new Set());
+    const [hover, setHover] = useState(null); // {path} | {link}
+    const [tip, setTip] = useState(null);
+    const [ys, setYs] = useState({});
+    const [h, setH] = useState(0);
+    const box = useRef(null);
+    useEffect(() => { setFolded(new Set()); setHover(null); setTip(null); const sc = box.current && box.current.parentNode; if (sc) sc.scrollTop = 0; }, [sid]);
+    const lines = x ? fgLines(x, '', null, 0, true, folded, []) : [];
+    const links = allLinks.filter((l) => !off[l.kind]);
+
+    // 量每一行的位置（字符串会折行，行高不固定）
+    React.useLayoutEffect(() => {
+      const el = box.current;
+      if (!el) return undefined;
+      const measure = () => {
+        const m = {};
+        el.querySelectorAll('.jl[data-p]').forEach((n) => { if (!n.dataset.end && !(n.dataset.p in m)) m[n.dataset.p] = n.offsetTop + 11; });
+        setYs(m); setH(el.scrollHeight);
+      };
+      measure();
+      const ro = new ResizeObserver(measure); ro.observe(el);
+      return () => ro.disconnect();
+    }, [sid, folded, d]);
+
+    const anchor = (p) => { let q = p; while (q && !(q in ys)) q = fgParent(q); return q in ys ? ys[q] : null; };
+    const drawn = [];
+    links.forEach((l, i) => { const a = anchor(l.from); const b = anchor(l.to); if (a != null && b != null && a !== b) drawn.push({ ...l, i, a, b }); });
+    drawn.sort((p, q) => Math.abs(p.a - p.b) - Math.abs(q.a - q.b));
+    const lanes = [];
+    drawn.forEach((l) => {
+      const lo = Math.min(l.a, l.b) - 4; const hi = Math.max(l.a, l.b) + 4;
+      let k = 0;
+      while ((lanes[k] || []).some(([s, e]) => s < hi && lo < e)) k += 1;
+      (lanes[k] = lanes[k] || []).push([lo, hi]); l.lane = k;
+    });
+    const LW = lanes.length > 22 ? 4 : 6;
+    const GW = 18 + lanes.length * LW;
+
+    const hp = hover && hover.path;
+    const hl = hover && hover.link;
+    const related = (l) => (hl ? l === hl : hp ? (l.from === hp || l.to === hp) : false);
+    const anyRel = drawn.some(related);
+    const ends = new Set();
+    drawn.forEach((l) => { if (related(l)) { ends.add(l.from); ends.add(l.to); } });
+
+    const fieldTip = (path, e) => {
+      const f = fgDoc(fields, path) || {};
+      const head = path.split(/[.[]/)[0];
+      const outs = allLinks.filter((l) => l.from === path); const ins = allLinks.filter((l) => l.to === path);
+      const v = fgGet(x, path);
+      const body = html`<div>
+        <div className="fg-tip-path">${path}</div>
+        <div className="fg-tip-chips">
+          ${FG_LAYER[head] && html`<span className="chip layer">${FG_LAYER[head]}</span>`}
+          ${f.t && html`<span className="chip">${f.t}</span>`}${f.r ? html`<span className="chip req">必填</span>` : null}
+          ${f.c && html`<span className="chip">${f.c}</span>`}
+        </div>
+        <div className="fg-tip-d">${f.d || '（没有说明）'}</div>
+        ${f.e && html`<div className="fg-tip-e">取值：${f.e.map((z) => html`<span key=${String(z)} className=${'enum' + (z === v ? ' on' : '')}>${String(z)}</span>`)}</div>`}
+        ${(outs.length || ins.length) ? html`<div className="fg-tip-links">
+          ${outs.slice(0, 6).map((l, i) => html`<div key=${'o' + i}><i style=${{ background: FG_COLORS[l.kind] }}></i>→ <b>${l.to}</b>　${l.tip}</div>`)}
+          ${ins.slice(0, 6).map((l, i) => html`<div key=${'i' + i}><i style=${{ background: FG_COLORS[l.kind] }}></i>← <b>${l.from}</b>　${l.tip}</div>`)}
+          ${outs.length + ins.length > 12 ? html`<div className="muted">……共 ${outs.length + ins.length} 条连线</div>` : null}
+        </div>` : null}
+      </div>`;
+      setTip({ x: e.clientX, y: e.clientY, id: 'f' + path, body });
+    };
+    const linkTip = (l, e) => setTip({ x: e.clientX, y: e.clientY, id: 'l' + l.i, body: html`<div>
+      <div className="fg-tip-chips"><span className="chip" style=${{ color: FG_COLORS[l.kind], borderColor: FG_COLORS[l.kind] }}>${d.link_kinds[l.kind]}</span></div>
+      <div className="fg-tip-d">${l.tip}</div>
+      <div className="fg-tip-path">${l.from}<br />→ ${l.to}</div>
+    </div>` });
+
+    const onMove = (e) => {
+      const k = e.target.closest('[data-tp]');
+      if (!k) { if (hover && hover.path) { setHover(null); setTip(null); } return; }
+      const p = k.dataset.tp;
+      if (!hover || hover.path !== p) setHover({ path: p });
+      fieldTip(p, e);
+    };
+    const toggle = (p) => setFolded((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; });
+    const pick = (q) => go('guide', q);
+
+    if (err) return html`<div className="page"><${Banner} type="danger" description=${err} /></div>`;
+    if (!d || !x) return html`<div className="page"><${Spin} /></div>`;
+
+    // 右栏：媒体（图片 + bbox）
+    const percIdx = hp && /^perception\[(\d+)\]/.test(hp) ? Number(hp.match(/^perception\[(\d+)\]/)[1]) : null;
+    const imgs = (x.media || []).filter((m) => m.type === 'image' && m.url_path).map((m) => {
+      const url = fgGet(x.raw, m.url_path);
+      return { m, url, local: d.images[url], ps: x.perception.map((p, i) => ({ p, i })).filter(({ p }) => p.media === m.id) };
+    });
+    const texts = (x.media || []).filter((m) => m.text_path);
+
+    return html`<div className="page fg">
+      <${Card} title="字段手册" style=${{ flex: 'none' }}
+        help="七个数据集的多模态思维链（ai-label/2.0）样例。中间是一条样本的完整 JSON；鼠标移到字段上看字段解释（类型、必填、取值、说明，以及它引用了谁、被谁引用），移到左侧连线上看这条引用的含义。点 ▸ 可折叠。样例由 docs/样例/build_standard_samples.py 生成并逐条校验。"
+        sub=${`${d.schema} · ${Object.keys(d.samples).length} 条样例`}
+        extra=${html`<${RadioGroup} type="button" value=${task} onChange=${(e) => pick({ task: e.target.value })}>
+          ${d.tasks.map((t) => html`<${Radio} key=${t.task} value=${t.task}>${t.task} ${t.name}<//>`)}
+        <//>`}>
+        <div className="fg-bar">
+          <${Select} value=${sid} style=${{ width: 300 }} onChange=${(v) => pick({ task, id: v })}
+            optionList=${tinfo.samples.map((s) => ({ value: s.id, label: `${s.title}（${s.origin}）` }))} />
+          <span className="muted sm">${(tinfo.samples.find((s) => s.id === sid) || {}).note}</span>
+        </div>
+        <div className="fg-stages">
+          ${d.stages.map((s, i) => html`<div key=${s} className="fg-stage"><b>${i + 1} ${s}</b><span>${tinfo.stage_hint[i] || ''}</span></div>`)}
+        </div>
+      <//>
+      <div className="row2 fill" style=${{ gridTemplateColumns: 'minmax(0, 1fr) 340px' }}>
+        <${Card} title="完整 JSON" sub=${`${sid} · ${x.modalities.join(' + ')} · 连线 ${drawn.length}`} bodyClass="flush">
+          <div className="fg-scroll" onScroll=${() => setTip(null)}>
+            <div className="fg-json" ref=${box} style=${{ paddingLeft: GW }} onMouseMove=${onMove}
+              onMouseLeave=${() => { setHover(null); setTip(null); }}>
+              <svg className="fg-svg" width=${GW} height=${h} style=${{ width: GW }}>
+                <defs>${Object.entries(FG_COLORS).map(([k, c]) => html`<marker key=${k} id=${'fga-' + k} viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill=${c} /></marker>`)}</defs>
+                ${drawn.map((l) => {
+                  const lx = GW - 12 - l.lane * LW;
+                  const dpath = `M ${GW - 2} ${l.a} H ${lx} V ${l.b} H ${GW - 2}`;
+                  const on = related(l);
+                  return html`<g key=${l.i} className=${'fg-link' + (on ? ' on' : anyRel ? ' dim' : '')}
+                    onMouseEnter=${(e) => { setHover({ link: l }); linkTip(l, e); }} onMouseMove=${(e) => linkTip(l, e)}
+                    onMouseLeave=${() => { setHover(null); setTip(null); }}>
+                    <path d=${dpath} className="hit" />
+                    <path d=${dpath} stroke=${FG_COLORS[l.kind]} markerEnd=${`url(#fga-${l.kind})`} className="ln" />
+                  </g>`;
+                })}
+              </svg>
+              ${lines.map((ln, i) => {
+                const cls = 'jl' + (ends.has(ln.path) && !ln.end ? ' hl' : '') + (hp === ln.path && !ln.end ? ' cur' : '');
+                const ind = { paddingLeft: ln.depth * 16 };
+                const key = ln.key != null ? html`<span className="jk" data-tp=${ln.path}>"${ln.key}"</span><span className="jp">: </span>` : null;
+                const idx = ln.key == null && !ln.end && ln.path && /\[\d+\]$/.test(ln.path) ? html`<span className="ji" data-tp=${ln.path}>${ln.path.match(/\[(\d+)\]$/)[1]}</span>` : null;
+                const tg = (ln.open || ln.fold) ? html`<span className="tg" onClick=${() => toggle(ln.path)}>${ln.fold ? '▸' : '▾'}</span>` : html`<span className="tg"></span>`;
+                if (ln.end) return html`<div key=${i} className="jl" data-p=${ln.path} data-end="1" style=${ind}><span className="tg"></span>${ln.close}${ln.comma}</div>`;
+                let body;
+                if (ln.open) body = html`<span className="jb" data-tp=${ln.path || undefined}>${ln.open}</span>${ln.path ? html`<span className="jc">${ln.arr ? `${ln.n} 项` : `${ln.n} 个字段`}</span>` : null}`;
+                else if (ln.fold) body = html`<span className="jb fold" data-tp=${ln.path} onClick=${() => toggle(ln.path)}>${ln.o} … ${ln.arr ? `${ln.n} 项` : `${ln.n} 个字段`} ${ln.c}</span>${ln.comma}`;
+                else if (ln.empty) body = html`<span className="jb" data-tp=${ln.path}>${ln.empty}</span>${ln.comma}`;
+                else body = html`<span className="jvv" data-tp=${ln.path}>${fgVal(ln.val)}</span>${ln.comma}`;
+                return html`<div key=${i} className=${cls} data-p=${ln.path} style=${ind}>${tg}${idx}${key}${body}</div>`;
+              })}
+            </div>
+          </div>
+        <//>
+        <div className="fg-side">
+          <${Card} title="连线" sub=${`${drawn.length} 条`}>
+            <div className="fg-legend">
+              ${Object.entries(d.link_kinds).map(([k, t]) => {
+                const n = allLinks.filter((l) => l.kind === k).length;
+                if (!n) return null;
+                return html`<label key=${k} className=${off[k] ? 'off' : ''}><${Checkbox} checked=${!off[k]} onChange=${() => setOff((o) => ({ ...o, [k]: !o[k] }))} />
+                  <i style=${{ background: FG_COLORS[k] }}></i><span className="t">${t}</span><b>${n}</b></label>`;
+              })}
+            </div>
+            <div className="muted sm" style=${{ marginTop: 8 }}>箭头从「引用方」指向「被引用的字段」。规则类证据（type = rule）引用的是标注规则条款，不在 JSON 里，不画线。</div>
+          <//>
+          ${imgs.map(({ m, url, local, ps }) => html`<${Card} key=${m.id} title=${`媒体 ${m.id}`} sub=${m.role}>
+            ${local ? html`<div className="fg-img">
+              <img src=${local} alt=${m.role} />
+              ${ps.map(({ p, i }) => {
+                const b = p.region && p.region.bbox;
+                const st = b ? { left: `${b[0] / 10}%`, top: `${b[1] / 10}%`, width: `${(b[2] - b[0]) / 10}%`, height: `${(b[3] - b[1]) / 10}%` } : { inset: 0 };
+                return html`<div key=${p.id} className=${'bb' + (b ? '' : ' whole') + (percIdx === i ? ' on' : '')} style=${st}
+                  onMouseEnter=${() => setHover({ path: `perception[${i}]` })} onMouseLeave=${() => setHover(null)}><span>${p.id}</span></div>`;
+              })}
+            </div>` : html`<div className="fg-img-miss">图片取不到（链接失效）<div className="ell sm">${url}</div></div>`}
+            <div className="fg-percs">${ps.map(({ p, i }) => html`<div key=${p.id} className=${percIdx === i ? 'on' : ''}
+              onMouseEnter=${() => setHover({ path: `perception[${i}]` })} onMouseLeave=${() => setHover(null)}>
+              <b>${p.id}</b> <span className="muted">${p.aspect}</span> ${p.desc}</div>`)}</div>
+          <//>`)}
+          ${texts.filter((m) => m.type !== 'image').map((m) => html`<${Card} key=${m.id} title=${`媒体 ${m.id}`} sub=${m.role}>
+            <div className="sm muted">文字在 raw.${m.text_path}；感知用字符区间 [start, end) 定位，quote 逐字取自原文。</div>
+          <//>`)}
+          ${!x.media.length ? html`<${Card} title="媒体"><div className="sm muted">本条没有媒体（纯文本 / 结构化输入）：感知层为空数组，推理证据全部指向 raw 路径或规则。</div><//>` : null}
+        </div>
+      </div>
+      <${FieldTip} tip=${tip} />
+    </div>`;
+  }
+
   const PAGES = {
     overview: ['总览', '审核与图片采集进度'],
     review: ['核对', '快捷键 1–9 保留、Enter 审核完成、S 跳过、←/→ 翻景区'],
@@ -2077,11 +2331,12 @@
     cs: ['训练数据', '智能客服对话、讲解内容评价、个性化讲解：基于真实数据用大模型生成，可追溯'],
     td: ['数据查看', '已生成的训练数据（MySQL）：筛选、看完整内容、导出；刷新 / 重启都还在'],
     label: ['AI 标注', '大模型按标注规则打标签：候选、图特征、推理链，四张表存 MySQL，可导出微调样本'],
+    guide: ['字段手册', '七个数据集的多模态思维链样例：完整 JSON，鼠标移到字段或连线看解释'],
     settings: ['设置', 'AI 判断、核对、图片采集的开关和参数'],
   };
   const NAV = [
     ['overview', '总览', Ic.IconHome], ['review', '核对', Ic.IconCheckboxTick], ['images', '图片采集', Ic.IconCamera],
-    ['data', '数据预览', Ic.IconGridView], ['gallery', '图片预览', Ic.IconGallery], ['cs', '训练数据', Ic.IconComment], ['td', '数据查看', Ic.IconArticle], ['label', 'AI 标注', Ic.IconScan], ['jobs', '任务中心', Ic.IconList],
+    ['data', '数据预览', Ic.IconGridView], ['gallery', '图片预览', Ic.IconGallery], ['cs', '训练数据', Ic.IconComment], ['td', '数据查看', Ic.IconArticle], ['label', 'AI 标注', Ic.IconScan], ['guide', '字段手册', Ic.IconBookStroked], ['jobs', '任务中心', Ic.IconList],
   ];
 
   /** 左侧深色图标栏：导航 + 搜索 / 提醒 / 核对人（不再单独占一行顶栏，页面用满高度） */
@@ -2156,6 +2411,7 @@
     else if (route === 'cs') page = html`<${CsPage} ...${props} />`;
     else if (route === 'td') page = html`<${TdPage} ...${props} />`;
     else if (route === 'label') page = html`<${LabelPage} ...${props} />`;
+    else if (route === 'guide') page = html`<${FieldGuidePage} ...${props} />`;
     else if (route === 'settings') page = html`<${SettingsPage} refreshHealth=${refreshHealth} />`;
     useEffect(() => { document.title = `${PAGES[route][0]} · 景区 POI 数据工作台`; }, [route]);
     return html`<div className="frame">

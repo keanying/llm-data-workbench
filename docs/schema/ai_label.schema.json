@@ -2,20 +2,38 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/keanying/llm-data-workbench/docs/schema/ai_label.schema.json",
   "title": "AI 标注输出标准（ai-label/2.0 · 多模态思维链）",
-  "description": "五个数据集（IMG / CS / GE / SEN / NAR）共用：raw 原样保存 L1 原始记录（真实结构，按任务锁定字段），prelabel 是平台注入的 L2 预标，media 是指向 raw 里多模态字段的索引，perception 感知层带定位，reasoning 五步推理引用感知与 raw 路径，output 是 L3 标注结果。全部是对象，不出现字符串里套 JSON。",
+  "description": "七个数据集（IMG / CS / GE / SEN / NAR / REC / PRI）共用：raw 原样保存 L1 原始记录（真实结构，按任务锁定字段），prelabel 是平台注入的 L2 预标，media 是指向 raw 里多模态字段的索引，perception 感知层带定位，reasoning 五步推理引用感知与 raw 路径，output 是 L3 标注结果。全部是对象，不出现字符串里套 JSON。",
   "type": "object",
-  "required": ["schema", "sample_id", "task", "task_name", "modalities", "raw", "raw_hidden", "prelabel", "media", "perception", "reasoning", "output", "quality", "meta"],
+  "required": [
+    "schema",
+    "sample_id",
+    "task",
+    "task_name",
+    "modalities",
+    "raw",
+    "raw_hidden",
+    "prelabel",
+    "media",
+    "perception",
+    "reasoning",
+    "output",
+    "quality",
+    "meta"
+  ],
   "additionalProperties": false,
   "properties": {
     "schema": {"const": "ai-label/2.0"},
     "sample_id": {"type": "string", "minLength": 1, "description": "样本 ID，和库里主键一致"},
-    "task": {"enum": ["IMG", "CS", "GE", "SEN", "NAR"]},
+    "task": {"enum": ["IMG", "CS", "GE", "SEN", "NAR", "REC", "PRI"]},
     "task_name": {"type": "string"},
-    "modalities": {"type": "array", "items": {"enum": ["image", "video", "audio", "card", "text"]}, "uniqueItems": true,
-                   "description": "输入里出现的模态，顺序固定 image → video → audio → card → text；由 media 推出，用于配比统计"},
+    "modalities": {
+      "type": "array",
+      "items": {"enum": ["image", "video", "audio", "card", "text"]},
+      "uniqueItems": true,
+      "description": "输入里出现的模态，顺序固定 image → video → audio → card → text；由 media 推出，用于配比统计"
+    },
     "raw": {"type": "object", "description": "L1 原始记录：字段名、层级、取值与交付数据 / 原始数据字典完全一致，不改名、不压平、不加工"},
-    "raw_hidden": {"type": "array", "items": {"type": "string"}, "uniqueItems": true,
-                   "description": "不给模型看的 raw 顶层字段（答案或会泄漏答案的，如 IMG 的 scenic_name）；空数组 = 全部给模型"},
+    "raw_hidden": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "不给模型看的 raw 顶层字段（答案或会泄漏答案的，如 IMG 的 scenic_name）；空数组 = 全部给模型"},
     "prelabel": {"type": ["object", "null"], "description": "L2 平台注入的预标 / 候选集（IMG 的 3 个候选）；没有为 null"},
     "media": {"type": "array", "items": {"$ref": "#/$defs/media"}},
     "perception": {"type": "array", "items": {"$ref": "#/$defs/perception"}},
@@ -25,16 +43,36 @@
     "meta": {"$ref": "#/$defs/meta"}
   },
   "allOf": [
-    {"if": {"properties": {"task": {"const": "IMG"}}}, "then": {"properties": {"task_name": {"const": "景点图像识别"}, "raw": {"$ref": "#/$defs/raw_img"},
-      "prelabel": {"$ref": "#/$defs/prelabel_img"}, "output": {"$ref": "#/$defs/out_img"}}}},
-    {"if": {"properties": {"task": {"const": "CS"}}}, "then": {"properties": {"task_name": {"const": "智能客服对话"}, "raw": {"$ref": "#/$defs/raw_cs"},
-      "output": {"$ref": "#/$defs/out_cs"}}}},
-    {"if": {"properties": {"task": {"const": "GE"}}}, "then": {"properties": {"task_name": {"const": "讲解内容评价"}, "raw": {"$ref": "#/$defs/raw_ge"},
-      "output": {"$ref": "#/$defs/out_ge"}}}},
-    {"if": {"properties": {"task": {"const": "SEN"}}}, "then": {"properties": {"task_name": {"const": "游客反馈情感分析"}, "raw": {"$ref": "#/$defs/raw_sen"},
-      "output": {"$ref": "#/$defs/out_sen"}}}},
-    {"if": {"properties": {"task": {"const": "NAR"}}}, "then": {"properties": {"task_name": {"const": "智能叙事与个性化讲解"}, "raw": {"$ref": "#/$defs/raw_nar"},
-      "output": {"$ref": "#/$defs/out_nar"}}}}
+    {
+      "if": {"properties": {"task": {"const": "IMG"}}},
+      "then": {
+        "properties": {"task_name": {"const": "景点图像识别"}, "raw": {"$ref": "#/$defs/raw_img"}, "prelabel": {"$ref": "#/$defs/prelabel_img"}, "output": {"$ref": "#/$defs/out_img"}}
+      }
+    },
+    {
+      "if": {"properties": {"task": {"const": "CS"}}},
+      "then": {"properties": {"task_name": {"const": "智能客服对话"}, "raw": {"$ref": "#/$defs/raw_cs"}, "output": {"$ref": "#/$defs/out_cs"}}}
+    },
+    {
+      "if": {"properties": {"task": {"const": "GE"}}},
+      "then": {"properties": {"task_name": {"const": "讲解内容评价"}, "raw": {"$ref": "#/$defs/raw_ge"}, "output": {"$ref": "#/$defs/out_ge"}}}
+    },
+    {
+      "if": {"properties": {"task": {"const": "SEN"}}},
+      "then": {"properties": {"task_name": {"const": "游客反馈情感分析"}, "raw": {"$ref": "#/$defs/raw_sen"}, "output": {"$ref": "#/$defs/out_sen"}}}
+    },
+    {
+      "if": {"properties": {"task": {"const": "NAR"}}},
+      "then": {"properties": {"task_name": {"const": "智能叙事与个性化讲解"}, "raw": {"$ref": "#/$defs/raw_nar"}, "output": {"$ref": "#/$defs/out_nar"}}}
+    },
+    {
+      "if": {"properties": {"task": {"const": "REC"}}},
+      "then": {"properties": {"task_name": {"const": "票务产品组合推荐"}, "raw": {"$ref": "#/$defs/raw_rec"}, "output": {"$ref": "#/$defs/out_rec"}}}
+    },
+    {
+      "if": {"properties": {"task": {"const": "PRI"}}},
+      "then": {"properties": {"task_name": {"const": "票务产品动态定价"}, "raw": {"$ref": "#/$defs/raw_pri"}, "output": {"$ref": "#/$defs/out_pri"}}}
+    }
   ],
   "$defs": {
     "media": {
@@ -57,10 +95,8 @@
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
-        "bbox": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 0, "maximum": 1000},
-                 "description": "[x1, y1, x2, y2] 整数，相对 raw 里那张图（已按 EXIF 摆正）的宽高归一化到 0~1000，左上角为原点、x 向右、y 向下；与 Qwen3-VL 原生定位格式一致"},
-        "char": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0},
-                 "description": "[start, end)：媒体 text_path 指向的文本里的字符区间（Python 切片），quote 必须与之逐字一致"},
+        "bbox": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 0, "maximum": 1000}, "description": "[x1, y1, x2, y2] 整数，相对 raw 里那张图（已按 EXIF 摆正）的宽高归一化到 0~1000，左上角为原点、x 向右、y 向下；与 Qwen3-VL 原生定位格式一致"},
+        "char": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0}, "description": "[start, end)：媒体 text_path 指向的文本里的字符区间（Python 切片），quote 必须与之逐字一致"},
         "time": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}, "description": "[开始秒, 结束秒]（音频 / 视频）"},
         "whole": {"const": true, "description": "整图 / 整段属性（如光线、画面质量、整体识别质量）"}
       }
@@ -71,7 +107,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "pattern": "^p\\d+$"},
-        "media": {"type": "string", "description": "media.id"},
+        "media": {"type": "string", "description": "这条感知看的是哪个媒体：填 media 里的 id（img1、aud1、card1…）"},
         "aspect": {"type": "string", "description": "观察维度。图片：主体形态 / 层数 / 顶部造型 / 颜色 / 材质结构 / 参照物 / 倒影 / 文字标识 / 环境光线 / 人流 / 设施状况 / 画面质量；音频：事实陈述 / 评价性说法 / 识别质量 / 疑似错字；卡片：卡片内容"},
         "desc": {"type": "string", "minLength": 2, "description": "客观描述：只写看到 / 听到的，不认名字、不下结论"},
         "region": {"$ref": "#/$defs/region"},
@@ -84,8 +120,7 @@
       "required": ["type", "ref"],
       "additionalProperties": false,
       "properties": {
-        "type": {"enum": ["perception", "raw", "knowledge", "prelabel", "rule"],
-                 "description": "perception = 感知编号；raw = 原始记录里的字段；knowledge = 原始记录里的知识条目；prelabel = 预标 / 候选；rule = 标注规则条款"},
+        "type": {"enum": ["perception", "raw", "knowledge", "prelabel", "rule"], "description": "perception = 感知编号；raw = 原始记录里的字段；knowledge = 原始记录里的知识条目；prelabel = 预标 / 候选；rule = 标注规则条款"},
         "ref": {"type": "string", "description": "perception：p3；raw / knowledge：raw 里的路径（turns[2].text、kb_entry.facts[4].value）；prelabel：candidates[1]；rule：T2-多意图拆分(2)"},
         "quote": {"type": "string", "description": "raw / knowledge / prelabel 的 quote 必须是该路径取值的原文片段"}
       }
@@ -107,16 +142,7 @@
       "required": ["steps", "summary"],
       "additionalProperties": false,
       "properties": {
-        "steps": {
-          "type": "array", "minItems": 5, "maxItems": 5,
-          "prefixItems": [
-            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 1}, "stage": {"const": "观察"}}}]},
-            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 2}, "stage": {"const": "提取"}}}]},
-            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 3}, "stage": {"const": "对照"}}}]},
-            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 4}, "stage": {"const": "排除"}}}]},
-            {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 5}, "stage": {"const": "结论"}}}]}
-          ]
-        },
+        "steps": {"type": "array", "minItems": 5, "maxItems": 5, "prefixItems": [{"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 1}, "stage": {"const": "观察"}}}]}, {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 2}, "stage": {"const": "提取"}}}]}, {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 3}, "stage": {"const": "对照"}}}]}, {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 4}, "stage": {"const": "排除"}}}]}, {"allOf": [{"$ref": "#/$defs/step"}, {"properties": {"no": {"const": 5}, "stage": {"const": "结论"}}}]}]},
         "summary": {"type": "string", "minLength": 80, "maxLength": 200, "description": "推理描述：5 步连成一段，80~200 字"}
       }
     },
@@ -126,8 +152,7 @@
       "additionalProperties": false,
       "properties": {
         "needs_review": {"type": "boolean"},
-        "checks": {"type": "array", "items": {"type": "object", "required": ["rule", "pass"], "additionalProperties": false,
-                   "properties": {"rule": {"type": "string"}, "pass": {"type": "boolean"}, "note": {"type": "string"}}}},
+        "checks": {"type": "array", "items": {"type": "object", "required": ["rule", "pass"], "additionalProperties": false, "properties": {"rule": {"type": "string"}, "pass": {"type": "boolean"}, "note": {"type": "string"}}}},
         "flags": {"type": "array", "items": {"type": "string"}}
       }
     },
@@ -136,35 +161,64 @@
       "required": ["dataset", "model", "prompt_version", "labeled_at", "watermark", "source_record_id", "origin"],
       "additionalProperties": false,
       "properties": {
-        "dataset": {"enum": ["img_label", "cs_label", "ge_label", "sen_label", "nar_label"]},
+        "dataset": {"enum": ["img_label", "cs_label", "ge_label", "sen_label", "nar_label", "rec_label", "pri_label"]},
         "model": {"type": "string"},
         "prompt_version": {"type": "string"},
         "labeled_at": {"type": "string"},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-        "watermark": {"type": "object", "required": ["dataset", "key", "run_id"], "additionalProperties": false,
-                      "properties": {"dataset": {"type": "string"}, "key": {"type": "string"}, "run_id": {"type": "string"}}},
-        "source_record_id": {"type": "string", "description": "raw 的主键（record_id / session_id / eval_task_id / review_id / request_id）"},
+        "watermark": {"type": "object", "required": ["dataset", "key", "run_id"], "additionalProperties": false, "properties": {"dataset": {"type": "string"}, "key": {"type": "string"}, "run_id": {"type": "string"}}},
+        "source_record_id": {"type": "string", "description": "raw 的主键（record_id / session_id / eval_task_id / review_id / request_id / pricing_task_id）"},
         "origin": {"enum": ["真实", "构造"], "description": "真实 = raw 取自交付 / 采集数据；构造 = 为覆盖难例按数据字典构造的输入"},
         "difficulty": {"enum": ["易", "中", "难"]},
         "tags": {"type": "array", "items": {"type": "string"}, "description": "难例 / 边界标签：局部特写、逆光、图文互证、ASR 错字、指代跨轮……"},
         "notes": {"type": "string", "description": "样本说明（如哪些 raw 字段手头没有原值）"}
       }
     },
-
     "raw_img": {
       "description": "景点图片交付表 ods_prd_poi_image_di 的一行（原始数据规则 1.3 数据字典）",
       "type": "object",
-      "required": ["record_id", "poi_id", "poi_name", "scenic_id", "scenic_name", "image_url", "lon", "lat", "province", "city", "district",
-                   "total_count", "review_id", "image_id", "width", "height", "collect_time", "data_source", "is_modified"],
+      "required": [
+        "record_id",
+        "poi_id",
+        "poi_name",
+        "scenic_id",
+        "scenic_name",
+        "image_url",
+        "lon",
+        "lat",
+        "province",
+        "city",
+        "district",
+        "total_count",
+        "review_id",
+        "image_id",
+        "width",
+        "height",
+        "collect_time",
+        "data_source",
+        "is_modified"
+      ],
       "additionalProperties": false,
       "properties": {
-        "record_id": {"type": "string"}, "poi_id": {"type": ["integer", "null"]}, "poi_name": {"type": ["string", "null"]},
-        "scenic_id": {"type": "string"}, "scenic_name": {"type": ["string", "null"]}, "image_url": {"type": "string"},
-        "lon": {"type": ["number", "null"]}, "lat": {"type": ["number", "null"]},
-        "province": {"type": ["string", "null"]}, "city": {"type": ["string", "null"]}, "district": {"type": ["string", "null"]},
-        "total_count": {"type": ["integer", "null"]}, "review_id": {"type": ["integer", "null"]}, "image_id": {"type": "integer"},
-        "width": {"type": ["integer", "null"]}, "height": {"type": ["integer", "null"]},
-        "collect_time": {"type": ["string", "null"]}, "data_source": {"type": ["string", "null"]}, "is_modified": {"type": ["integer", "null"]}
+        "record_id": {"type": "string"},
+        "poi_id": {"type": ["integer", "null"]},
+        "poi_name": {"type": ["string", "null"]},
+        "scenic_id": {"type": "string"},
+        "scenic_name": {"type": ["string", "null"]},
+        "image_url": {"type": "string"},
+        "lon": {"type": ["number", "null"]},
+        "lat": {"type": ["number", "null"]},
+        "province": {"type": ["string", "null"]},
+        "city": {"type": ["string", "null"]},
+        "district": {"type": ["string", "null"]},
+        "total_count": {"type": ["integer", "null"]},
+        "review_id": {"type": ["integer", "null"]},
+        "image_id": {"type": "integer"},
+        "width": {"type": ["integer", "null"]},
+        "height": {"type": ["integer", "null"]},
+        "collect_time": {"type": ["string", "null"]},
+        "data_source": {"type": ["string", "null"]},
+        "is_modified": {"type": ["integer", "null"]}
       }
     },
     "raw_cs": {
@@ -173,13 +227,15 @@
       "required": ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns", "session_duration_sec"],
       "additionalProperties": false,
       "properties": {
-        "session_id": {"type": "string"}, "channel": {"type": ["string", "null"]}, "visitor_id": {"type": ["string", "null"]},
-        "scenic_id": {"type": ["string", "null"]}, "scenic_name": {"type": ["string", "null"]}, "start_time": {"type": ["string", "null"]},
-        "related_order_id": {"type": ["string", "null"]}, "session_duration_sec": {"type": ["integer", "null"]},
-        "turns": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["turn", "role", "msg_type", "text", "ts"], "additionalProperties": false,
-          "properties": {"turn": {"type": "integer"}, "role": {"enum": ["user", "agent"]}, "msg_type": {"enum": ["text", "image", "voice", "card"]},
-                         "text": {"type": "string", "description": "text = 文字；image = 图片链接；voice = 语音识别文字；card = 卡片文字"},
-                         "ts": {"type": ["string", "null"]}, "agent_id": {"type": "string"}}}}
+        "session_id": {"type": "string"},
+        "channel": {"type": ["string", "null"]},
+        "visitor_id": {"type": ["string", "null"]},
+        "scenic_id": {"type": ["string", "null"]},
+        "scenic_name": {"type": ["string", "null"]},
+        "start_time": {"type": ["string", "null"]},
+        "related_order_id": {"type": ["string", "null"]},
+        "session_duration_sec": {"type": ["integer", "null"]},
+        "turns": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["turn", "role", "msg_type", "text", "ts"], "additionalProperties": false, "properties": {"turn": {"type": "integer"}, "role": {"enum": ["user", "agent"]}, "msg_type": {"enum": ["text", "image", "voice", "card"]}, "text": {"type": "string", "description": "text = 文字；image = 图片链接；voice = 语音识别文字；card = 卡片文字"}, "ts": {"type": ["string", "null"]}, "agent_id": {"type": "string"}}}}
       }
     },
     "raw_ge": {
@@ -189,32 +245,47 @@
       "additionalProperties": false,
       "properties": {
         "eval_task_id": {"type": "string"},
-        "poi": {"type": "object", "required": ["poi_id", "poi_name", "scenic_id", "province", "city", "district"], "additionalProperties": false,
-                "properties": {"poi_id": {"type": ["integer", "null"]}, "poi_name": {"type": "string"}, "scenic_id": {"type": ["string", "null"]},
-                               "province": {"type": ["string", "null"]}, "city": {"type": ["string", "null"]}, "district": {"type": ["string", "null"]}}},
-        "kb_entry": {"type": "object", "required": ["kb_id", "kb_version", "source", "facts", "coverage", "gaps"], "additionalProperties": false,
-                     "properties": {"kb_id": {"type": "string"}, "kb_version": {"type": "string"}, "source": {"type": ["string", "null"]},
-                                    "facts": {"$ref": "#/$defs/facts"}, "coverage": {"type": ["array", "null"], "items": {"type": "string"}},
-                                    "gaps": {"type": "array", "items": {"type": "string"}}}},
-        "guide_clip": {"type": "object", "required": ["clip_id", "source", "guide_id", "duration_sec", "asr_confidence", "media_url", "asr_text", "collect_time"],
-                       "additionalProperties": false,
-                       "properties": {"clip_id": {"type": ["string", "null"]}, "source": {"type": "string"}, "guide_id": {"type": ["string", "null"]},
-                                      "duration_sec": {"type": "number"}, "asr_confidence": {"type": "number"}, "media_url": {"type": ["string", "null"]},
-                                      "asr_text": {"type": "string"}, "collect_time": {"type": ["string", "null"]}}}
+        "poi": {"type": "object", "required": ["poi_id", "poi_name", "scenic_id", "province", "city", "district"], "additionalProperties": false, "properties": {"poi_id": {"type": ["integer", "null"]}, "poi_name": {"type": "string"}, "scenic_id": {"type": ["string", "null"]}, "province": {"type": ["string", "null"]}, "city": {"type": ["string", "null"]}, "district": {"type": ["string", "null"]}}},
+        "kb_entry": {"type": "object", "required": ["kb_id", "kb_version", "source", "facts", "coverage", "gaps"], "additionalProperties": false, "properties": {"kb_id": {"type": "string"}, "kb_version": {"type": "string"}, "source": {"type": ["string", "null"]}, "facts": {"$ref": "#/$defs/facts"}, "coverage": {"type": ["array", "null"], "items": {"type": "string"}}, "gaps": {"type": "array", "items": {"type": "string"}}}},
+        "guide_clip": {"type": "object", "required": ["clip_id", "source", "guide_id", "duration_sec", "asr_confidence", "media_url", "asr_text", "collect_time"], "additionalProperties": false, "properties": {"clip_id": {"type": ["string", "null"]}, "source": {"type": "string"}, "guide_id": {"type": ["string", "null"]}, "duration_sec": {"type": "number"}, "asr_confidence": {"type": "number"}, "media_url": {"type": ["string", "null"]}, "asr_text": {"type": "string"}, "collect_time": {"type": ["string", "null"]}}}
       }
     },
     "raw_sen": {
       "description": "游客评论原始明细（原始数据规则 5.2 数据字典）",
       "type": "object",
-      "required": ["review_id", "poi_id", "poi_name", "user_id", "user_level", "rating", "publish_time", "content", "content_len", "images",
-                   "useful_count", "source", "travel_type", "reply", "is_deleted"],
+      "required": [
+        "review_id",
+        "poi_id",
+        "poi_name",
+        "user_id",
+        "user_level",
+        "rating",
+        "publish_time",
+        "content",
+        "content_len",
+        "images",
+        "useful_count",
+        "source",
+        "travel_type",
+        "reply",
+        "is_deleted"
+      ],
       "additionalProperties": false,
       "properties": {
-        "review_id": {"type": "integer"}, "poi_id": {"type": ["integer", "null"]}, "poi_name": {"type": "string"},
-        "user_id": {"type": ["string", "null"]}, "user_level": {"type": ["string", "null"]}, "rating": {"type": ["number", "null"]},
-        "publish_time": {"type": ["string", "null"]}, "content": {"type": "string"}, "content_len": {"type": "integer"},
-        "images": {"type": ["array", "null"], "items": {"type": "string"}}, "useful_count": {"type": ["integer", "null"]},
-        "source": {"type": ["string", "null"]}, "travel_type": {"type": ["string", "null"]}, "reply": {"type": ["string", "null"]},
+        "review_id": {"type": "integer"},
+        "poi_id": {"type": ["integer", "null"]},
+        "poi_name": {"type": "string"},
+        "user_id": {"type": ["string", "null"]},
+        "user_level": {"type": ["string", "null"]},
+        "rating": {"type": ["number", "null"]},
+        "publish_time": {"type": ["string", "null"]},
+        "content": {"type": "string"},
+        "content_len": {"type": "integer"},
+        "images": {"type": ["array", "null"], "items": {"type": "string"}},
+        "useful_count": {"type": ["integer", "null"]},
+        "source": {"type": ["string", "null"]},
+        "travel_type": {"type": ["string", "null"]},
+        "reply": {"type": ["string", "null"]},
         "is_deleted": {"type": ["integer", "null"]}
       }
     },
@@ -224,44 +295,33 @@
       "required": ["request_id", "scene", "request_time", "poi", "sub_poi_knowledge", "visitor_profile", "task_params"],
       "additionalProperties": false,
       "properties": {
-        "request_id": {"type": "string"}, "scene": {"type": ["string", "null"]}, "request_time": {"type": ["string", "null"]},
-        "poi": {"type": "object", "required": ["poi_id", "poi_name", "scenic_id", "sub_poi_id", "sub_poi_name", "province", "city", "district"], "additionalProperties": false,
-                "properties": {"poi_id": {"type": ["integer", "null"]}, "poi_name": {"type": ["string", "null"]}, "scenic_id": {"type": ["string", "null"]},
-                               "sub_poi_id": {"type": ["string", "null"]}, "sub_poi_name": {"type": "string"},
-                               "province": {"type": ["string", "null"]}, "city": {"type": ["string", "null"]}, "district": {"type": ["string", "null"]}}},
-        "sub_poi_knowledge": {"type": "object", "required": ["kb_id", "kb_version", "facts", "taboos", "visit_rules"], "additionalProperties": false,
-                              "properties": {"kb_id": {"type": "string"}, "kb_version": {"type": "string"}, "facts": {"$ref": "#/$defs/facts"},
-                                             "taboos": {"type": "array", "items": {"type": "string"}}, "visit_rules": {"type": "array", "items": {"type": "string"}}}},
-        "visitor_profile": {"type": "object", "additionalProperties": false,
-          "required": ["visitor_id", "性别", "年龄", "年龄段", "客源省份", "客源城市", "客源城市等级", "出游客群编码", "出游客群名称", "同行结构描述", "同行成人数",
-                       "同行儿童数", "同行长者数", "儿童年龄", "收入水平", "价格敏感度", "会员等级", "首选购票渠道", "提前预订习惯", "年出游次数",
-                       "偏好景区类别Top3", "兴趣标签", "客户价值分层", "最近到访日期"],
-          "properties": {"visitor_id": {}, "性别": {}, "年龄": {}, "年龄段": {}, "客源省份": {}, "客源城市": {}, "客源城市等级": {}, "出游客群编码": {}, "出游客群名称": {},
-                         "同行结构描述": {}, "同行成人数": {}, "同行儿童数": {}, "同行长者数": {}, "儿童年龄": {}, "收入水平": {}, "价格敏感度": {}, "会员等级": {},
-                         "首选购票渠道": {}, "提前预订习惯": {}, "年出游次数": {}, "偏好景区类别Top3": {}, "兴趣标签": {}, "客户价值分层": {}, "最近到访日期": {}}},
-        "task_params": {"type": "object", "required": ["字数上限", "讲解风格", "输出语言", "禁止事项", "当前所处位置"], "additionalProperties": false,
-                        "properties": {"字数上限": {"type": "integer"}, "讲解风格": {"type": ["string", "null"]}, "输出语言": {"type": "string"},
-                                       "禁止事项": {"type": "array", "items": {"type": "string"}}, "当前所处位置": {"type": ["string", "null"]}}}
+        "request_id": {"type": "string"},
+        "scene": {"type": ["string", "null"]},
+        "request_time": {"type": ["string", "null"]},
+        "poi": {"type": "object", "required": ["poi_id", "poi_name", "scenic_id", "sub_poi_id", "sub_poi_name", "province", "city", "district"], "additionalProperties": false, "properties": {"poi_id": {"type": ["integer", "null"]}, "poi_name": {"type": ["string", "null"]}, "scenic_id": {"type": ["string", "null"]}, "sub_poi_id": {"type": ["string", "null"]}, "sub_poi_name": {"type": "string"}, "province": {"type": ["string", "null"]}, "city": {"type": ["string", "null"]}, "district": {"type": ["string", "null"]}}},
+        "sub_poi_knowledge": {"type": "object", "required": ["kb_id", "kb_version", "facts", "taboos", "visit_rules"], "additionalProperties": false, "properties": {"kb_id": {"type": "string"}, "kb_version": {"type": "string"}, "facts": {"$ref": "#/$defs/facts"}, "taboos": {"type": "array", "items": {"type": "string"}}, "visit_rules": {"type": "array", "items": {"type": "string"}}}},
+        "visitor_profile": {"type": "object", "additionalProperties": false, "required": ["visitor_id", "性别", "年龄", "年龄段", "客源省份", "客源城市", "客源城市等级", "出游客群编码", "出游客群名称", "同行结构描述", "同行成人数", "同行儿童数", "同行长者数", "儿童年龄", "收入水平", "价格敏感度", "会员等级", "首选购票渠道", "提前预订习惯", "年出游次数", "偏好景区类别Top3", "兴趣标签", "客户价值分层", "最近到访日期"], "properties": {"visitor_id": {}, "性别": {}, "年龄": {}, "年龄段": {}, "客源省份": {}, "客源城市": {}, "客源城市等级": {}, "出游客群编码": {}, "出游客群名称": {}, "同行结构描述": {}, "同行成人数": {}, "同行儿童数": {}, "同行长者数": {}, "儿童年龄": {}, "收入水平": {}, "价格敏感度": {}, "会员等级": {}, "首选购票渠道": {}, "提前预订习惯": {}, "年出游次数": {}, "偏好景区类别Top3": {}, "兴趣标签": {}, "客户价值分层": {}, "最近到访日期": {}}},
+        "task_params": {"type": "object", "required": ["字数上限", "讲解风格", "输出语言", "禁止事项", "当前所处位置"], "additionalProperties": false, "properties": {"字数上限": {"type": "integer"}, "讲解风格": {"type": ["string", "null"]}, "输出语言": {"type": "string"}, "禁止事项": {"type": "array", "items": {"type": "string"}}, "当前所处位置": {"type": ["string", "null"]}}}
       }
     },
-    "facts": {"type": "array", "items": {"type": "object", "required": ["attr", "value"], "additionalProperties": false,
-              "properties": {"attr": {"type": "string"}, "value": {"type": "string"}}}},
-
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["attr", "value"],
+        "additionalProperties": false,
+        "properties": {"attr": {"type": "string"}, "value": {"type": "string"}}
+      }
+    },
     "prelabel_img": {
       "type": "object",
       "required": ["candidates"],
       "additionalProperties": false,
       "description": "IMG 的 L2：3 个候选景区，和标注时给模型看的候选资料完全一致；来源 / 干扰项身份不在这里（模型盲选）",
       "properties": {
-        "candidates": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "required": ["no", "scenic_id", "name", "region", "main_type", "sub_type", "core", "desc"],
-          "additionalProperties": false, "properties": {
-            "no": {"enum": ["A", "B", "C"]}, "scenic_id": {"type": "string"}, "name": {"type": "string"}, "region": {"type": "string"},
-            "main_type": {"type": ["string", "null"]}, "sub_type": {"type": ["string", "null"]},
-            "core": {"type": ["string", "null"], "description": "核心景点（提示词里截取的那一段）"},
-            "desc": {"type": ["string", "null"], "description": "简介（提示词里截取的那一段）"}}}}
+        "candidates": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "required": ["no", "scenic_id", "name", "region", "main_type", "sub_type", "core", "desc"], "additionalProperties": false, "properties": {"no": {"enum": ["A", "B", "C"]}, "scenic_id": {"type": "string"}, "name": {"type": "string"}, "region": {"type": "string"}, "main_type": {"type": ["string", "null"]}, "sub_type": {"type": ["string", "null"]}, "core": {"type": ["string", "null"], "description": "核心景点（提示词里截取的那一段）"}, "desc": {"type": ["string", "null"], "description": "简介（提示词里截取的那一段）"}}}}
       }
     },
-
     "out_img": {
       "type": "object",
       "required": ["result_type", "result", "candidate_no", "candidates", "boundary"],
@@ -270,9 +330,7 @@
         "result_type": {"enum": ["match", "unsure", "mismatch", "invalid"]},
         "result": {"type": "string", "description": "选中的景区名称 / 无法判断 / 错配 / 无效"},
         "candidate_no": {"enum": ["A", "B", "C", null]},
-        "candidates": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "required": ["no", "decision", "reason"],
-          "additionalProperties": false, "properties": {"no": {"enum": ["A", "B", "C"]},
-          "decision": {"enum": ["选中", "排除", "无法区分", "不符"]}, "reason": {"type": "string", "minLength": 8}}}},
+        "candidates": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "object", "required": ["no", "decision", "reason"], "additionalProperties": false, "properties": {"no": {"enum": ["A", "B", "C"]}, "decision": {"enum": ["选中", "排除", "无法区分", "不符"]}, "reason": {"type": "string", "minLength": 8}}}},
         "boundary": {"enum": ["无", "局部特写或遮挡", "同框多主体", "夜景雾天逆光", "主体与候选不符", "纯色或文字截图"]}
       }
     },
@@ -281,26 +339,7 @@
       "required": ["intents", "no_business_intent"],
       "additionalProperties": false,
       "properties": {
-        "intents": {"type": "array", "maxItems": 3, "items": {"type": "object", "required": ["no", "intent", "item", "need", "slots", "answer", "turn"],
-          "additionalProperties": false, "properties": {
-            "no": {"type": "integer", "minimum": 1, "maximum": 3},
-            "intent": {"enum": ["政策", "状态", "收费", "导览", "办理", "未覆盖"]},
-            "item": {"type": "string", "description": "事项名称（同义归一后），如 门票 / 停车场 / 过山车；指代词按 T2-指代消解 换成对象的通用名，不写图外专名"},
-            "need": {"type": "string", "description": "问题需求，如 票价及儿童优惠 / 能否停车"},
-            "turn": {"type": "integer", "description": "诉求出现在第几轮（raw.turns[].turn）"},
-            "slots": {"type": "object", "additionalProperties": false, "description": "缺失即省略：取不到的槽位不写，不能填 null / 空串 / 未知",
-              "properties": {
-                "facility": {"type": "string", "description": "设施 / 项目 / 建筑（同义归一），如 停车场 / 卫生间 / 过山车 / 大殿"},
-                "transport": {"type": "string", "description": "园内交通方式，如 观光车 / 索道 / 游船"},
-                "ticket_type": {"type": "array", "items": {"type": "string"}, "description": "票种，归一为 成人票 / 儿童票 / 学生票 / 老人票 / 联票 / 套票 / 年卡 等"},
-                "need_type": {"enum": ["介绍", "票价", "是否收费", "优惠条件", "是否提供", "是否开放", "开放时间", "排队时长", "限制条件", "位置", "路线", "办理方式", "进度查询", "其他"],
-                  "description": "诉求类型：收费 → 票价 / 是否收费 / 优惠条件；状态 → 是否提供 / 是否开放 / 开放时间 / 排队时长；导览 → 位置 / 路线；办理 → 办理方式 / 进度查询"},
-                "order_no": {"type": "string", "description": "订单号，原样照抄（DD + 14 位数字）"},
-                "visit_date": {"type": "string", "pattern": "^\\d{4}/\\d{1,2}/\\d{1,2}$", "description": "游玩日期 YYYY/M/D；「明天」「周六」按会话 start_time 换算"},
-                "people_count": {"type": "integer", "description": "人数（总人数）"},
-                "location": {"type": "string", "description": "游客当前位置或出发点，如 北门 / 停车场"},
-                "policy": {"enum": ["门票包含范围", "优惠政策", "退改规则", "预约规则", "入园规则", "携带规定", "其他"], "description": "政策类诉求问的是哪条政策"}}},
-            "answer": {"type": "string", "description": "只用对话里客服给出的内容；没有依据的写「以景区官方公告为准」，不编数字"}}}},
+        "intents": {"type": "array", "maxItems": 3, "items": {"type": "object", "required": ["no", "intent", "item", "need", "slots", "answer", "turn"], "additionalProperties": false, "properties": {"no": {"type": "integer", "minimum": 1, "maximum": 3}, "intent": {"enum": ["政策", "状态", "收费", "导览", "办理", "未覆盖"]}, "item": {"type": "string", "description": "事项名称（同义归一后），如 门票 / 停车场 / 过山车；指代词按 T2-指代消解 换成对象的通用名，不写图外专名"}, "need": {"type": "string", "description": "问题需求，如 票价及儿童优惠 / 能否停车"}, "turn": {"type": "integer", "description": "诉求出现在第几轮（raw.turns[].turn）"}, "slots": {"type": "object", "additionalProperties": false, "description": "缺失即省略：取不到的槽位不写，不能填 null / 空串 / 未知", "properties": {"facility": {"type": "string", "description": "设施 / 项目 / 建筑（同义归一），如 停车场 / 卫生间 / 过山车 / 大殿"}, "transport": {"type": "string", "description": "园内交通方式，如 观光车 / 索道 / 游船"}, "ticket_type": {"type": "array", "items": {"type": "string"}, "description": "票种，归一为 成人票 / 儿童票 / 学生票 / 老人票 / 联票 / 套票 / 年卡 等"}, "need_type": {"enum": ["介绍", "票价", "是否收费", "优惠条件", "是否提供", "是否开放", "开放时间", "排队时长", "限制条件", "位置", "路线", "办理方式", "进度查询", "其他"], "description": "诉求类型：收费 → 票价 / 是否收费 / 优惠条件；状态 → 是否提供 / 是否开放 / 开放时间 / 排队时长；导览 → 位置 / 路线；办理 → 办理方式 / 进度查询"}, "order_no": {"type": "string", "description": "订单号，原样照抄（DD + 14 位数字）"}, "visit_date": {"type": "string", "pattern": "^\\d{4}/\\d{1,2}/\\d{1,2}$", "description": "游玩日期 YYYY/M/D；「明天」「周六」按会话 start_time 换算"}, "people_count": {"type": "integer", "description": "人数（总人数）"}, "location": {"type": "string", "description": "游客当前位置或出发点，如 北门 / 停车场"}, "policy": {"enum": ["门票包含范围", "优惠政策", "退改规则", "预约规则", "入园规则", "携带规定", "其他"], "description": "政策类诉求问的是哪条政策"}}}, "answer": {"type": "string", "description": "只用对话里客服给出的内容；没有依据的写「以景区官方公告为准」，不编数字"}}}},
         "no_business_intent": {"type": "boolean"},
         "over_limit": {"type": "boolean"}
       }
@@ -310,17 +349,9 @@
       "required": ["fact_accuracy", "logic", "compliance", "score", "comment", "refused"],
       "additionalProperties": false,
       "properties": {
-        "fact_accuracy": {"type": "object", "required": ["value", "errors", "not_judged"], "additionalProperties": false, "properties": {
-          "value": {"enum": ["正确", "错误", "无法判断"]},
-          "errors": {"type": "array", "items": {"type": "object", "required": ["point", "said", "correct", "kb_ref", "severity"], "additionalProperties": false,
-            "properties": {"point": {"type": "string"}, "said": {"type": "string"}, "correct": {"type": "string"}, "kb_ref": {"type": "string", "description": "raw 路径，如 kb_entry.facts[4]"},
-              "severity": {"enum": ["高", "中", "低"], "description": "高 = 数值偏差超 ±2% / 年代朝代错 / 结构材质形制错；中 = 把库里没有的具体细节当事实讲；低 = 表述不严谨但不改变事实"}}}},
-          "asr_restored": {"type": "array", "items": {"type": "string"}},
-          "not_judged": {"type": "array", "items": {"type": "string"}}}},
-        "logic": {"type": "object", "required": ["value", "conflicts"], "additionalProperties": false, "properties": {
-          "value": {"enum": ["连贯", "不连贯", "无法判断"]}, "conflicts": {"type": "array", "items": {"type": "string"}}}},
-        "compliance": {"type": "object", "required": ["value", "violations"], "additionalProperties": false, "properties": {
-          "value": {"enum": ["合规", "有风险", "违规", "无法判断"]}, "violations": {"type": "array", "items": {"type": "string"}}}},
+        "fact_accuracy": {"type": "object", "required": ["value", "errors", "not_judged"], "additionalProperties": false, "properties": {"value": {"enum": ["正确", "错误", "无法判断"]}, "errors": {"type": "array", "items": {"type": "object", "required": ["point", "said", "correct", "kb_ref", "severity"], "additionalProperties": false, "properties": {"point": {"type": "string"}, "said": {"type": "string"}, "correct": {"type": "string"}, "kb_ref": {"type": "string", "description": "raw 路径，如 kb_entry.facts[4]"}, "severity": {"enum": ["高", "中", "低"], "description": "高 = 数值偏差超 ±2% / 年代朝代错 / 结构材质形制错；中 = 把库里没有的具体细节当事实讲；低 = 表述不严谨但不改变事实"}}}}, "asr_restored": {"type": "array", "items": {"type": "string"}}, "not_judged": {"type": "array", "items": {"type": "string"}}}},
+        "logic": {"type": "object", "required": ["value", "conflicts"], "additionalProperties": false, "properties": {"value": {"enum": ["连贯", "不连贯", "无法判断"]}, "conflicts": {"type": "array", "items": {"type": "string"}}}},
+        "compliance": {"type": "object", "required": ["value", "violations"], "additionalProperties": false, "properties": {"value": {"enum": ["合规", "有风险", "违规", "无法判断"]}, "violations": {"type": "array", "items": {"type": "string"}}}},
         "score": {"type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "5 无问题；4 只有低级问题；3 有中级问题、无高级；2 有 1 处高级；1 有 ≥2 处高级或合规「违规」；拒答为 null"},
         "comment": {"type": "string"},
         "refused": {"type": "boolean"}
@@ -332,17 +363,7 @@
       "additionalProperties": false,
       "properties": {
         "discard": {"enum": ["正常标注", "广告/竞品引流", "与景区无关", "纯情绪无实体", "评论已删除", "只有评分无文字", "多景区串味", "外语评论"]},
-        "feedbacks": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["level1", "level2", "entity", "polarity", "opinion", "quote", "image_support"],
-          "additionalProperties": false, "properties": {
-            "level1": {"enum": ["游客类型", "景点项目", "设施设备", "工作人员", "餐饮商品", "时间事件", "地理位置", "票务类型"], "description": "实体大类（手册 7.3.2 通用实体标签表，8 类）"},
-            "level2": {"enum": ["亲子家庭", "情侣·夫妻", "朋友结伴", "独自旅行", "老年游客", "商务游客", "自然景点", "人文景观", "游乐项目", "演艺表演", "网红打卡点",
-                                "基础设施", "游玩设施", "智慧设施", "标识系统", "岗位", "具体人员", "餐饮品类", "具体商品", "餐厅名称", "节假日", "特殊事件", "时间段",
-                                "出入口", "区域", "路段", "门票", "套票", "其他"], "description": "实体子类（29 个），必须属于 level1 那一类"},
-            "entity": {"type": "string", "description": "具体实体名称（同义归一后），如 厕所 / 观光车 / 祈年殿"},
-            "polarity": {"enum": ["正面", "中性", "负面"]},
-            "opinion": {"type": "string", "minLength": 10, "maxLength": 30},
-            "quote": {"type": "string", "description": "对应的评论原文片段"},
-            "image_support": {"enum": ["无图", "佐证", "无关", "矛盾"], "description": "配图对这条情感的作用（T4-多模态(3)）：无图 = raw.images 为空；佐证 = 图中能定位到支持这条的区域；无关 = 有图但和这条无关；矛盾 = 图与文字相反，以文字为准并在第 4 步写明"}}}}
+        "feedbacks": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["level1", "level2", "entity", "polarity", "opinion", "quote", "image_support"], "additionalProperties": false, "properties": {"level1": {"enum": ["游客类型", "景点项目", "设施设备", "工作人员", "餐饮商品", "时间事件", "地理位置", "票务类型"], "description": "实体大类（手册 7.3.2 通用实体标签表，8 类）"}, "level2": {"enum": ["亲子家庭", "情侣·夫妻", "朋友结伴", "独自旅行", "老年游客", "商务游客", "自然景点", "人文景观", "游乐项目", "演艺表演", "网红打卡点", "基础设施", "游玩设施", "智慧设施", "标识系统", "岗位", "具体人员", "餐饮品类", "具体商品", "餐厅名称", "节假日", "特殊事件", "时间段", "出入口", "区域", "路段", "门票", "套票", "其他"], "description": "实体子类（29 个），必须属于 level1 那一类"}, "entity": {"type": "string", "description": "具体实体名称（同义归一后），如 厕所 / 观光车 / 祈年殿"}, "polarity": {"enum": ["正面", "中性", "负面"]}, "opinion": {"type": "string", "minLength": 10, "maxLength": 30}, "quote": {"type": "string", "description": "对应的评论原文片段"}, "image_support": {"enum": ["无图", "佐证", "无关", "矛盾"], "description": "配图对这条情感的作用（T4-多模态(3)）：无图 = raw.images 为空；佐证 = 图中能定位到支持这条的区域；无关 = 有图但和这条无关；矛盾 = 图与文字相反，以文字为准并在第 4 步写明"}}}}
       }
     },
     "out_nar": {
@@ -353,11 +374,74 @@
         "style": {"type": "string"},
         "style_basis": {"type": "string"},
         "used_facts": {"type": "array", "items": {"type": "string"}},
-        "dropped_facts": {"type": "array", "items": {"type": "object", "required": ["attr", "why"], "additionalProperties": false,
-          "properties": {"attr": {"type": "string"}, "why": {"type": "string"}}}},
+        "dropped_facts": {"type": "array", "items": {"type": "object", "required": ["attr", "why"], "additionalProperties": false, "properties": {"attr": {"type": "string"}, "why": {"type": "string"}}}},
         "text": {"type": "string"},
         "char_count": {"type": "integer"},
         "char_limit": {"type": "integer"}
+      }
+    },
+    "raw_rec": {
+      "description": "票务组合推荐请求（客户语料原样）：触发事件 + 景区 + 游客画像 + 可售产品（含库存）；purchased_orders 为产品示例里的已购订单，客户语料暂无",
+      "type": "object",
+      "required": ["request_id", "request_time", "trigger_event", "scenic", "user_profile", "available_products"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {"type": "string"},
+        "request_time": {"type": ["string", "null"]},
+        "trigger_event": {"type": ["string", "null"], "description": "触发事件：预定 / 已购 / 浏览……"},
+        "scenic": {"type": "object", "required": ["scenic_id", "scenic_name"], "additionalProperties": false, "properties": {"scenic_id": {"type": "string"}, "scenic_name": {"type": "string"}, "scenic_province": {"type": ["string", "null"]}, "scenic_city": {"type": ["string", "null"]}}},
+        "user_profile": {"type": "object", "required": ["visitor_id", "visitor_group_name", "companion_adult_num", "companion_child_num"], "additionalProperties": false, "properties": {"visitor_id": {"type": "string"}, "visitor_sex": {"type": ["string", "null"]}, "visitor_age": {"type": ["integer", "null"]}, "visitor_age_group": {"type": ["string", "null"]}, "visitor_province": {"type": ["string", "null"]}, "visitor_city": {"type": ["string", "null"]}, "visitor_city_tier": {"type": ["string", "null"]}, "visitor_group_code": {"type": ["string", "null"]}, "visitor_group_name": {"type": "string"}, "companion_desc": {"type": ["string", "null"]}, "companion_adult_num": {"type": ["integer", "null"]}, "companion_child_num": {"type": ["integer", "null"]}, "companion_elder_num": {"type": ["integer", "null"]}, "companion_child_age": {"type": "array", "items": {"type": "integer"}}, "price_sensitivity": {"type": ["string", "null"]}, "member_level": {"type": ["string", "null"]}, "prefer_sales_channel": {"type": ["string", "null"]}, "prefer_pre_booking_habit": {"type": ["string", "null"]}, "prefer_scenic_type_top3": {"type": "array", "items": {"type": "string"}}, "interest_tags_top3": {"type": "array", "items": {"type": "string"}}, "income_level": {"type": ["string", "null"], "description": "收入水平（产品示例有；字段名暂定）"}, "customer_value_tier": {"type": ["string", "null"], "description": "客户价值分层（产品示例有；字段名暂定）"}}},
+        "available_products": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["product_id", "product_name", "ticket_id", "ticket_name", "ticket_price", "ticket_stock"], "additionalProperties": false, "properties": {"product_id": {"type": ["integer", "string"]}, "product_name": {"type": "string"}, "product_desc": {"type": ["string", "null"]}, "ticket_id": {"type": ["integer", "string", "null"]}, "ticket_name": {"type": ["string", "null"]}, "ticket_price": {"type": "number"}, "ticket_stock": {"type": "integer"}, "applicable_tourist_group_name": {"type": ["string", "null"]}, "fee_include": {"type": ["string", "null"], "description": "费用包含（产品示例有，客户语料暂无；字段名暂定）"}}}},
+        "purchased_orders": {"type": "array", "description": "已购订单（产品示例有，客户语料暂无；字段名暂定，待客户字典）", "items": {"type": "object", "required": ["order_id", "product_id"], "additionalProperties": false, "properties": {"order_id": {"type": "string"}, "product_id": {"type": ["integer", "string"]}, "product_name": {"type": ["string", "null"]}, "ticket_qty": {"type": ["integer", "null"]}, "paid_amount": {"type": ["number", "null"]}, "visit_date": {"type": ["string", "null"]}, "order_status": {"type": ["string", "null"]}}}}
+      }
+    },
+    "out_rec": {
+      "type": "object",
+      "required": ["no_recommend", "recommend", "product_checks", "scores", "pitch", "pitch_char_count"],
+      "additionalProperties": false,
+      "properties": {
+        "no_recommend": {"type": "boolean", "description": "全售罄或全不匹配时为 true，recommend 为 null，话术改为引导基础票或下次再来"},
+        "recommend": {"type": ["object", "null"], "description": "唯一推荐品（只能是 available_products 里库存 > 0 的一个）", "additionalProperties": false, "required": ["product_id", "ticket_id", "title", "price", "qty"], "properties": {"product_id": {"type": ["integer", "string"]}, "ticket_id": {"type": ["integer", "string", "null"]}, "title": {"type": "string"}, "price": {"type": "number", "description": "价格锚点，必须与列表价一致"}, "qty": {"type": "integer", "minimum": 1}}},
+        "product_checks": {"type": "array", "description": "遍历库存留痕：每个产品一行（推 / 不推 + 归因）", "items": {"type": "object", "required": ["product_id", "ticket_id", "verdict", "reason_code", "reason"], "additionalProperties": false, "properties": {"product_id": {"type": ["integer", "string"]}, "ticket_id": {"type": ["integer", "string", "null"]}, "verdict": {"enum": ["推", "不推"]}, "reason_code": {"enum": ["推荐", "重复消费", "客群不符", "售罄", "年龄不符", "已含权益", "价格过高", "非最优"], "description": "一票否决：重复消费 / 客群不符 / 售罄（库存 = 0）/ 年龄不符；其余：已含权益 / 价格过高 / 非最优"}, "reason": {"type": "string"}}}},
+        "scores": {"type": "array", "description": "四维评分：客群 40 + 痛点 30 + 库存 15 + 价格 15；推荐品之外可附次优作对照（差距小于 5 分视为接近，需复核）", "items": {"type": "object", "required": ["product_id", "crowd", "pain", "stock", "price", "total"], "additionalProperties": false, "properties": {"product_id": {"type": ["integer", "string"]}, "crowd": {"type": "number", "maximum": 40}, "pain": {"type": "number", "maximum": 30}, "stock": {"type": "number", "maximum": 15}, "price": {"type": "number", "maximum": 15}, "total": {"type": "number", "maximum": 100}, "note": {"type": "string"}}}},
+        "pitch": {"type": "string", "description": "推荐话术 80~150 字：价格锚点与列表一致、权益只取产品描述、禁绝对化与虚构稀缺、结尾一句行动召唤"},
+        "pitch_char_count": {"type": "integer"}
+      }
+    },
+    "raw_pri": {
+      "description": "动态定价特征快照（客户语料原样）：产品 + 目标日 + 预订数据 + 外部时空特征 + 定价规则；forecast / supply、booking_data 与 pricing_rules 里的可选字段为产品示例里有、客户语料暂无的字段（英文名暂定，待客户字典）",
+      "type": "object",
+      "required": ["pricing_task_id", "product", "target_date", "weekday", "booking_data", "current_day_booking_count", "region_feature", "pricing_rules"],
+      "additionalProperties": false,
+      "properties": {
+        "pricing_task_id": {"type": "string"},
+        "snapshot_time": {"type": ["string", "null"], "description": "特征快照 / 校验时点（产品示例）"},
+        "product": {"type": "object", "required": ["ticket_id", "ticket_name", "scenic_id", "scenic_name"], "additionalProperties": false, "properties": {"ticket_id": {"type": ["integer", "string"]}, "ticket_name": {"type": "string"}, "scenic_id": {"type": "string"}, "scenic_name": {"type": "string"}, "province": {"type": ["string", "null"]}, "city": {"type": ["string", "null"]}, "is_indoor": {"type": ["string", "null"]}}},
+        "target_date": {"type": "string"},
+        "weekday": {"type": "string"},
+        "booking_data": {"type": "object", "required": ["last_day_count", "total_stock_qty", "last_stock_qty", "last_3_day_count", "last_7_day_count", "yoy_last_3_day_count", "last_7_day_refund_count"], "additionalProperties": false, "properties": {"today_count": {"type": ["integer", "null"]}, "last_day_count": {"type": ["integer", "null"]}, "total_stock_qty": {"type": ["integer", "null"]}, "last_stock_qty": {"type": ["integer", "null"]}, "last_3_day_count": {"type": ["number", "null"]}, "last_7_day_count": {"type": ["number", "null"]}, "yoy_last_3_day_count": {"type": ["number", "null"]}, "last_7_day_refund_count": {"type": ["integer", "null"]}, "online_reserved_t7": {"type": ["integer", "null"]}, "online_reserved_t3": {"type": ["integer", "null"]}}},
+        "current_day_booking_count": {"type": ["integer", "null"], "description": "当日预测客流量（字段名是 booking_count，客户标注为预测客流量）"},
+        "forecast": {"type": "object", "additionalProperties": false, "properties": {"model_name": {"type": ["string", "null"]}, "predict_time": {"type": ["string", "null"]}, "p90_upper": {"type": ["integer", "null"]}}},
+        "region_feature": {"type": "object", "required": ["is_holiday", "holiday_name", "business_season", "cold_or_summer_vacation", "tmp_info", "min_tmp", "max_tmp", "actity_name"], "additionalProperties": false, "properties": {"is_holiday": {"type": ["string", "null"]}, "holiday_name": {"type": ["string", "null"]}, "business_season": {"type": ["string", "null"]}, "cold_or_summer_vacation": {"type": ["string", "null"]}, "tmp_info": {"type": ["string", "null"]}, "min_tmp": {"type": ["number", "null"]}, "max_tmp": {"type": ["number", "null"]}, "actity_name": {"type": ["string", "null"]}}},
+        "supply": {"type": "object", "additionalProperties": false, "properties": {"max_capacity": {"type": ["integer", "null"]}, "competitor_avg_price": {"type": ["number", "null"]}, "channel_prices": {"type": "object", "additionalProperties": {"type": "number"}}}},
+        "pricing_rules": {"type": "object", "required": ["cur_price", "max_guaranteed_price"], "additionalProperties": false, "properties": {"cur_price": {"type": ["number", "null"]}, "max_guaranteed_price": {"type": ["number", "null"]}, "min_guaranteed_price": {"type": ["number", "null"]}, "premium_coef": {"type": ["number", "null"]}, "discount_coef": {"type": ["number", "null"]}, "max_change_ratio": {"type": ["number", "null"]}, "min_interval_hours": {"type": ["number", "null"]}, "last_adjust_time": {"type": ["string", "null"]}}}
+      }
+    },
+    "out_pri": {
+      "type": "object",
+      "required": ["action", "rule_id", "current_price", "suggest_price", "change_ratio", "confidence", "checks", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "action": {"enum": ["上调", "下调", "维持", "停标上报"], "description": "调价动作；口径缺失 / 规则没定义时「停标上报」，不自行定算法"},
+        "rule_id": {"type": ["string", "null"], "description": "命中的决策树规则（T1、T2…，命中即停）；停标为 null"},
+        "current_price": {"type": ["number", "null"]},
+        "suggest_price": {"type": ["integer", "null"], "description": "建议价：整数元，不得给区间；停标为 null"},
+        "change_ratio": {"type": ["number", "null"], "description": "(建议价 − 当前价) / 当前价"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "calc": {"type": "array", "items": {"type": "string"}, "description": "计算留痕：先算价 → 夹紧 → 限幅，每步写数值"},
+        "checks": {"type": "array", "description": "数据一致性校验 + 合规自检 C1~C4，必须写数值，只写「已合规」不算", "items": {"type": "object", "required": ["id", "rule", "value", "pass"], "additionalProperties": false, "properties": {"id": {"type": "string"}, "rule": {"type": "string"}, "value": {"type": "string"}, "pass": {"type": ["boolean", "null"]}}}},
+        "missing": {"type": "array", "items": {"type": "string"}, "description": "停标时缺的口径 / 字段，上报数据侧"},
+        "reason": {"type": "string", "description": "判定理由：引用具体数字，不能写「感觉偏低」"}
       }
     }
   }

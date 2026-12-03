@@ -1,4 +1,4 @@
-"""生成 ai-label/2.0 样例：docs/样例/标准JSON_五个数据集.json 和对应的微调样本。
+"""生成 ai-label/2.0 样例：docs/样例/标准JSON_七个数据集.json 和对应的微调样本。
 
     python docs/样例/build_standard_samples.py
 
@@ -466,6 +466,348 @@ def nar_text():
                       {"rule": "只用知识库内容，不编数字", "pass": True}, {"rule": "不评论宗教信仰、不推销", "pass": True}])
 
 
+# ================================================================ SEN ③~⑤ 客户语料三条评论（真实）
+SEN_IMG_404 = "https://dimg04.c-ctrip.com/images/r/20260809/a1.jpg"
+
+
+def sen_raw(**kw):
+    r = {"review_id": None, "poi_id": None, "poi_name": None, "user_id": None, "user_level": None, "rating": None, "publish_time": None,
+         "content": None, "content_len": None, "images": None, "useful_count": None, "source": None, "travel_type": None, "reply": None, "is_deleted": None}
+    r.update(kw)
+    return r
+
+
+def fbk(l1, l2, ent, pol, op, q, img):
+    return {"level1": l1, "level2": l2, "entity": ent, "polarity": pol, "opinion": op, "quote": q, "image_support": img}
+
+
+SEN_CHECKS = [{"rule": "不超过 5 条，一条只覆盖一个维度", "pass": True}, {"rule": "核心观点 10~30 字、含对象和评价点", "pass": True},
+              {"rule": "实体在码表内（手册 7.3.2，8 大类 / 29 子类）", "pass": True}]
+
+
+def sen_show():
+    """产品文档 SEN 示例同一条评论：一条评价拆成三个维度，褒贬分开；配图链接失效。"""
+    x = base("SEN", "senl_684169641_v1")
+    content = "这景区的演出太敷衍了，音响还差，而且门票卖这么贵，简直是坑人！不过厕所倒是挺干净的。"
+    x["raw"] = sen_raw(review_id=684169641, poi_id=75595, poi_name="故宫博物院", user_id="U70213984", user_level="V3", rating=2,
+                       publish_time="2026-08-09 18:42:07", content=content, content_len=48, images=[SEN_IMG_404], useful_count=12,
+                       source="OTA评论", is_deleted=0)
+    x["media"] = [{"id": "img1", "type": "image", "role": "评论配图第 1 张", "url_path": "images[0]", "text_path": None}]
+    x["perception"] = [P("p1", "img1", "画面质量", "图片链接返回 404，取不到画面，没有可观察内容", whole=True, clarity="模糊")]
+    x["reasoning"] = {"steps": [
+        step(1, "读评论原文、配图和元数据", "评分 2 星（只作参考），1 张配图但链接失效、看不到画面（p1）。正文先批评演出、音响和门票价格，再用「不过」转到夸厕所干净。",
+             [*ev_p("p1"), ev("raw", "rating", "2"), rule("T4-情感判定(4)", "评分不作为依据，必须独立判断文本情感")]),
+        step(2, "评价维度与片段", "拆出 3 个评价维度：演出（敷衍、音响差）、门票（贵、坑人）、厕所（干净）。配图取不到（p1），没有可对齐的画面。",
+             [*ev_p("p1"), ev("raw", "content", "这景区的演出太敷衍了，音响还差"), ev("raw", "content", "而且门票卖这么贵，简直是坑人"),
+              ev("raw", "content", "不过厕所倒是挺干净的")]),
+        step(3, "对照实体码表、判极性", "演出 → 景点项目·演艺表演；门票 → 票务类型·门票；厕所同义归一为卫生间 → 设施设备·基础设施。演出、门票负面，卫生间正面；「简直是坑人」是对门票的情绪强化，不是反讽。",
+             [rule("T4-实体识别(1)", "厕所 / 侧所 / 洗手间 / WC → 卫生间"), rule("T4-情感判定(1)", "三值：正面 / 中性 / 负面，不设混合")]),
+        step(4, "合并、拆分与剔除", "「敷衍」和「音响差」都是对演出这一项目活动的评价，按产品示例合并为 1 条；「有褒有贬」拆成对立条目：负面 2 条、正面 1 条。配图失效，不能佐证任何一条，图证记「无关」。",
+             [rule("T4-抽取粒度(2)", "同一维度内多条相近表达合并 1 条"), rule("T4-多模态(3)", "有图但无关记无关")]),
+        step(5, "情感反馈", "正常标注，3 条：演出负面、门票负面、卫生间正面；核心观点保留对象和评价点，不复述原文整句。",
+             [rule("T4-核心观点(1)(2)", "含对象 + 评价点，10~30 字")])],
+        "summary": "评分2星只作参考，配图链接失效看不到画面。正文拆成三个维度：演出敷衍且音响差合并为一条负面，门票贵、坑人记负面，厕所归一为卫生间记正面。有褒有贬分开标注，配图不能佐证任何一条，图证记无关；内容与景区相关、对象明确，正常标注3条。"}
+    x["output"] = {"discard": "正常标注", "feedbacks": [
+        fbk("景点项目", "演艺表演", "演出", "负面", "演出敷衍且音响效果差", "这景区的演出太敷衍了，音响还差", "无关"),
+        fbk("票务类型", "门票", "门票", "负面", "门票价格偏高感觉不值", "而且门票卖这么贵，简直是坑人", "无关"),
+        fbk("设施设备", "基础设施", "卫生间", "正面", "卫生间干净整洁，卫生状况好", "不过厕所倒是挺干净的", "无关")]}
+    x["meta"] = meta("SEN", "684169641|1", 684169641, "真实", 0.9, "中", ["一评多维", "配图失效"],
+                     notes="raw 取自客户语料；产品文档示例里同一条评论写的是出游类型「情侣出游」、字数 42，与语料（travel_type 为空、content_len 48）不一致，以语料为准。配图链接 404，感知如实记录。")
+    return finish(x, SEN_CHECKS)
+
+
+def sen_rating():
+    x = base("SEN", "senl_684169702_v1")
+    content = "带娃来的，检票员小姐姐超有耐心，帮我们推车过了闸机😭 但是！！中间那个休息区连个遮阳的都没有，娃差点中暑。观光车等了40分钟…算了不说了"
+    x["raw"] = sen_raw(review_id=684169702, poi_id=75595, poi_name="故宫博物院", user_id="U70220118", user_level="V1", rating=5,
+                       publish_time="2026-08-09 20:11:36", content=content, content_len=76, images=[], useful_count=3, source="OTA评论",
+                       travel_type="亲子游", reply="感谢您的建议，我们已增设备用遮阳棚。", is_deleted=0)
+    x["reasoning"] = {"steps": [
+        step(1, "读评论原文和元数据", "评分 5 星，但正文有 2 处不满，情感以文字为准；没有配图；商家回复不是游客评价，不参与标注。",
+             [ev("raw", "rating", "5"), ev("raw", "reply", "感谢您的建议"), rule("T4-情感判定(4)", "评分不作为依据，必须独立判断文本情感")]),
+        step(2, "评价维度与片段", "拆出 3 个评价对象：检票员（有耐心、帮推车）、休息区（没遮阳、娃差点中暑）、观光车（等了 40 分钟）。「带娃来的」是背景，与 travel_type 一致，本身没有评价。",
+             [ev("raw", "content", "检票员小姐姐超有耐心，帮我们推车过了闸机"), ev("raw", "content", "中间那个休息区连个遮阳的都没有，娃差点中暑"),
+              ev("raw", "content", "观光车等了40分钟"), ev("raw", "travel_type", "亲子游")]),
+        step(3, "对照实体码表、判极性", "检票员 → 工作人员·岗位，正面；休息区 → 设施设备·基础设施，负面；观光车 → 设施设备·基础设施，负面（说的是等车时间，不是游玩体验）。",
+             [rule("T4-情感判定(1)", "三值：正面 / 中性 / 负面，不设混合"), rule("T4-实体识别(1)", "同义词归一到码表实体")]),
+        step(4, "合并、拆分与剔除", "😭 在这里是感动，不改变检票员一条的极性；「算了不说了」是情绪收尾，并入观光车一条；「带娃来的」没有评价点，不出条目。",
+             [ev("raw", "content", "算了不说了"), rule("T4-抽取粒度(2)", "同一维度内多条相近表达合并 1 条")]),
+        step(5, "情感反馈", "正常标注，3 条：检票员正面、休息区负面、观光车负面；无配图，图证一律为无图。",
+             [rule("T4-核心观点(1)(2)", "含对象 + 评价点，10~30 字")])],
+        "summary": "评分5星但正文有两处不满，情感以文字为准，商家回复不参与标注。拆出三个评价对象：检票员有耐心帮推车记正面，休息区没有遮阳孩子差点中暑记负面，观光车等了40分钟记负面。表情是感动不改极性，带娃来的只是背景不出条目；无配图，正常标注3条。"}
+    x["output"] = {"discard": "正常标注", "feedbacks": [
+        fbk("工作人员", "岗位", "检票员", "正面", "检票员很有耐心，帮推车过闸机", "检票员小姐姐超有耐心，帮我们推车过了闸机", "无图"),
+        fbk("设施设备", "基础设施", "休息区", "负面", "休息区缺少遮阳设施，孩子险中暑", "中间那个休息区连个遮阳的都没有，娃差点中暑", "无图"),
+        fbk("设施设备", "基础设施", "观光车", "负面", "观光车候车时间长，等了40分钟", "观光车等了40分钟", "无图")]}
+    x["meta"] = meta("SEN", "684169702|1", 684169702, "真实", 0.9, "中", ["评分与情感不一致", "商家回复"], notes="raw 取自客户语料。")
+    return finish(x, SEN_CHECKS)
+
+
+def sen_review():
+    x = base("SEN", "senl_684169815_v1")
+    content = "早上八点来的，人还不多，走完中轴线大概两个半小时。指示牌有点少，绕了两圈才找到出口。索道没坐，价格劝退。"
+    x["raw"] = sen_raw(review_id=684169815, poi_id=75595, poi_name="故宫博物院", user_id="U70224466", user_level="V2", rating=3,
+                       publish_time="2026-08-10 08:03:55", content=content, content_len=52, images=[], useful_count=8, source="小程序点评",
+                       is_deleted=0)
+    x["reasoning"] = {"steps": [
+        step(1, "读评论原文和元数据", "评分 3 星，没有配图。正文讲入园时间、游览时长、指示牌和索道四件事。",
+             [ev("raw", "rating", "3"), ev("raw", "poi_name", "故宫博物院")]),
+        step(2, "评价维度与片段", "早上八点（人不多）、中轴线（约两个半小时，陈述）、指示牌（少，绕路找出口）、索道（价格劝退）。",
+             [ev("raw", "content", "早上八点来的，人还不多"), ev("raw", "content", "走完中轴线大概两个半小时"),
+              ev("raw", "content", "指示牌有点少，绕了两圈才找到出口"), ev("raw", "content", "索道没坐，价格劝退")]),
+        step(3, "对照实体码表、判极性", "早上八点 → 时间事件·时间段，正面；中轴线 → 地理位置·区域，只是陈述时长，中性；指示牌 → 设施设备·标识系统，负面；索道票 → 票务类型·其他，负面。",
+             [rule("T4-情感判定(2)", "纯事实陈述不给褒贬，记中性"), rule("T4-实体识别(1)", "同义词归一到码表实体")]),
+        step(4, "合并、拆分与剔除", "「绕了两圈才找到出口」是指示牌少的后果，与指示牌合并 1 条，不另立出口；故宫博物院景区信息里没有索道，这句疑似串了别的景区，照原文标注并标需复核。",
+             [ev("raw", "content", "绕了两圈才找到出口"), rule("T4-剔除(多景区串味)", "疑似串景区先标注、再人工复核")]),
+        step(5, "情感反馈", "正常标注，4 条：早上八点正面、中轴线中性、指示牌负面、索道票负面（需复核）。",
+             [rule("T4-核心观点(1)(2)", "含对象 + 评价点，10~30 字")])],
+        "summary": "评分3星、无配图，正文讲了入园时间、游览时长、指示牌和索道。早上八点人不多记正面，中轴线两个半小时是事实陈述记中性，指示牌少导致绕路找出口合并为一条负面，索道价格劝退记负面。故宫没有索道，疑似串了别的景区，照原文标注并转人工复核。"}
+    x["output"] = {"discard": "正常标注", "feedbacks": [
+        fbk("时间事件", "时间段", "早上八点", "正面", "早上八点入园人少，游览不拥挤", "早上八点来的，人还不多", "无图"),
+        fbk("地理位置", "区域", "中轴线", "中性", "中轴线游览全程约需两个半小时", "走完中轴线大概两个半小时", "无图"),
+        fbk("设施设备", "标识系统", "指示牌", "负面", "指示牌偏少，找出口要绕路", "指示牌有点少，绕了两圈才找到出口", "无图"),
+        fbk("票务类型", "其他", "索道票", "负面", "索道票价偏高，劝退未乘坐", "索道没坐，价格劝退", "无图")]}
+    x["meta"] = meta("SEN", "684169815|1", 684169815, "真实", 0.75, "中", ["中性陈述", "疑似串景区"], notes="raw 取自客户语料。")
+    y = finish(x, SEN_CHECKS)
+    y["quality"]["needs_review"] = True
+    y["quality"]["flags"] = ["故宫博物院没有索道：疑似多景区串味，转人工复核"]
+    return y
+
+
+# ================================================================ REC 票务组合推荐
+REC_RAW_CORPUS = {
+    "request_id": "5a97da24f924f00a642e32fb0b5e3c4e", "request_time": "2026-11-01 13:06:45", "trigger_event": "预定",
+    "scenic": {"scenic_id": "PFTSCA01001610", "scenic_name": "坡峰岭风景区", "scenic_province": "北京市", "scenic_city": "北京市"},
+    "user_profile": {"visitor_id": "0064b982cc976146241c6d69d4126fdc", "visitor_sex": "男", "visitor_age": 44, "visitor_age_group": "36-45",
+                     "visitor_province": "北京市", "visitor_city": "北京市", "visitor_city_tier": "一线", "visitor_group_code": "G05",
+                     "visitor_group_name": "独自旅行", "companion_desc": "1人", "companion_adult_num": 1, "companion_child_num": 0,
+                     "companion_elder_num": 0, "companion_child_age": [], "price_sensitivity": "高", "member_level": "V2",
+                     "prefer_sales_channel": "OTA", "prefer_pre_booking_habit": "提前1-3天", "prefer_scenic_type_top3": ["主题乐园", "乐游山水"],
+                     "interest_tags_top3": ["主题游乐", "亲子研学", "山水风光"]},
+    "available_products": [
+        {"product_id": 218719, "product_name": "坡峰岭景区门票",
+         "product_desc": "【开放时间】   周一至周五：8:00～17:00&nbsp;；周六，日及法定节假日：7:30～17:30   每天最晚入园时间为16：30   【售票时间】8:00～16:30&nbsp;   【入园凭证】无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。   【退改规则】未消费随时可退，下单后不支持改期   【其他说明】&nbsp;免票政策：残疾人持证者、离休人员持证者免票&nbsp;优惠政策&nbsp;老年人（60岁以上，包括60岁，凭老年证或身份证）、学生（凭学生证，不含成人教育）、现役军人（凭军人证）半价15元/人；儿童：1.2米以下儿童免票（随监护人参观）&nbsp;   【温馨提示】禁止携带宠物入园&nbsp;&nbsp;",
+         "ticket_id": 1405830, "ticket_name": "团队成人票", "ticket_price": 20.00, "ticket_stock": 1500, "applicable_tourist_group_name": "朋友结伴"},
+        {"product_id": 266357, "product_name": "童话森林景区",
+         "product_desc": "【开放时间】8:30～17:30  【售票时间】8:30～17:30&nbsp;  【入园凭证】无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。  【订购须知】1、身高80厘米以下儿童免票，身高80厘米以上人群，大小同价  2、同一订单内所有出行人须同时入园，不可分开出游，如不同时间   入园，请提供不同证件号分批下单。  3、多人订单在验票时，任意一人验票成功后，订单内所有观众均视为已验票（已验票则无法申请退款），但其他人仍须出示证件进行二次验票。",
+         "ticket_id": 988595, "ticket_name": "团体票", "ticket_price": 40.00, "ticket_stock": 400, "applicable_tourist_group_name": "朋友结伴"},
+        {"product_id": 289464, "product_name": "坡峰岭红叶节",
+         "product_desc": "【开放时间】【开放时间】8:00～17:00&nbsp;  【售票时间】8:00～16:00  【购票须知】  1、无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。  2、同一订单内所有出行人须同时入园，不可分开出游，如不同时间  入园，请提供不同证件号分批下单。    3、多人订单在验票时，任意一人验票成功后，订单内所有观众均视为已验票（已验票则无法申请退款），但其他人仍须出示证件进行二次验票。  【退改规则】未消费随时可退，下单后不支持改期  【其他说明】  1、免票政策：残疾人持证者、离休人员持证者、1.",
+         "ticket_id": 1137004, "ticket_name": "直通车成人票", "ticket_price": 40.00, "ticket_stock": 3200, "applicable_tourist_group_name": "成人"},
+        {"product_id": 366389, "product_name": "玩儿转幽岚山",
+         "product_desc": "票务说明：（特别说明：卡丁车体验票需与童话森林景区门票同天使用）  1、套票包含：童话森林门票2张（限一大一小亲子使用），双座卡丁车&nbsp;&nbsp;1节（7分钟）  2、童话森林门票不含园区内自费项目，身高80厘米以下儿童免费；  3、仅限双座卡丁车使用，驾驶时间7分钟/节，车型270CC，单圈赛道长度500米；  4、此套票下单后一小时后方可使用，不分工作日、节假日，全时段均可使用；  5、未使用可随时退，不支持部分退款；  6、卡丁车俱乐部免费提供头盔、护颈、护肋等安全护具，免费提供储物柜；  4、提供赛车服租赁，30元/次。  7、卡丁车如因包场活动、天气等不可抗力因素影响使用，可免费改期；  8、无需预约，如遇消费高峰时段您可能需要排队等候；",
+         "ticket_id": 4257008, "ticket_name": "红叶节双人门票", "ticket_price": 78.00, "ticket_stock": 2800, "applicable_tourist_group_name": "情侣夫妻"},
+    ],
+}
+
+
+def rec_profile(**kw):
+    keys = ["visitor_id", "visitor_sex", "visitor_age", "visitor_age_group", "visitor_province", "visitor_city", "visitor_city_tier", "visitor_group_code",
+            "visitor_group_name", "companion_desc", "companion_adult_num", "companion_child_num", "companion_elder_num", "companion_child_age",
+            "price_sensitivity", "member_level", "prefer_sales_channel", "prefer_pre_booking_habit", "prefer_scenic_type_top3", "interest_tags_top3"]
+    return {**{k: None for k in keys}, **kw}
+
+
+def pitch_n(s):
+    return len(re.sub(r"\s", "", s))
+
+
+def rec_corpus():
+    """客户语料：独自出行，4 个产品里只有 1 个适用。"""
+    x = base("REC", "recl_5a97da24f924f00a642e32fb0b5e3c4e_v1")
+    x["raw"] = json.loads(json.dumps(REC_RAW_CORPUS, ensure_ascii=False))
+    A = "available_products"
+    pitch = ("一个人去坡峰岭看红叶，选「坡峰岭红叶节 · 直通车成人票」就够了：40元一张，成人可购，正赶上红叶节，和您关注的山水风光很对口。"
+             "入园无需换票，凭购票二维码和本人身份证扫码即可，售票时间8:00～16:00。未消费随时可退、下单后不支持改期，确认好日期就点击下单吧。")
+    x["reasoning"] = {"steps": [
+        step(1, "分析用户画像", "触发事件「预定」。男，44 岁，北京本地，出游客群独自旅行，同行成人 1 人、无儿童无长者；价格敏感度高；兴趣有山水风光，也有亲子研学，但本单没有孩子，以同行结构为准。",
+             [ev("raw", "trigger_event", "预定"), ev("raw", "user_profile.visitor_group_name", "独自旅行"), ev("raw", "user_profile.companion_adult_num", "1"),
+              ev("raw", "user_profile.price_sensitivity", "高"), ev("raw", "user_profile.interest_tags_top3[2]", "山水风光")]),
+        step(2, "遍历可用库存", "4 个产品逐个过：团队成人票 20 元，适配朋友结伴；童话森林团体票 40 元，适配朋友结伴；红叶节直通车成人票 40 元，适配成人、库存 3200；玩儿转幽岚山 78 元，描述是一大一小亲子套票，标的客群却是情侣夫妻。",
+             [ev("raw", f"{A}[0].applicable_tourist_group_name", "朋友结伴"), ev("raw", f"{A}[1].ticket_name", "团体票"),
+              ev("raw", f"{A}[2].applicable_tourist_group_name", "成人"), ev("raw", f"{A}[2].ticket_stock", "3200"),
+              ev("raw", f"{A}[3].product_desc", "童话森林门票2张（限一大一小亲子使用）")]),
+        step(3, "排除项归因", "客群不符一票否决 3 个：团队成人票、童话森林团体票（团队 / 团体票，1 人出行不适用）、玩儿转幽岚山（亲子双人套票，1 人用不上）。没有已购订单，不涉及重复消费；没有售罄。",
+             [rule("REC-一票否决", "重复消费、客群不符、库存 = 0、年龄超限，占一条就不推"), ev("raw", f"{A}[3].applicable_tourist_group_name", "情侣夫妻")]),
+        step(4, "确定推荐项（四维评分）", "只剩红叶节直通车成人票：客群 40×1.0（40）+ 痛点 30×0.7（21，红叶节命中山水风光，未命中主题游乐）+ 库存 15×1.0（15）+ 价格 15×0.7（10.5，价格敏感度高、40 元不是最低价）= 86.5，唯一推荐。",
+             [ev("raw", f"{A}[2].ticket_price", "40.0"), rule("REC-四维评分", "客群 40 + 痛点 30 + 库存 15 + 价格 15")]),
+        step(5, "构思话术", f"价格锚点取列表价 40 元；入园方式、售票时间、退改只取产品描述原文；描述没写「直通车」含交通，不承诺接驳；结尾一句行动召唤，共 {pitch_n(pitch)} 字。",
+             [ev("raw", f"{A}[2].product_desc", "无需换票，凭购票二维码及本人身份证"), ev("raw", f"{A}[2].product_desc", "未消费随时可退，下单后不支持改期"),
+              rule("REC-话术", "价格锚点与列表一致；权益只来自描述；禁绝对化、禁虚构稀缺；80~150 字，结尾行动召唤")])],
+        "summary": "游客44岁独自出行、价格敏感度高、兴趣含山水风光。遍历4个产品：团队成人票和童话森林团体票是团队票，玩儿转幽岚山是一大一小亲子套票，都按客群不符一票否决；只剩红叶节直通车成人票，适配成人、库存3200，四维评分86.5，唯一推荐。话术价格取列表价40元，规则只引产品描述，不承诺接驳，结尾行动召唤。"}
+    x["output"] = {
+        "no_recommend": False,
+        "recommend": {"product_id": 289464, "ticket_id": 1137004, "title": "坡峰岭红叶节 · 直通车成人票", "price": 40.0, "qty": 1},
+        "product_checks": [
+            {"product_id": 218719, "ticket_id": 1405830, "verdict": "不推", "reason_code": "客群不符", "reason": "团队成人票，适配朋友结伴；本单 1 人独自出行"},
+            {"product_id": 266357, "ticket_id": 988595, "verdict": "不推", "reason_code": "客群不符", "reason": "团体票，适配朋友结伴；1 人出行不适用"},
+            {"product_id": 289464, "ticket_id": 1137004, "verdict": "推", "reason_code": "推荐", "reason": "适配成人，红叶节对口山水风光，库存 3200"},
+            {"product_id": 366389, "ticket_id": 4257008, "verdict": "不推", "reason_code": "客群不符", "reason": "一大一小亲子套票（标为情侣夫妻），1 人用不上"}],
+        "scores": [{"product_id": 289464, "crowd": 40, "pain": 21, "stock": 15, "price": 10.5, "total": 86.5, "note": "唯一通过一票否决的产品"}],
+        "pitch": pitch, "pitch_char_count": pitch_n(pitch)}
+    x["meta"] = meta("REC", "5a97da24f924f00a642e32fb0b5e3c4e|1", x["raw"]["request_id"], "真实", 0.85, "中", ["独自出行", "多数客群不符"],
+                     notes="raw 取自客户语料；客户语料没有已购订单，purchased_orders 不出现。玩儿转幽岚山的产品名、票名、描述三者不一致，已按描述判定。")
+    return finish(x, [{"rule": "唯一推荐，且在列表内、库存 > 0", "pass": True}, {"rule": "每个产品一行结论 + 归因，至少排除 2 个", "pass": True},
+                      {"rule": "价格锚点与列表一致、权益只来自描述", "pass": True}, {"rule": "话术 80~150 字，结尾行动召唤", "pass": True,
+                                                                         "note": f"{pitch_n(pitch)} 字"}])
+
+
+def rec_demo():
+    """产品文档示例：6 个可选产品里只推 P102 亲子研学套票。"""
+    x = base("REC", "recl_demo_V90010101_P102_v1")
+    prod = lambda pid, name, price, stock, desc, fee, grp: {"product_id": pid, "product_name": name, "product_desc": desc, "ticket_id": None,  # noqa: E731
+                                                           "ticket_name": None, "ticket_price": price, "ticket_stock": stock,
+                                                           "applicable_tourist_group_name": grp, "fee_include": fee}
+    x["raw"] = {
+        "request_id": "rec_demo_V90010101", "request_time": None, "trigger_event": "已购",
+        "scenic": {"scenic_id": "PFTSCB01001668", "scenic_name": "故宫博物院", "scenic_province": "北京市", "scenic_city": "北京市"},
+        "user_profile": {**rec_profile(visitor_id="V90010101", visitor_sex="女", visitor_age=33, visitor_age_group="31-40", visitor_province="广东省",
+                                       visitor_city="深圳市", visitor_city_tier="一线", visitor_group_code="G01", visitor_group_name="亲子家庭",
+                                       companion_desc="2大1小", companion_adult_num=2, companion_child_num=1, companion_elder_num=0, companion_child_age=[7],
+                                       price_sensitivity="低", member_level="V3", prefer_sales_channel="小程序", prefer_pre_booking_habit="提前1-3天",
+                                       prefer_scenic_type_top3=["人文景观", "博物馆", "自然风光"], interest_tags_top3=["亲子研学", "手工体验"]),
+                         "income_level": "高", "customer_value_tier": "高价值"},
+        "available_products": [
+            prod("P101", "故宫博物院成人大门票", 60, 4200, "仅含基础入园", "首道门票", "全客群"),
+            prod("P102", "亲子研学套票（含手工体验+儿童讲解）", 150, 86, "专为6-12岁儿童设计，含2小时导师带领的手工制作", "门票+儿童讲解+手工材料", "亲子家庭"),
+            prod("P103", "全景深度游联票", 100, 3100, "含所有展馆，无讲解", "全馆通票", "成人"),
+            prod("P104", "夕阳红长者优惠票", 30, 900, "限60岁以上，需持身份证", "首道门票", "银发游"),
+            prod("P105", "夜场灯光秀专场票", 180, 12, "19:30入场，含灯光秀观演位", "夜场入场+观演", "情侣/朋友"),
+            prod("P106", "电子讲解器租赁", 20, 0, "押金100元，需归还", "讲解器1台", "全客群")],
+        "purchased_orders": [{"order_id": "DD20261126000101", "product_id": "P101", "product_name": "故宫博物院成人大门票", "ticket_qty": 2,
+                              "paid_amount": 120, "visit_date": "2026-12-05", "order_status": "已支付"}]}
+    A = "available_products"
+    pitch = ("带 7 岁孩子逛故宫，最怕他看两眼就喊无聊，家长还得硬着头皮当讲解员。亲子研学套票含门票、专属儿童讲解和 2 小时导师带做的手工，"
+             "把历史变成能动手的体验，孩子坐得住，家长也能歇口气。加购价 150 元，点击加入行程，让这趟故宫变成孩子的研学课。")
+    x["reasoning"] = {"steps": [
+        step(1, "分析用户画像", "深圳 33 岁妈妈带 7 岁孩子（2 大 1 小），兴趣亲子研学 + 手工体验，价格敏感度低、会员 V3、高价值。痛点不是钱，而是古建看不懂、家长自己讲太累、孩子逛半小时就想走。",
+             [ev("raw", "user_profile.companion_desc", "2大1小"), ev("raw", "user_profile.companion_child_age[0]", "7"),
+              ev("raw", "user_profile.interest_tags_top3[1]", "手工体验"), ev("raw", "user_profile.price_sensitivity", "低")]),
+        step(2, "遍历可用库存", "P101 已购 2 张；P102 限 6-12 岁（7 岁命中），费用含门票 + 儿童讲解 + 手工材料，两个兴趣标签双命中；P103 适配成人、无讲解；P104 适配银发游；P105 适配情侣 / 朋友且 19:30 入场；P106 库存 0。",
+             [ev("raw", "purchased_orders[0].product_id", "P101"), ev("raw", f"{A}[1].product_desc", "专为6-12岁儿童设计"),
+              ev("raw", f"{A}[1].fee_include", "门票+儿童讲解+手工材料"), ev("raw", f"{A}[2].product_desc", "无讲解"), ev("raw", f"{A}[5].ticket_stock", "0")]),
+        step(3, "排除项归因", "重复消费：P101。客群不符：P103（成人）、P104（银发游）、P105（情侣 / 朋友）。售罄：P106。",
+             [rule("REC-一票否决", "重复消费、客群不符、库存 = 0、年龄超限，占一条就不推"), ev("raw", f"{A}[3].applicable_tourist_group_name", "银发游"),
+              ev("raw", f"{A}[4].applicable_tourist_group_name", "情侣/朋友")]),
+        step(4, "确定推荐项（四维评分）", "P102 = 客群 40×1.0（40）+ 痛点 30×1.0（30）+ 库存 15×0.7（10.5，余 86）+ 价格 15×1.0（15）= 95.5；次优 P103 = 24 + 15 + 15 + 15 = 69，差距 26.5 分，不构成接近，正常。",
+             [ev("raw", f"{A}[1].ticket_stock", "86"), rule("REC-四维评分", "客群 40 + 痛点 30 + 库存 15 + 价格 15")]),
+        step(5, "构思话术", f"价格锚点取列表价 150 元；权益只用说明（2 小时导师带领的手工制作）与费用包含（门票 + 儿童讲解 + 手工材料）；痛点点孩子觉得枯燥、家长讲解累；结尾行动召唤，共 {pitch_n(pitch)} 字。",
+             [ev("raw", f"{A}[1].ticket_price", "150"), ev("raw", f"{A}[1].product_desc", "含2小时导师带领的手工制作"),
+              rule("REC-话术", "价格锚点与列表一致；权益只来自描述；禁绝对化、禁虚构稀缺；80~150 字，结尾行动召唤")])],
+        "summary": "深圳妈妈带7岁孩子，价格不敏感，痛点是孩子看不懂古建、家长讲解累。遍历6个产品：P101已购重复消费，P103、P104、P105客群不符，P106售罄；P102限6到12岁、含儿童讲解和手工，两个兴趣标签双命中，四维评分95.5，比次优高26.5分，唯一推荐。话术取列表价150元，权益只引说明和费用包含，结尾行动召唤。"}
+    ck = lambda pid, v, code, why: {"product_id": pid, "ticket_id": None, "verdict": v, "reason_code": code, "reason": why}  # noqa: E731
+    x["output"] = {
+        "no_recommend": False,
+        "recommend": {"product_id": "P102", "ticket_id": None, "title": "亲子研学套票（含手工体验+儿童讲解）", "price": 150, "qty": 1},
+        "product_checks": [ck("P101", "不推", "重复消费", "已购 2 张"), ck("P102", "推", "推荐", "限 6-12 岁（7 岁命中），含儿童讲解 + 手工，兴趣双命中"),
+                           ck("P103", "不推", "客群不符", "适配成人，说明写明无讲解，家长讲解负担未解"), ck("P104", "不推", "客群不符", "适配银发游，同行无长者"),
+                           ck("P105", "不推", "客群不符", "适配情侣 / 朋友，且 19:30 入场与白天行程冲突"), ck("P106", "不推", "售罄", "库存 = 0")],
+        "scores": [{"product_id": "P102", "crowd": 40, "pain": 30, "stock": 10.5, "price": 15, "total": 95.5},
+                   {"product_id": "P103", "crowd": 24, "pain": 15, "stock": 15, "price": 15, "total": 69, "note": "次优对照（已按客群不符排除），差距 26.5 分，不构成接近"}],
+        "pitch": pitch, "pitch_char_count": pitch_n(pitch)}
+    x["meta"] = meta("REC", "rec_demo_V90010101|1", x["raw"]["request_id"], "构造", 0.9, "中", ["产品文档示例", "已购去重", "售罄"],
+                     notes="照产品文档《AI 模型标注用例 v2.0》REC 示例整理；request_id 为构造值。fee_include、income_level、customer_value_tier、purchased_orders 是示例里有、客户语料暂无的字段，英文名暂定。")
+    return finish(x, [{"rule": "唯一推荐，且在列表内、库存 > 0", "pass": True}, {"rule": "每个产品一行结论 + 归因，至少排除 2 个", "pass": True},
+                      {"rule": "价格锚点与列表一致、权益只来自描述", "pass": True}, {"rule": "话术 80~150 字，结尾行动召唤", "pass": True,
+                                                                         "note": f"{pitch_n(pitch)} 字"}])
+
+
+# ================================================================ PRI 票务动态定价
+def pri_demo():
+    """产品文档示例：强需求叠加库存过线，票价 120 → 168 元。"""
+    x = base("PRI", "pril_demo_P101_2026-12-26_v1")
+    x["raw"] = {
+        "pricing_task_id": "pri_demo_P101_2026-12-26", "snapshot_time": "2026-12-21 23:59:59",
+        "product": {"ticket_id": "P101", "ticket_name": "故宫博物院成人大门票", "scenic_id": "PFTSCB01001668", "scenic_name": "故宫博物院",
+                    "province": "北京市", "city": "北京市", "is_indoor": "否"},
+        "target_date": "2026-12-26", "weekday": "周六",
+        "booking_data": {"today_count": 800, "last_day_count": 3500, "total_stock_qty": 5000, "last_stock_qty": 700, "last_3_day_count": 742,
+                         "last_7_day_count": 612, "yoy_last_3_day_count": 0.38, "last_7_day_refund_count": 96, "online_reserved_t7": 2180,
+                         "online_reserved_t3": 3260},
+        "current_day_booking_count": 4800,
+        "forecast": {"model_name": "客流预测 v2.3", "predict_time": "2026-12-21 02:00:00", "p90_upper": 5350},
+        "region_feature": {"is_holiday": "是", "holiday_name": "元旦假期前连休", "business_season": "冬季平季", "cold_or_summer_vacation": "寒假前",
+                           "tmp_info": "晴朗", "min_tmp": -3, "max_tmp": 8, "actity_name": "故宫冬季文物特展"},
+        "supply": {"max_capacity": 5000, "competitor_avg_price": 150, "channel_prices": {"官网": 120, "OTA-A": 118, "线下窗口": 120}},
+        "pricing_rules": {"cur_price": 120, "max_guaranteed_price": 200, "min_guaranteed_price": 80, "premium_coef": 1.4, "discount_coef": 0.7,
+                          "max_change_ratio": 0.5, "min_interval_hours": 24, "last_adjust_time": "2026-12-16 10:00:00"}}
+    B, R = "booking_data", "pricing_rules"
+    x["reasoning"] = {"steps": [
+        step(1, "读取外部时空特征", "是否节假日 = 是（元旦假期前连休），业务季节冬季平季，寒假前，天气晴朗（-3~8℃），并有故宫冬季文物特展加持 → 强需求场景，需求侧不会因为冬季而走弱。",
+             [ev("raw", "region_feature.holiday_name", "元旦假期前连休"), ev("raw", "region_feature.tmp_info", "晴朗"),
+              ev("raw", "region_feature.actity_name", "故宫冬季文物特展")]),
+        step(2, "评估预订数据与预测客流", "已售 = 昨日累计 3500 + 今日实时 800 = 4300；库存水位 4300 / 5000 = 86.00%。一致性校验：5000 − 4300 = 700，与剩余库存 700 一致，偏差 0.0%（≤5%）。预测客流 4800，p90 上界 5350，日最大承载 5000；近 3 日日均 742 > 近 7 日日均 612，同比 +0.38，需求在爬坡。",
+             [ev("raw", f"{B}.last_day_count", "3500"), ev("raw", f"{B}.today_count", "800"), ev("raw", f"{B}.last_stock_qty", "700"),
+              ev("raw", "current_day_booking_count", "4800"), ev("raw", "supply.max_capacity", "5000"), ev("raw", f"{B}.last_3_day_count", "742")]),
+        step(3, "确定定价策略（决策树）", "T1：预测 4800 ≤ 承载 5000 → 不命中。T2：水位 86.00% > 80%，且是否节假日 = 是 → 命中 T2，停止比对；虽然也落在 T3 的 60~80% 表述附近，命中即停，不叠加。",
+             [rule("PRI-决策树 T2", "库存水位 > 80% 且是否节假日 = 是 → 按溢价系数上调"), rule("PRI-决策树", "自上而下，命中即停"),
+              ev("raw", "region_feature.is_holiday", "是")]),
+        step(4, "套用定价公式", "计算价 = 向下取整(120 × 1.4) = 168。间隔 134 小时 ≥ 24 小时，幅度上限保持 0.5，允许上限 = 向下取整(120 × 1.5) = 180，取较小值 168；再按保底 80、最高限价 200 夹紧，仍为 168。",
+             [ev("raw", f"{R}.cur_price", "120"), ev("raw", f"{R}.premium_coef", "1.4"), ev("raw", f"{R}.max_change_ratio", "0.5"),
+              ev("raw", f"{R}.last_adjust_time", "2026-12-16 10:00:00"), rule("PRI-计算", "先算价（溢价向下取整）→ 再夹紧 → 最后限幅")]),
+        step(5, "合规性自检，确定最终建议", "C1 168 ≤ 200（余量 32 元）；C2 168 ≥ 80（高出 88 元）；C3 |168 − 120| / 120 = 40.0% ≤ 50%；C4 134 小时 ≥ 24 小时。将票价由 120 元上调至 168 元，涨幅 40%，未触及任何上限。",
+             [ev("raw", f"{R}.max_guaranteed_price", "200"), ev("raw", f"{R}.min_guaranteed_price", "80"), ev("raw", f"{R}.min_interval_hours", "24"),
+              rule("PRI-输出", "合规自检要写数值，只写已合规不算")])],
+        "summary": "元旦假期前连休叠加晴朗天气与冬季特展，预测客流4800人逼近承载量5000；已售3500加800共4300，与剩余库存700自洽，库存水位86%突破80%警戒线，命中决策树T2后停止比对。按溢价系数1.4计算并向下取整得168元，涨幅40%，未超200元最高限价、未破80元保底，调价间隔134小时满足要求，建议上调。"}
+    x["output"] = {
+        "action": "上调", "rule_id": "T2", "current_price": 120, "suggest_price": 168, "change_ratio": 0.4, "confidence": 0.9,
+        "calc": ["已售 = 3500 + 800 = 4300；水位 = 4300 / 5000 = 86.00%", "计算价 = floor(120 × 1.4) = 168",
+                 "间隔 = 2026-12-21 23:59:59 − 2026-12-16 10:00:00 = 134 小时 ≥ 24 → 幅度上限 0.5，允许上限 floor(120 × 1.5) = 180 → min(168, 180) = 168",
+                 "夹紧 max(80, min(200, 168)) = 168"],
+        "checks": [{"id": "D1", "rule": "数据一致性：总库存 − 已售 = 剩余库存，偏差 ≤ 5%", "value": "5000 − 4300 = 700，剩余 700，偏差 0.0%", "pass": True},
+                   {"id": "C1", "rule": "建议价 ≤ 最高限价", "value": "168 ≤ 200，余量 32 元", "pass": True},
+                   {"id": "C2", "rule": "建议价 ≥ 最低保底价", "value": "168 ≥ 80，高出 88 元", "pass": True},
+                   {"id": "C3", "rule": "调价幅度 ≤ 幅度上限", "value": "|168 − 120| / 120 = 40.0% ≤ 50%", "pass": True},
+                   {"id": "C4", "rule": "距上次调价 ≥ 最小间隔", "value": "134 小时 ≥ 24 小时", "pass": True}],
+        "reason": "元旦假期前连休叠加晴朗天气与冬季特展，预测客流 4800 人逼近承载量 5000；库存水位 86.00% 突破 80% 警戒线，已售 4300 = 3500 + 800 与剩余库存 700 完全自洽 → 命中 T2。按溢价系数 1.4 计算 120 × 1.4 = 168 元，涨幅 40%，未超 200 元最高限价、未破 80 元保底价，调价间隔 134 小时满足要求。"}
+    x["meta"] = meta("PRI", "pri_demo_P101_2026-12-26|1", x["raw"]["pricing_task_id"], "构造", 0.9, "中", ["产品文档示例", "命中即停"],
+                     notes="照产品文档《AI 模型标注用例 v2.0》PRI 示例整理；pricing_task_id 为构造值。today_count、online_reserved_t7/t3、forecast、supply、snapshot_time 及 pricing_rules 里除 cur_price / max_guaranteed_price 外的字段是示例里有、客户语料暂无的字段，英文名暂定。决策树只写了示例里出现的 T1、T2，完整规则待产品补充。")
+    return finish(x, [{"rule": "建议价为整数元，不给区间", "pass": True}, {"rule": "合规自检 C1~C4 写数值", "pass": True},
+                      {"rule": "不用事后真值（实际入园 / 实际销量）", "pass": True}])
+
+
+def pri_corpus():
+    """客户语料：当前价、限价都是 0，气温上下限颠倒 → 口径缺失，停标上报。"""
+    x = base("PRI", "pril_dp_2026-10-05_433572_5027984_v1")
+    x["raw"] = {
+        "pricing_task_id": "dp_2026-10-05_433572_5027984",
+        "product": {"ticket_id": 5027984, "ticket_name": "【直播】双人票", "scenic_id": "PFTSCD01020009", "scenic_name": "锦州世博园", "province": "辽宁省",
+                    "city": "锦州市"},
+        "target_date": "2026-10-05", "weekday": "周一",
+        "booking_data": {"last_day_count": 10, "total_stock_qty": 25, "last_stock_qty": 9, "last_3_day_count": 52.67, "last_7_day_count": 40.0,
+                         "yoy_last_3_day_count": 0.0, "last_7_day_refund_count": 0},
+        "current_day_booking_count": 0,
+        "region_feature": {"is_holiday": "是", "holiday_name": "国庆节", "business_season": "十一黄金周", "cold_or_summer_vacation": "无", "tmp_info": "阴",
+                           "min_tmp": 19, "max_tmp": 6, "actity_name": ""},
+        "pricing_rules": {"cur_price": 0.0, "max_guaranteed_price": 0.0}}
+    B, R = "booking_data", "pricing_rules"
+    x["reasoning"] = {"steps": [
+        step(1, "读取外部时空特征", "国庆节、十一黄金周，天气阴；但最低气温 19、最高气温 6，上下限颠倒，气温字段口径存疑；无节庆活动。节假日信号偏强需求。",
+             [ev("raw", "region_feature.holiday_name", "国庆节"), ev("raw", "region_feature.min_tmp", "19"), ev("raw", "region_feature.max_tmp", "6")]),
+        step(2, "评估预订数据与预测客流", "总库存 25、剩余 9，已售应为 16；但昨日累计 10、今日实时预订量没有给出，无法核对 25 − 已售 = 剩余（10 对 16，差 6 张，偏差 24%，超过 5%）。预测客流为 0，与黄金周节假日矛盾。近 3 日日均 52.67 也大于总库存 25，口径对不上。",
+             [ev("raw", f"{B}.total_stock_qty", "25"), ev("raw", f"{B}.last_stock_qty", "9"), ev("raw", f"{B}.last_day_count", "10"),
+              ev("raw", "current_day_booking_count", "0"), ev("raw", f"{B}.last_3_day_count", "52.67")]),
+        step(3, "确定定价策略（决策树）", "当前执行价 0.0、最高限价 0.0，缺最低保底价、溢价 / 折扣系数、幅度上限和上次调价时间，决策树每一支都需要这些口径，无法进入比对。",
+             [ev("raw", f"{R}.cur_price", "0.0"), ev("raw", f"{R}.max_guaranteed_price", "0.0"), rule("PRI-第一原则", "口径先于规则")]),
+        step(4, "排除自行补算", "不能拿展示价或竞品价代替当前执行价，也不能自己定系数往下算；数据不一致时不调价。",
+             [rule("PRI-第一原则", "规则没定义就停标，上报等补充规则，不许自己定一个算法往下算"),
+              rule("PRI-第一原则", "当前执行价优先当日执行票价，缺失回落展示价；同一批不得混用两种口径")]),
+        step(5, "停标上报", "停标上报：当前执行价与最高限价为 0、缺保底价和系数、库存一致性偏差 24%、气温上下限颠倒、预测客流为 0，交数据侧补齐后再标。",
+             [rule("PRI-输出", "原因必须引用具体数字，不能写感觉偏低")])],
+        "summary": "国庆黄金周本是强需求信号，但当前执行价和最高限价都是0，缺保底价、溢价与折扣系数、幅度上限和上次调价时间；库存25、剩余9应售16，昨日累计只有10，偏差24%超过5%；预测客流为0、气温上下限颠倒。口径先于规则，不能自行补算，停标上报交数据侧补齐。"}
+    x["output"] = {
+        "action": "停标上报", "rule_id": None, "current_price": 0.0, "suggest_price": None, "change_ratio": None, "confidence": 0.95,
+        "checks": [{"id": "D1", "rule": "数据一致性：总库存 − 已售 = 剩余库存，偏差 ≤ 5%", "value": "25 − 10 = 15，剩余 9，差 6 张，偏差 24%", "pass": False},
+                   {"id": "D2", "rule": "当前执行价 > 0", "value": "cur_price = 0.0", "pass": False},
+                   {"id": "D3", "rule": "最高气温 ≥ 最低气温", "value": "max_tmp 6 < min_tmp 19", "pass": False}],
+        "missing": ["当前执行价（cur_price = 0.0）及展示价", "最高限价（max_guaranteed_price = 0.0）", "最低保底价", "溢价系数 / 折扣系数", "调价幅度上限",
+                    "最小调价间隔与上次调价时间", "今日实时预订量（无法核对已售）"],
+        "reason": "当前执行价 0.0 元、最高限价 0.0 元，缺保底价与系数；总库存 25、剩余 9、昨日累计 10，一致性偏差 24% > 5%；预测客流 0、气温 19℃ / 6℃ 上下限颠倒。口径缺失，按第一原则停标上报。"}
+    x["meta"] = meta("PRI", "dp_2026-10-05_433572_5027984|1", x["raw"]["pricing_task_id"], "真实", 0.95, "难", ["口径缺失", "停标上报"],
+                     notes="raw 取自客户语料，原样保留（含 0 值和颠倒的气温）。")
+    return finish(x, [{"rule": "口径缺失时停标上报，不自行定算法", "pass": True}, {"rule": "原因引用具体数字", "pass": True}])
+
+
 # ================================================================ 景点图像识别：走一遍真实流程（模型输出 → 规则检查 → 四张表 → 完整结构 → 标准 JSON → 微调样本）
 PIPE_FILE = OUT / "景点图像识别_思维链样例.json"
 CLOSEUP_CASE = "局部特写 → 照样选中来源（引导标注）"
@@ -520,18 +862,19 @@ def img_pipeline(samples):
 
 
 def main():
-    samples = [img_match(), img_closeup(), cs_card(), cs_image_voice(), ge_audio(), sen_text(), sen_image(), nar_text()]
+    samples = [img_match(), img_closeup(), cs_card(), cs_image_voice(), ge_audio(), nar_text(), sen_show(), sen_rating(), sen_review(), sen_text(),
+               sen_image(), rec_corpus(), rec_demo(), pri_demo(), pri_corpus()]
     bad = {x["sample_id"]: S.validate(x) for x in samples}
     bad = {k: v for k, v in bad.items() if v}
     if bad:
         for k, v in bad.items():
             print(k, *v, sep="\n  ")
         raise SystemExit(1)
-    (OUT / "标准JSON_五个数据集.json").write_text(json.dumps(samples, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    with open(OUT / "标准JSON_五个数据集_微调样本.jsonl", "w", encoding="utf-8") as f:
+    (OUT / "标准JSON_七个数据集.json").write_text(json.dumps(samples, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with open(OUT / "标准JSON_七个数据集_微调样本.jsonl", "w", encoding="utf-8") as f:
         for x in samples:
             f.write(json.dumps(S.to_sft(x, "think"), ensure_ascii=False) + "\n")
-    with open(OUT / "标准JSON_五个数据集_微调样本_swift.jsonl", "w", encoding="utf-8") as f:
+    with open(OUT / "标准JSON_七个数据集_微调样本_swift.jsonl", "w", encoding="utf-8") as f:
         for x in samples:
             f.write(json.dumps(S.to_swift(x, "think"), ensure_ascii=False) + "\n")
     img_pipeline(samples)

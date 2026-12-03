@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from workbench.services.labeling import standard  # noqa: E402
 from workbench.services.synth import cs_synth  # noqa: E402
 
-EXAMPLES = json.loads((ROOT / "docs" / "样例" / "标准JSON_五个数据集.json").read_text(encoding="utf-8"))
+EXAMPLES = json.loads((ROOT / "docs" / "样例" / "标准JSON_七个数据集.json").read_text(encoding="utf-8"))
 BY_ID = {x["sample_id"]: x for x in EXAMPLES}
 
 
@@ -150,3 +150,56 @@ def test_settled_task_conventions():
     assert broken("csl_cs_20260815_000231_v1", lambda y: y["output"]["intents"][0]["slots"].update(need_type="能不能进"))
     assert standard.ge_expected_score({"fact_accuracy": {"value": "正确", "errors": []}, "logic": {"value": "连贯"},
                                        "compliance": {"value": "违规"}}) == 1
+
+
+def test_rec_rules():
+    """REC：唯一推荐、逐个产品留痕、价格锚点与列表一致、话术 80~150 字且不用绝对化用语。"""
+    for sid in ("recl_5a97da24f924f00a642e32fb0b5e3c4e_v1", "recl_demo_V90010101_P102_v1"):
+        assert standard.validate(BY_ID[sid]) == []
+    def probs(**mut):
+        x = copy.deepcopy(BY_ID["recl_demo_V90010101_P102_v1"])
+        for f in mut.values():
+            f(x["output"])
+        return " | ".join(standard.validate(x))
+    assert "价格锚点 120" in probs(a=lambda o: o["recommend"].update(price=120))
+    assert "只能推 1 个" in probs(a=lambda o: o["product_checks"][3].update(verdict="推", reason_code="推荐"))
+    assert "漏了产品 P106" in probs(a=lambda o: o["product_checks"].pop())
+    p = probs(a=lambda o: o.update(pitch=o["pitch"] + "全网最低价，仅剩最后3张！"))
+    assert "绝对化" in p and "pitch_char_count" in p
+    assert "推荐品不是评分最高的" in probs(a=lambda o: o["scores"][1].update(crowd=40, pain=30, stock=15, price=15, total=100))
+
+def test_pri_rules():
+    """PRI：建议价整数、在保底 ~ 封顶之间、调幅不超限、action 与涨跌一致、C1~C4 写数值；停标上报要列缺失口径。"""
+    x = copy.deepcopy(BY_ID["pril_demo_P101_2026-12-26_v1"])
+    x["output"].update(suggest_price=210, change_ratio=0.75, action="下调")
+    x["output"]["checks"][1]["value"] = "已合规"
+    probs = " | ".join(standard.validate(x))
+    for frag in ("超出保底 80 ~ 封顶 200", "超过限幅 50%", "action 应为「上调」", "C1 要写数值"):
+        assert frag in probs, frag
+    y = copy.deepcopy(BY_ID["pril_dp_2026-10-05_433572_5027984_v1"])
+    assert standard.validate(y) == []
+    y["output"]["missing"] = []
+    y["output"]["suggest_price"] = 100
+    probs = " | ".join(standard.validate(y))
+    assert "停标上报时 suggest_price" in probs and "missing" in probs
+
+
+def test_field_guide():
+    """字段手册：每个样例字段都有说明；每条非规则证据都画得出连线；七个数据集都有样例。"""
+    from workbench.services.labeling import field_guide
+    d = field_guide.build()
+    assert [t["task"] for t in d["tasks"]] == field_guide.TASK_ORDER and set(field_guide.TASK_ORDER) == set(standard.TASK_NAME)
+    assert all(t["samples"] for t in d["tasks"])
+    assert field_guide.undocumented() == []
+    for sid, x in d["samples"].items():
+        assert sid in field_guide.TITLES, sid
+        ls = d["links"][sid]
+        ev = [(s, e) for s, st in enumerate(x["reasoning"]["steps"]) for e, v in enumerate(st["evidence"]) if v["type"] != "rule"]
+        froms = {l["from"] for l in ls}
+        for s, e in ev:
+            assert f"reasoning.steps[{s}].evidence[{e}]" in froms, (sid, s, e)
+        for l in ls:
+            assert l["kind"] in d["link_kinds"]
+            for end in (l["from"], l["to"]):
+                assert standard.get_path(x, end, None) is not None or end.startswith("raw."), (sid, end)
+    assert field_guide.image_file("qiniandian.jpg") and field_guide.image_file("../config.yaml") is None

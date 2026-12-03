@@ -1,4 +1,4 @@
-"""AI 标注输出标准 ai-label/2.0：多模态思维链（Multimodal CoT），五个数据集一个结构。
+"""AI 标注输出标准 ai-label/2.0：多模态思维链（Multimodal CoT），七个数据集一个结构。
 
 按「三层数据模型」组织，原始数据保持真实结构，思维链统一一套体系：
 
@@ -32,9 +32,24 @@ from workbench.config import ROOT
 SCHEMA_VERSION = "ai-label/2.0"
 SCHEMA_FILE = ROOT / "docs" / "schema" / "ai_label.schema.json"
 STAGES = ["观察", "提取", "对照", "排除", "结论"]
-TASK_NAME = {"IMG": "景点图像识别", "CS": "智能客服对话", "GE": "讲解内容评价", "SEN": "游客反馈情感分析", "NAR": "智能叙事与个性化讲解"}
-DATASET = {"IMG": "img_label", "CS": "cs_label", "GE": "ge_label", "SEN": "sen_label", "NAR": "nar_label"}
-RAW_ID = {"IMG": "record_id", "CS": "session_id", "GE": "eval_task_id", "SEN": "review_id", "NAR": "request_id"}
+TASK_NAME = {"IMG": "景点图像识别", "CS": "智能客服对话", "GE": "讲解内容评价", "SEN": "游客反馈情感分析", "NAR": "智能叙事与个性化讲解",
+             "REC": "票务产品组合推荐", "PRI": "票务产品动态定价"}
+DATASET = {"IMG": "img_label", "CS": "cs_label", "GE": "ge_label", "SEN": "sen_label", "NAR": "nar_label", "REC": "rec_label", "PRI": "pri_label"}
+RAW_ID = {"IMG": "record_id", "CS": "session_id", "GE": "eval_task_id", "SEN": "review_id", "NAR": "request_id", "REC": "request_id",
+          "PRI": "pricing_task_id"}
+# 每个任务的 5 步在固定阶段（观察 → 提取 → 对照 → 排除 → 结论）下的业务含义（产品文档《AI 模型标注用例》的步骤）
+STAGE_HINT = {
+    "IMG": ["看图：主体、结构、文字", "提取可验证视觉特征", "与 3 个候选逐个对照", "逐个点名排除另 2 个", "选中并写出景区"],
+    "CS": ["感知图片 / 语音 / 卡片", "对齐指代、拆诉求", "对照知识与订单", "排除无依据回复", "意图、槽位、回复"],
+    "GE": ["听转写、看置信度", "抽取事实陈述", "与知识库属性对照", "排除 ASR 错字与盲区", "三维评价与评分"],
+    "SEN": ["看图与文字", "抽取实体与评价点", "对照码表归一", "排除无依据情感", "极性与条目"],
+    "NAR": ["读画像", "推风格", "选知识库内容", "排除无依据内容", "成稿与字数"],
+    "REC": ["分析用户画像", "遍历可用库存", "排除项归因（一票否决）", "四维评分定唯一推荐", "构思话术"],
+    "PRI": ["读取外部时空特征", "评估预订与预测客流（一致性校验）", "决策树命中即停", "套用公式：取整、夹紧、限幅", "合规自检 C1~C4，给出建议"],
+}
+REC_VETO = {"重复消费", "客群不符", "售罄", "年龄不符"}
+REC_PITCH = (80, 150)
+ABSOLUTE_RE = re.compile(r"最便宜|最低价|全网最|第一|史上|仅剩|最后\d*张|马上售罄|错过再等")
 
 MEDIA_TYPES = ["image", "video", "audio", "card"]
 MODALITY_ORDER = MEDIA_TYPES + ["text"]
@@ -75,6 +90,8 @@ SFT_SYSTEM_TASK = {
     "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；判错的点按严重度（高 / 中 / 低）记，评分按口径：5 无问题、4 只有低级、3 有中级、2 有 1 处高级、1 有 ≥2 处高级或违规；评语固定三段。",
     "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；实体按通用实体标签表（8 大类 / 29 子类）归一，一个实体的一个评价点一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
     "NAR": "任务：个性化讲解。风格由画像推出（出游客群优先），只用知识库里的内容，宁可讲得薄、不可讲得假；不超过字数上限。",
+    "REC": "任务：票务组合推荐。先读画像，再逐个遍历可售产品：重复消费、客群不符、库存为 0、年龄不符一票否决，其余按客群 40 + 痛点 30 + 库存 15 + 价格 15 打分，只推 1 个；全部不合适就不推。话术 80~150 字，价格与列表一致，权益只取产品描述，不用绝对化用语、不虚构稀缺，结尾一句行动召唤。",
+    "PRI": "任务：票务动态定价。先读时空特征，再核对预订数据（剩余库存 = 总库存 − 已售，差异 ≤5%）；按决策树自上而下命中即停；建议价 = 当前价 × 系数，向下取整为整数元，夹在保底价与封顶价之间，单次涨跌不超过限幅；C1~C4 合规自检逐条写数值。口径缺失或规则没定义时停标上报，不自行定算法。",
 }
 
 
@@ -306,7 +323,106 @@ def validate(std):
             problems.append(f"GE 评分应为 {exp}（按严重度口径），现在是 {out.get('score')}")
         if out.get("refused") and out.get("score") is not None:
             problems.append("GE 拒答时 score 应为 null")
+    if task == "REC":
+        problems += _rec_problems(raw, out)
+    if task == "PRI":
+        problems += _pri_problems(raw, out)
     return problems
+
+
+def _rec_problems(raw, out):
+    ps = []
+    prods = {(str(p.get("product_id")), str(p.get("ticket_id"))): p for p in raw.get("available_products") or []}
+    checks = out.get("product_checks") or []
+    seen = {(str(c.get("product_id")), str(c.get("ticket_id"))) for c in checks}
+    for k in prods:
+        if k not in seen:
+            ps.append(f"REC product_checks 漏了产品 {k[0]} / 票 {k[1]}：要逐个遍历库存")
+    rec = out.get("recommend")
+    picked = [c for c in checks if c.get("verdict") == "推"]
+    if out.get("no_recommend"):
+        if rec is not None or picked:
+            ps.append("REC no_recommend 为 true 时 recommend 应为 null、不能有「推」")
+    else:
+        if not rec:
+            ps.append("REC 没有推荐品：全部不合适时 no_recommend 写 true")
+        elif len(picked) != 1:
+            ps.append(f"REC 只能推 1 个，product_checks 里「推」有 {len(picked)} 个")
+        else:
+            key = (str(rec.get("product_id")), str(rec.get("ticket_id")))
+            p = prods.get(key)
+            if p is None:
+                ps.append(f"REC 推荐品 {key} 不在 available_products 里")
+            else:
+                if (p.get("ticket_stock") or 0) <= 0:
+                    ps.append("REC 推荐品库存为 0")
+                if rec.get("price") != p.get("ticket_price"):
+                    ps.append(f"REC 价格锚点 {rec.get('price')} 与列表价 {p.get('ticket_price')} 不一致")
+                if key != (str(picked[0].get("product_id")), str(picked[0].get("ticket_id"))):
+                    ps.append("REC recommend 与 product_checks 里的「推」不是同一个")
+    for c in checks:
+        if c.get("verdict") == "推" and c.get("reason_code") != "推荐":
+            ps.append(f"REC 产品 {c.get('product_id')} 判「推」，reason_code 应为「推荐」")
+        if c.get("verdict") == "不推" and c.get("reason_code") == "推荐":
+            ps.append(f"REC 产品 {c.get('product_id')} 判「不推」要写排除归因")
+    for sc in out.get("scores") or []:
+        if sc.get("total") != sum(sc.get(k) or 0 for k in ("crowd", "pain", "stock", "price")):
+            ps.append(f"REC 产品 {sc.get('product_id')} 四维分之和不等于 total")
+    if rec and out.get("scores"):
+        best = max(out["scores"], key=lambda x: x.get("total") or 0)
+        if str(best.get("product_id")) != str(rec.get("product_id")):
+            ps.append("REC 推荐品不是评分最高的")
+    pitch = out.get("pitch") or ""
+    n = _chars(pitch)
+    if out.get("pitch_char_count") != n:
+        ps.append(f"REC pitch_char_count 应为 {n}")
+    if not out.get("no_recommend") and not REC_PITCH[0] <= n <= REC_PITCH[1]:
+        ps.append(f"REC 话术 {n} 字，要求 {REC_PITCH[0]}~{REC_PITCH[1]} 字")
+    hit = ABSOLUTE_RE.search(pitch)
+    if hit:
+        ps.append(f"REC 话术出现绝对化 / 虚构稀缺用语「{hit.group(0)}」")
+    if rec and isinstance(rec.get("price"), (int, float)) and f"{rec['price']:g}" not in pitch:
+        ps.append("REC 话术里要写出与列表一致的价格")
+    return ps
+
+
+def _pri_problems(raw, out):
+    ps = []
+    rules = raw.get("pricing_rules") or {}
+    act = out.get("action")
+    if act == "停标上报":
+        if out.get("suggest_price") is not None or out.get("rule_id"):
+            ps.append("PRI 停标上报时 suggest_price、rule_id 应为 null")
+        if not out.get("missing"):
+            ps.append("PRI 停标上报要在 missing 里写缺的口径 / 字段")
+        return ps
+    cur, sug = out.get("current_price"), out.get("suggest_price")
+    if cur != rules.get("cur_price"):
+        ps.append(f"PRI current_price 应等于 raw.pricing_rules.cur_price（{rules.get('cur_price')}）")
+    if not isinstance(sug, int):
+        ps.append("PRI 建议价必须是整数元")
+        return ps
+    lo, hi = rules.get("min_guaranteed_price"), rules.get("max_guaranteed_price")
+    if lo is not None and sug < lo or hi is not None and sug > hi:
+        ps.append(f"PRI 建议价 {sug} 超出保底 {lo} ~ 封顶 {hi}")
+    if cur:
+        ratio = round((sug - cur) / cur, 4)
+        if out.get("change_ratio") is None or abs(out["change_ratio"] - ratio) > 1e-3:
+            ps.append(f"PRI change_ratio 应为 {ratio}")
+        lim = rules.get("max_change_ratio")
+        if lim is not None and abs(ratio) > lim + 1e-9:
+            ps.append(f"PRI 单次调幅 {ratio:.0%} 超过限幅 {lim:.0%}")
+        want = "上调" if sug > cur else "下调" if sug < cur else "维持"
+        if act != want:
+            ps.append(f"PRI action 应为「{want}」")
+    ids = {c.get("id") for c in out.get("checks") or []}
+    for c in ("C1", "C2", "C3", "C4"):
+        if c not in ids:
+            ps.append(f"PRI 合规自检缺 {c}")
+    for c in out.get("checks") or []:
+        if not re.search(r"\d", str(c.get("value") or "")):
+            ps.append(f"PRI 自检 {c.get('id')} 要写数值，只写结论不算")
+    return ps
 
 
 def ge_expected_score(out):

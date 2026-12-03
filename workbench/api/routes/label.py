@@ -5,10 +5,10 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from fastapi import Body, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from workbench.core import llm
 from workbench.config import settings
-from workbench.services.labeling import img_label
+from workbench.services.labeling import field_guide, img_label
 
 from workbench.api.service import Job
 
@@ -42,6 +42,18 @@ def register(app, svc):
                     image_url=img.get("image_url"), result=lb.get("result"), result_type=lb.get("result_type"), consistent=lb.get("is_consistent"),
                     needs_review=bool(q.get("needs_review")), flags=q.get("check_flags") or [], error=it.get("error"),
                     elapsed=(rec.get("source") or {}).get("elapsed_s"), calls=len((it.get("exchange") or {}).get("calls") or []))
+
+    # ---------------- 字段手册（services/labeling/field_guide.py）：七个数据集的标准 JSON 样例、字段解释、字段之间的引用连线
+    @app.get("/api/label/field-guide")
+    def label_field_guide():
+        return field_guide.build()
+
+    @app.get("/api/label/field-guide/img/{name}")
+    def label_field_guide_img(name: str):
+        f = field_guide.image_file(name)
+        if not f:
+            raise HTTPException(404, "没有这张样例图")
+        return FileResponse(f)
 
     @app.get("/api/label/params")
     def label_params():
