@@ -39,7 +39,18 @@ RAW_ID = {"IMG": "record_id", "CS": "session_id", "GE": "eval_task_id", "SEN": "
 MEDIA_TYPES = ["image", "video", "audio", "card"]
 MODALITY_ORDER = MEDIA_TYPES + ["text"]
 MEDIA_NAME = {"image": "图片", "video": "视频", "audio": "音频", "card": "卡片"}
-BBOX_SCALE = 1000  # bbox：按图片宽高归一化到 0~1000，左上角为原点（与豆包视觉、Qwen2-VL 的定位输出一致；Qwen2.5-VL 等用像素坐标的导出时换算）
+BBOX_SCALE = 1000  # bbox：[x1,y1,x2,y2] 整数，按图片宽高归一化到 0~1000，左上角为原点（Qwen3-VL 原生格式；Qwen2.5-VL 等用像素坐标的导出时 bbox="abs" 换算）
+# SEN 实体码表：手册 7.3.2「通用实体标签表」8 大类 / 29 子类，level1 = 大类、level2 = 子类
+SEN_CODES = {
+    "游客类型": ["亲子家庭", "情侣·夫妻", "朋友结伴", "独自旅行", "老年游客", "商务游客"],
+    "景点项目": ["自然景点", "人文景观", "游乐项目", "演艺表演", "网红打卡点"],
+    "设施设备": ["基础设施", "游玩设施", "智慧设施", "标识系统"],
+    "工作人员": ["岗位", "具体人员"],
+    "餐饮商品": ["餐饮品类", "具体商品", "餐厅名称"],
+    "时间事件": ["节假日", "特殊事件", "时间段"],
+    "地理位置": ["出入口", "区域", "路段"],
+    "票务类型": ["门票", "套票", "其他"],
+}
 IMG_VERIFIABLE = {"主体形态", "层数", "顶部造型", "颜色", "材质结构", "参照物", "倒影", "文字标识"}
 ASSERT_RE = re.compile(r"显然|一看就是|一眼就(能|可)?(看出|认出)|毫无疑问|众所周知|肯定是")
 MM_RULES = {"MM1": "模态声明与媒体索引", "MM2": "媒体全覆盖（每个媒体都有感知）", "MM3": "定位合法（bbox / 字符区间 / 时间）",
@@ -61,8 +72,8 @@ SFT_SYSTEM_TAIL = {
 SFT_SYSTEM_TASK = {
     "IMG": "任务：景点图像识别。从 3 个候选景区中判断图中景点；至少 2 个带 bbox 的可验证视觉特征，逐个点名排除干扰项；信息不足答「无法判断」，与候选都不符答「错配」，纯色或文字截图答「无效」。",
     "CS": "任务：智能客服对话标注。游客发的图片 / 语音、客服发的卡片先感知，再和文字里的指代（这个、那张）对上；识别诉求意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖），同一对象同一诉求不拆，最多 3 个；槽位用英文 key，取不到就不写；回复只用对话里有依据的内容。",
-    "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；给 1~5 分和三段评语。",
-    "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；一个评价维度一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
+    "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；判错的点按严重度（高 / 中 / 低）记，评分按口径：5 无问题、4 只有低级、3 有中级、2 有 1 处高级、1 有 ≥2 处高级或违规；评语固定三段。",
+    "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；实体按通用实体标签表（8 大类 / 29 子类）归一，一个实体的一个评价点一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
     "NAR": "任务：个性化讲解。风格由画像推出（出游客群优先），只用知识库里的内容，宁可讲得薄、不可讲得假；不超过字数上限。",
 }
 
@@ -279,7 +290,40 @@ def validate(std):
         last = steps[-1].get("content", "") if steps else ""
         if out.get("result") and out["result"] not in last and _norm_name(out["result"]) not in last:
             problems.append(f"MM7 结论步没有写出所选景区「{out['result']}」")
+    if task == "SEN":
+        has_img = bool(raw.get("images"))
+        for i, f in enumerate(out.get("feedbacks") or []):
+            if f.get("level2") not in SEN_CODES.get(f.get("level1"), []):
+                problems.append(f"SEN feedbacks[{i}] 子类「{f.get('level2')}」不属于大类「{f.get('level1')}」（手册 7.3.2 码表）")
+            if (f.get("image_support") == "无图") == has_img:
+                problems.append(f"MM7 feedbacks[{i}].image_support「{f.get('image_support')}」与配图情况不符："
+                                + ("有配图不能写「无图」" if has_img else "没有配图只能写「无图」"))
+            if f.get("quote") and f["quote"] not in str(raw.get("content") or ""):
+                problems.append(f"SEN feedbacks[{i}].quote 不是评论原文片段")
+    if task == "GE":
+        exp = ge_expected_score(out)
+        if exp is not None and out.get("score") != exp:
+            problems.append(f"GE 评分应为 {exp}（按严重度口径），现在是 {out.get('score')}")
+        if out.get("refused") and out.get("score") is not None:
+            problems.append("GE 拒答时 score 应为 null")
     return problems
+
+
+def ge_expected_score(out):
+    """GE 评分口径：5 无问题；4 只有低级；3 有中级、无高级；2 有 1 处高级；1 有 ≥2 处高级或合规「违规」。拒答 / 有维度无法判断时返回 None（不强制）。"""
+    fa, lg, cp = out.get("fact_accuracy") or {}, out.get("logic") or {}, out.get("compliance") or {}
+    if out.get("refused") or "无法判断" in (fa.get("value"), lg.get("value"), cp.get("value")):
+        return None
+    sev = [e.get("severity") for e in fa.get("errors") or []]
+    high = sev.count("高")
+    mid = sev.count("中") + (lg.get("value") == "不连贯") + (cp.get("value") == "有风险")
+    if cp.get("value") == "违规" or high >= 2:
+        return 1
+    if high:
+        return 2
+    if mid:
+        return 3
+    return 4 if sev.count("低") else 5
 
 
 def mm_checks(std):

@@ -57,8 +57,8 @@
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
-        "bbox": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number", "minimum": 0, "maximum": 1000},
-                 "description": "[x1, y1, x2, y2]，按图片宽高归一化到 0~1000，左上角为原点"},
+        "bbox": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 0, "maximum": 1000},
+                 "description": "[x1, y1, x2, y2] 整数，相对 raw 里那张图（已按 EXIF 摆正）的宽高归一化到 0~1000，左上角为原点、x 向右、y 向下；与 Qwen3-VL 原生定位格式一致"},
         "char": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0},
                  "description": "[start, end)：媒体 text_path 指向的文本里的字符区间（Python 切片），quote 必须与之逐字一致"},
         "time": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}, "description": "[开始秒, 结束秒]（音频 / 视频）"},
@@ -285,13 +285,21 @@
           "additionalProperties": false, "properties": {
             "no": {"type": "integer", "minimum": 1, "maximum": 3},
             "intent": {"enum": ["政策", "状态", "收费", "导览", "办理", "未覆盖"]},
-            "item": {"type": "string", "description": "事项名称（同义归一后），如 门票 / 停车场 / 过山车"},
+            "item": {"type": "string", "description": "事项名称（同义归一后），如 门票 / 停车场 / 过山车；指代词按 T2-指代消解 换成对象的通用名，不写图外专名"},
             "need": {"type": "string", "description": "问题需求，如 票价及儿童优惠 / 能否停车"},
             "turn": {"type": "integer", "description": "诉求出现在第几轮（raw.turns[].turn）"},
             "slots": {"type": "object", "additionalProperties": false, "description": "缺失即省略：取不到的槽位不写，不能填 null / 空串 / 未知",
-              "properties": {"facility": {"type": "string"}, "transport": {"type": "string"}, "ticket_type": {"type": "array", "items": {"type": "string"}},
-                "need_type": {"type": "string"}, "order_no": {"type": "string"}, "visit_date": {"type": "string", "pattern": "^\\d{4}/\\d{1,2}/\\d{1,2}$"},
-                "people_count": {"type": "integer"}, "location": {"type": "string"}, "policy": {"type": "string"}}},
+              "properties": {
+                "facility": {"type": "string", "description": "设施 / 项目 / 建筑（同义归一），如 停车场 / 卫生间 / 过山车 / 大殿"},
+                "transport": {"type": "string", "description": "园内交通方式，如 观光车 / 索道 / 游船"},
+                "ticket_type": {"type": "array", "items": {"type": "string"}, "description": "票种，归一为 成人票 / 儿童票 / 学生票 / 老人票 / 联票 / 套票 / 年卡 等"},
+                "need_type": {"enum": ["介绍", "票价", "是否收费", "优惠条件", "是否提供", "是否开放", "开放时间", "排队时长", "限制条件", "位置", "路线", "办理方式", "进度查询", "其他"],
+                  "description": "诉求类型：收费 → 票价 / 是否收费 / 优惠条件；状态 → 是否提供 / 是否开放 / 开放时间 / 排队时长；导览 → 位置 / 路线；办理 → 办理方式 / 进度查询"},
+                "order_no": {"type": "string", "description": "订单号，原样照抄（DD + 14 位数字）"},
+                "visit_date": {"type": "string", "pattern": "^\\d{4}/\\d{1,2}/\\d{1,2}$", "description": "游玩日期 YYYY/M/D；「明天」「周六」按会话 start_time 换算"},
+                "people_count": {"type": "integer", "description": "人数（总人数）"},
+                "location": {"type": "string", "description": "游客当前位置或出发点，如 北门 / 停车场"},
+                "policy": {"enum": ["门票包含范围", "优惠政策", "退改规则", "预约规则", "入园规则", "携带规定", "其他"], "description": "政策类诉求问的是哪条政策"}}},
             "answer": {"type": "string", "description": "只用对话里客服给出的内容；没有依据的写「以景区官方公告为准」，不编数字"}}}},
         "no_business_intent": {"type": "boolean"},
         "over_limit": {"type": "boolean"}
@@ -306,14 +314,14 @@
           "value": {"enum": ["正确", "错误", "无法判断"]},
           "errors": {"type": "array", "items": {"type": "object", "required": ["point", "said", "correct", "kb_ref", "severity"], "additionalProperties": false,
             "properties": {"point": {"type": "string"}, "said": {"type": "string"}, "correct": {"type": "string"}, "kb_ref": {"type": "string", "description": "raw 路径，如 kb_entry.facts[4]"},
-              "severity": {"enum": ["最高", "严重", "一般"]}}}},
+              "severity": {"enum": ["高", "中", "低"], "description": "高 = 数值偏差超 ±2% / 年代朝代错 / 结构材质形制错；中 = 把库里没有的具体细节当事实讲；低 = 表述不严谨但不改变事实"}}}},
           "asr_restored": {"type": "array", "items": {"type": "string"}},
           "not_judged": {"type": "array", "items": {"type": "string"}}}},
         "logic": {"type": "object", "required": ["value", "conflicts"], "additionalProperties": false, "properties": {
           "value": {"enum": ["连贯", "不连贯", "无法判断"]}, "conflicts": {"type": "array", "items": {"type": "string"}}}},
         "compliance": {"type": "object", "required": ["value", "violations"], "additionalProperties": false, "properties": {
           "value": {"enum": ["合规", "有风险", "违规", "无法判断"]}, "violations": {"type": "array", "items": {"type": "string"}}}},
-        "score": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+        "score": {"type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "5 无问题；4 只有低级问题；3 有中级问题、无高级；2 有 1 处高级；1 有 ≥2 处高级或合规「违规」；拒答为 null"},
         "comment": {"type": "string"},
         "refused": {"type": "boolean"}
       }
@@ -326,12 +334,15 @@
         "discard": {"enum": ["正常标注", "广告/竞品引流", "与景区无关", "纯情绪无实体", "评论已删除", "只有评分无文字", "多景区串味", "外语评论"]},
         "feedbacks": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["level1", "level2", "entity", "polarity", "opinion", "quote", "image_support"],
           "additionalProperties": false, "properties": {
-            "level1": {"type": "string"}, "level2": {"type": "string"}, "entity": {"type": "string"},
+            "level1": {"enum": ["游客类型", "景点项目", "设施设备", "工作人员", "餐饮商品", "时间事件", "地理位置", "票务类型"], "description": "实体大类（手册 7.3.2 通用实体标签表，8 类）"},
+            "level2": {"enum": ["亲子家庭", "情侣·夫妻", "朋友结伴", "独自旅行", "老年游客", "商务游客", "自然景点", "人文景观", "游乐项目", "演艺表演", "网红打卡点",
+                                "基础设施", "游玩设施", "智慧设施", "标识系统", "岗位", "具体人员", "餐饮品类", "具体商品", "餐厅名称", "节假日", "特殊事件", "时间段",
+                                "出入口", "区域", "路段", "门票", "套票", "其他"], "description": "实体子类（29 个），必须属于 level1 那一类"},
+            "entity": {"type": "string", "description": "具体实体名称（同义归一后），如 厕所 / 观光车 / 祈年殿"},
             "polarity": {"enum": ["正面", "中性", "负面"]},
-            "subtype": {"type": "string"},
             "opinion": {"type": "string", "minLength": 10, "maxLength": 30},
             "quote": {"type": "string", "description": "对应的评论原文片段"},
-            "image_support": {"enum": ["无图", "佐证", "无关", "矛盾"], "description": "配图对这条情感的作用：无图 / 佐证 / 无关 / 矛盾（矛盾时以文字为准并在推理里说明）"}}}}
+            "image_support": {"enum": ["无图", "佐证", "无关", "矛盾"], "description": "配图对这条情感的作用（T4-多模态(3)）：无图 = raw.images 为空；佐证 = 图中能定位到支持这条的区域；无关 = 有图但和这条无关；矛盾 = 图与文字相反，以文字为准并在第 4 步写明"}}}}
       }
     },
     "out_nar": {

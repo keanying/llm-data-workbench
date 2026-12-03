@@ -139,6 +139,96 @@
 | 会话表 CSV | 会话表各列 + `generate_method intent_type topic_name needs_review check_flags source` |
 | 轮次表 CSV | `session_id turn_no role msg_type msg_text agent_id msg_ts travel_date source` |
 
+#### 客服对话按主题 / 意图统计
+
+「数据查看」里「方式 / 主题」那一列是**生成主题**：`source.topic_name`，没有时用 `source.intent_type`。它不是 T2 标注意图。L1 会话按规则不带标签，T2 意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖）要等 CS 标注时才产出。下面的 SQL 需要 MySQL 8（用到窗口函数和 JSON 函数）。`source` 每轮都带，统计会话只取第 1 轮。
+
+① 按生成主题统计：
+
+```sql
+SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.generate_method')), '') AS 方式,
+       COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic')),
+                JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.intent_type')))      AS 主题,
+       COUNT(*)                                                          AS 会话数,
+       SUM(t.source LIKE '%"needs_review": true%')                       AS 需复核,
+       ROUND(COUNT(*) * 100 / SUM(COUNT(*)) OVER (), 2)                  AS 占比
+FROM dwd_cus_cs_session_di s
+JOIN dwd_cus_cs_session_turn_di t
+  ON t.session_id = s.session_id AND t.travel_date = s.travel_date AND t.turn_no = 1
+GROUP BY 1, 2
+ORDER BY 会话数 DESC;
+```
+
+② 主题 × 原始意图细分。政策类、办理类会按情境细到具体意图，如退改规则、实名制、门票包含范围、退票办理、订单查询：
+
+```sql
+SELECT JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic'))       AS 主题,
+       JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.intent_type')) AS 原始意图,
+       JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.scene_type'))  AS 场景,
+       COUNT(*)                                              AS 会话数
+FROM dwd_cus_cs_session_di s
+JOIN dwd_cus_cs_session_turn_di t
+  ON t.session_id = s.session_id AND t.travel_date = s.travel_date AND t.turn_no = 1
+GROUP BY 1, 2, 3
+ORDER BY 1, 会话数 DESC;
+```
+
+③ 综合咨询由哪些主题组合而成：
+
+```sql
+SELECT JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic_name')) AS 组合, COUNT(*) AS 会话数
+FROM dwd_cus_cs_session_di s
+JOIN dwd_cus_cs_session_turn_di t
+  ON t.session_id = s.session_id AND t.travel_date = s.travel_date AND t.turn_no = 1
+WHERE JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic')) = 'mixed'
+GROUP BY 1
+ORDER BY 会话数 DESC;
+```
+
+④ 按生成计划预估的 T2 意图族分布。这只是标注前的预估，以 CS 标注结果为准：
+
+```sql
+SELECT CASE JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.topic'))
+         WHEN 'ticket'   THEN '收费'
+         WHEN 'booking'  THEN '政策'
+         WHEN 'policy'   THEN '政策'
+         WHEN 'hours'    THEN '状态'
+         WHEN 'contact'  THEN '状态'
+         WHEN 'guide'    THEN '状态'
+         WHEN 'intro'    THEN '状态'
+         WHEN 'traffic'  THEN '导览'
+         WHEN 'transact' THEN IF(JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.intent_type')) = '订单查询', '状态', '办理')
+         WHEN 'plan'     THEN '未覆盖'
+         WHEN 'culture'  THEN '未覆盖'
+         WHEN 'mixed'    THEN '多意图（2~3 个，见 ③）'
+         ELSE CONCAT('改写：', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.source, '$.intent_type')), '未知'))
+       END                                              AS 预估意图族,
+       COUNT(*)                                         AS 会话数,
+       ROUND(COUNT(*) * 100 / SUM(COUNT(*)) OVER (), 2) AS 占比
+FROM dwd_cus_cs_session_di s
+JOIN dwd_cus_cs_session_turn_di t
+  ON t.session_id = s.session_id AND t.travel_date = s.travel_date AND t.turn_no = 1
+GROUP BY 1
+ORDER BY 会话数 DESC;
+```
+
+主题对照（`services/synth/cs_expand.py` 的 `TOPICS`）：
+
+| topic | 页面显示 | 原始意图 intent_type | 预估 T2 意图族 |
+|---|---|---|---|
+| ticket | 门票价格 | 门票价格 | 收费 |
+| booking | 预约购票 | 预约购票 | 政策（要不要约、提前几天） |
+| hours | 开放时间 | 开放时间 | 状态 |
+| traffic | 交通停车 | 交通 | 导览（在哪、怎么走）；问能否停车为状态 |
+| plan | 游玩建议 | 游玩建议 | 未覆盖 |
+| contact | 咨询投诉电话 | 其他 | 状态 |
+| guide | 讲解服务 | 游玩建议 | 状态；问讲解价格为收费 |
+| intro | 景区介绍 | 游玩建议 | 状态 |
+| policy | 票务政策（退改 / 实名 / 包含范围 / 优惠证件） | 退改规则 / 实名制 / 门票包含范围 / 优惠政策 | 政策 |
+| transact | 订单办理（退票 / 改期 / 查订单） | 退票办理 / 改期办理 / 改签办理 / 订单查询 / 订单异常 | 办理；订单查询为状态 |
+| mixed | 综合咨询（所含主题） | 其他 | 多意图 |
+| culture | 景点讲解（讲解资料标题） | 游玩建议 | 未覆盖 |
+
 ### 3. 讲解内容评价 / 个性化讲解（同上入口；`GET /api/gd/export?task=eval|narr`）
 
 - 单表查询，`record_json` 就是完整样本；条件：城市、景区、质检（`needs_review`）、结论（`verdict`，只对评价）、生成日期、样本 ID。

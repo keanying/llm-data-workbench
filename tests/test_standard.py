@@ -131,3 +131,22 @@ def test_validate_catches_multimodal_violations():
     assert any(s.startswith("MM7") for s in broken(0, lambda y: y["reasoning"]["steps"][2]["evidence"].append(
         {"type": "raw", "ref": "scenic_name", "quote": "天坛公园"})))
     assert any(s.startswith("MM1") for s in broken(4, lambda y: y.update(modalities=["text"])))
+
+
+def test_settled_task_conventions():
+    """SEN 子类必须属于大类、image_support 与配图一致；GE 评分按严重度口径；bbox 是整数；CS 槽位取值受控。"""
+    def broken(sid, f):
+        y = copy.deepcopy(BY_ID[sid])
+        f(y)
+        return standard.validate(y)
+
+    assert any("不属于大类" in s for s in broken("senl_772157863_v1", lambda y: y["output"]["feedbacks"][0].update(level2="门票")))
+    assert any(s.startswith("MM7") and "无图" in s for s in broken("senl_684170023_v1", lambda y: y["output"]["feedbacks"][2].update(image_support="无图")))
+    assert any(s.startswith("MM7") for s in broken("senl_772157863_v1", lambda y: y["output"]["feedbacks"][0].update(image_support="佐证")))
+    assert any("GE 评分应为 2" in s for s in broken("gel_ge_20260630_00373484_v1", lambda y: y["output"].update(score=3)))
+    assert any("GE 评分应为 3" in s for s in broken("gel_ge_20260630_00373484_v1",
+                                                 lambda y: y["output"]["fact_accuracy"]["errors"][0].update(severity="中")))
+    assert broken("imgl_PFTSCE01001756_2565650886173364356_v1", lambda y: y["perception"][0]["region"].update(bbox=[110.5, 50, 945, 640]))
+    assert broken("csl_cs_20260815_000231_v1", lambda y: y["output"]["intents"][0]["slots"].update(need_type="能不能进"))
+    assert standard.ge_expected_score({"fact_accuracy": {"value": "正确", "errors": []}, "logic": {"value": "连贯"},
+                                       "compliance": {"value": "违规"}}) == 1
