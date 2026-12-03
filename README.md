@@ -49,7 +49,8 @@ cd llm-data-workbench
 | `python run.py review run\|prefetch\|auto\|images\|export` | 景区 ↔ 携程 POI 核对、预搜索、自动审核、采集点评图片、导出 |
 | `python run.py label img\|export` | AI 标注 · 景点图像识别；导出完整结构 / 微调样本 / 四张表 CSV |
 | `python run.py cot check\|render\|clean\|new` | CoT 标注协议 v1.2（REC）：三层质检 / 渲染训练样本（inline / field）/ 输入清洗 / 空白骨架 |
-| `python run.py cs-rewrite` / `cs-expand` / `guide` | 训练数据：客服对话改写 / 按景区数据扩展 / 讲解评价与个性化讲解 |
+| `python run.py cs-rewrite` / `cs-expand` / `guide` | 训练数据：客服对话改写 / 按景区数据扩展 / 讲解评价与个性化讲解（默认每条附带多模态思维链，`--no-cot` 关掉） |
+| `python run.py cot-fill --ds cs\|eval\|narr` | 已生成、还没有思维链的客服 / 讲解数据补写多模态思维链（存思维链表 `dwd_ai_cot_label_di`） |
 | `python run.py fix` | 已交付数据修正（客服会话 / 个性化讲解） |
 | `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 |
 | `python run.py dump-page` / `cs-sources` | 抓携程页面结构 / 提取 WOZ 景点对话 |
@@ -69,7 +70,7 @@ cd llm-data-workbench
 | `poi_review` | 核对：AI 辅助开关 / 模式 / 置信度、只核对哪些城市 |
 | `browser` | 服务端浏览器：本机 Chrome / Edge、无界面、浏览器目录、搜索间隔 |
 | `paths` | 参考资料、交付数据、输出、日志、调试目录（相对路径按 config.yaml 所在目录） |
-| `tables` / `scenic_table` | 所有表名；客户景区表的结果字段、审核字段、字段名映射 |
+| `tables` / `scenic_table` | 所有表名（含思维链表 `tables.cot_label`）；客户景区表的结果字段、审核字段、字段名映射 |
 | `ods` / `synth` / `data_fix` | 交付表坐标与分区、生成参数、数据修正的联网开关 |
 
 **优先级**（后面覆盖前面）：代码里的默认值 → `config.yaml` → `config.local.yaml` → 环境变量（`MYSQL_PASSWORD`、`ARK_API_KEY` 等，
@@ -107,6 +108,19 @@ cd llm-data-workbench
 - 整条样本是纯对象，导出微调样本时才序列化（think / reasoning_content / ms-swift 三种）；推理渲染成 `【① 步骤名】` + `依据：` 行，结果包在 `<answer>` 里。
 - 票务组合推荐（REC）按客户确认的 [文旅 CoT 数据标注协议 v1.2](docs/CoT标注协议v1.2.md)：逐项判定 `items`、四维评分 `calc`，三层质检、inline / field 渲染（`python run.py cot check|render|clean|new`），样本在 `docs/样例/cot/`。标注团队用的 skill（协议 + 独立脚本，修订 1.2.1）在 `docs/skill/`，和工作台同一套规则。
 
+### 生成数据附带多模态思维链
+
+客服对话（改写 / 扩展）、讲解内容评价、个性化讲解生成时，默认每条再调一次模型，按标注规则写「感知 + 五步推理」，组装成上面的 ai-label/2.0 标准 JSON
+（`workbench/services/labeling/cot_gen.py`）。答案在生成时已经定了（客服的一级 / 二级意图、评价的问题清单与评分、参考讲解词），模型只负责写出得到这个答案的推理：
+
+- 感知的字符区间由程序按模型摘的原文在转写 / 卡片里定位；组装后跑 `standard.validate` + 与生成答案的一致性检查，不通过的带着问题清单重写一次，仍不通过的照样保存、标「需复核」。
+- 结果存思维链表 `dwd_ai_cot_label_di`（`dataset + record_id` 一行，`std_json` 是完整标准 JSON；表名在 `config.yaml` 的 `tables.cot_label`，自动建）；命令行不写库时写批次目录的 `cot_std.jsonl`，「写入 MySQL」时一起补写。生成记录本身的表不动。
+- 导出（训练数据 → 从 MySQL 导出、数据查看）多三种格式：`std_jsonl` 标准 JSON、`sft_jsonl` 微调样本（`<think>` + `<answer>`）、`swift_jsonl` ms-swift / LLaMA-Factory。没有思维链的记录不出；需复核的只进标准 JSON，不进微调样本。
+- 关掉：训练数据页取消「附带多模态思维链」，或命令行加 `--no-cot`。之前生成的数据用 `python run.py cot-fill --ds cs|eval|narr --limit 200 --workers 4` 补写（`--redo` 连已有的一起重写，`--scenic` / `--sid` 只补一部分）。
+- 清理数据时同步删对应的思维链。票务组合推荐（REC）还没有生成流程，不在补写范围。
+
+详见 [功能手册 §17](docs/功能手册.md#17-生成数据附带多模态思维链客服对话--讲解评价--个性化讲解)、[数据表与导出 SQL](docs/数据表与导出SQL.md)。
+
 `standard.validate()` 校验 Schema 和多模态规则 MM1~MM7（媒体全覆盖、定位合法、证据可回查、先看再想、感知不认名字……）。
 说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（15 条，七个数据集，含图片 / 语音 / 录音转写 / 卡片 / 纯文本 / 结构化）在
 `docs/样例/标准JSON_七个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。
@@ -133,12 +147,13 @@ llm-data-workbench/
 │   │   ├── image.py          点评图片、采集进度、交付表同步与导出
 │   │   ├── settings.py       工作台设置（hq_app_settings）
 │   │   ├── watermark.py      生成水印：已完成的生成单元（断点续跑）
+│   │   ├── cot_store.py      思维链表：生成数据的多模态思维链（标准 JSON）
 │   │   ├── stats.py          总览统计
 │   │   └── migrations.py     启动自检、建表、历史数据升级
 │   ├── services/           业务层（依赖 repositories / core）
 │   │   ├── poi/              核对：浏览器搜索（review）、规则比对（match）、AI 判断（judge）、点评图片采集（crawler）
 │   │   ├── synth/            训练数据生成：客服对话改写 / 扩展、讲解评价 / 个性化讲解、外部资料、数据查看
-│   │   ├── labeling/         AI 标注：景点图像识别（img_label）
+│   │   ├── labeling/         AI 标注：景点图像识别（img_label）、标准 JSON（standard）、生成数据的思维链（cot_gen）、REC 协议（cot）
 │   │   ├── fix/              已交付数据修正、清理
 │   │   └── importers/        导入：景区表、携程主档、离线候选、参考资料
 │   ├── api/                接口层（依赖 services）
@@ -165,7 +180,9 @@ llm-data-workbench/
 python -m pytest -q tests
 ```
 
-测试不需要数据库和模型 Key：覆盖配置分层、所有模块能导入、层间依赖方向、命令和接口都挂上、AI 标注的候选 / 规则检查 / 四表组装 / 微调样本。
+测试不需要数据库和模型 Key：覆盖配置分层、所有模块能导入、层间依赖方向、命令和接口都挂上、AI 标注的候选 / 规则检查 / 四表组装 / 微调样本、
+标准 JSON 校验、REC 协议，以及生成数据的思维链（`tests/test_cot_gen.py`：用 docs/样例 的人工样例当假模型回复，覆盖骨架、提示词、组装与定位、重写 / 需复核 / 失败、
+导出格式、思维链表读写、`cot-fill` 补写）。
 
 ## 安全
 

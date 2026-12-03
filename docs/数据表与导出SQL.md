@@ -89,6 +89,25 @@
 - 客服对话包三张表的字段和注释照包里的 `03_建表DDL.sql`（Hive）转换：分区字段 `travel_date` 变成普通列并进主键；Hive 里的空串存 `NULL`；原本是字符串的数值（评分、票价、点评数）保持字符串，不做转换。
 - 每张参考资料表都有 `ingest_time`（入库时间）。
 
+### 4d. 生成数据的多模态思维链（工具自建，`repositories/cot_store.py`，写入时自动建）
+
+| 表 | 主键 | 内容 |
+|---|---|---|
+| `dwd_ai_cot_label_di` | `dataset` + `record_id` | 生成记录的 ai-label/2.0 标准 JSON（感知 + 五步推理 + 结果）。生成时附带（默认开）或 `python run.py cot-fill` 补写；同一条再写覆盖。表名在 `config.yaml` 的 `tables.cot_label` |
+
+| 列 | 说明 |
+|---|---|
+| `dataset` | `cs_label` 智能客服对话 / `ge_label` 讲解内容评价 / `nar_label` 个性化讲解（`rec_label` 预留，REC 还没有生成流程） |
+| `record_id` | 生成记录的 ID：`session_id` / `eval_task_id` / `request_id`（= 标准 JSON 的 `meta.source_record_id`） |
+| `status` / `needs_review` | `ok` 校验通过（0）/ `review` 需复核（1）；调用失败的不入表 |
+| `model` / `prompt_version` / `run_id` | 写思维链的模型、提示词版本（`cot_gen_v1`）、生成或补写任务的 run_id |
+| `problems` | 校验问题（JSON 数组），通过的是 `[]` |
+| `std_json` | 完整标准 JSON：`raw media perception reasoning output quality meta`（结构见 [标注输出标准](标注输出标准.md)） |
+| `created_at` / `updated_at` | 第一次写入 / 最后覆盖的时间 |
+
+- 生成记录本身的表不动（客服会话的 `source` 每轮都存一份，把思维链塞进去太占空间），导出时按记录 ID 来这张表取；生成记录的 `source.cot` 记状态。
+- 清理数据（训练数据页「清理数据」）删样本时同步删这张表的对应行。
+
 ## 二、表之间怎么关联
 
 ```
@@ -99,6 +118,11 @@
               │       record_id = img_<景区ID>_<image_id>，image_id 由图片链接算出；删除的进 scenic_poi_image_deleted
               ├── dwd_cus_cs_session_di.scenic_id ── dwd_cus_cs_session_turn_di（session_id + travel_date）
               └── dwd_guide_eval_sample_di.scenic_id / dwd_guide_narration_sample_di.scenic_id
+
+生成样本 → 多模态思维链（dwd_ai_cot_label_di，dataset + record_id）
+  dwd_cus_cs_session_di.session_id          ── dataset = 'cs_label'  AND record_id = session_id
+  dwd_guide_eval_sample_di.eval_task_id     ── dataset = 'ge_label'  AND record_id = eval_task_id
+  dwd_guide_narration_sample_di.request_id  ── dataset = 'nar_label' AND record_id = request_id
 
 生成样本 → 参考资料（都记在样本的 source JSON 里）
   改写客服对话  source.dialogue_id            → dwd_cus_service_dialogue_df.dialogue_id
@@ -138,6 +162,10 @@
 | 完整 JSONL / JSON | L1 + `end_type satisfaction_score source` |
 | 会话表 CSV | 会话表各列 + `generate_method intent_type topic_name intent_level1 intent_level2 intent_items needs_review check_flags source` |
 | 轮次表 CSV | `session_id turn_no role msg_type msg_text agent_id msg_ts travel_date source` |
+| 标准 JSON（`std_jsonl`） | 思维链表 `cs_label` 的 `std_json` 原样，需复核的也出；没有思维链的会话跳过 |
+| 微调样本（`sft_jsonl` / `swift_jsonl`） | 由 `std_json` 渲染：`<think>`感知 + 五步推理`</think><answer>`结果`</answer>` / ms-swift 格式；只出 `needs_review = 0` 的 |
+
+带思维链的三种格式先按上面的条件筛出会话，再按 `session_id` 去 `dwd_ai_cot_label_di` 取（SQL 见 `export_queries.sql` 的 6），所以条数 ≤ 「查数量」的条数。
 
 #### 客服对话按主题 / 意图统计
 
@@ -322,6 +350,9 @@ ORDER BY 1, 会话数 DESC;
 | 标注交付 L1 JSONL | `eval_task_id poi kb_entry guide_clip` | `request_id scene request_time poi sub_poi_knowledge visitor_profile task_params` |
 | 溯源 sidecar JSONL | `eval_task_id eval_result source` | `request_id reference_narration source` |
 | 完整 JSONL / JSON / CSV | `record_json` 全部（CSV 是表的各列 + `record_json`） | 同左 |
+| 标准 JSON / 微调样本（`std_jsonl` / `sft_jsonl` / `swift_jsonl`） | 思维链表 `ge_label`，按 `eval_task_id` 取 | 思维链表 `nar_label`，按 `request_id` 取 |
+
+口径同客服对话：没有思维链的跳过，微调样本只出 `needs_review = 0` 的。
 
 ### 4. 景区核对结果（核对面板「导出」；`GET /api/export.csv`）
 

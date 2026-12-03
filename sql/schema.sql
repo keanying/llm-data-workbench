@@ -127,3 +127,16 @@ CREATE TABLE IF NOT EXISTS dwd_guide_narration_sample_di (
   record_json LONGTEXT NOT NULL COMMENT '完整样本：请求 + reference_narration + source', travel_date INT NOT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (request_id), KEY idx_scenic (scenic_id), KEY idx_date (travel_date)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='子景点个性化讲解样本（请求 + 参考讲解词）';
+
+-- 生成数据的多模态思维链（cot_gen.py / repositories/cot_store.py，写入时自动建；表名 config.yaml 的 tables.cot_label）
+CREATE TABLE IF NOT EXISTS dwd_ai_cot_label_di (
+  dataset VARCHAR(32) NOT NULL COMMENT 'cs_label / ge_label / nar_label / rec_label',
+  record_id VARCHAR(96) NOT NULL COMMENT '生成记录的 ID（session_id / eval_task_id / request_id）',
+  status VARCHAR(16) NOT NULL COMMENT 'ok 校验通过 / review 需复核',
+  needs_review TINYINT NOT NULL DEFAULT 0,
+  model VARCHAR(128) NULL, prompt_version VARCHAR(32) NULL, run_id VARCHAR(40) NULL,
+  problems TEXT NULL COMMENT '校验问题（JSON 数组）',
+  std_json LONGTEXT NOT NULL COMMENT 'ai-label/2.0 标准 JSON（感知 + 五步推理 + 结果）',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (dataset, record_id), KEY idx_status (dataset, status), KEY idx_updated (dataset, updated_at)
+) DEFAULT CHARSET=utf8mb4 COMMENT='生成数据的多模态思维链（ai-label/2.0 标准 JSON）';

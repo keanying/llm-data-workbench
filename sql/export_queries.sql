@@ -212,3 +212,43 @@ LEFT JOIN dwd_ref_woz_dialogue_df w ON w.dialogue_id = j.dialogue_id
 LEFT JOIN dwd_cus_service_dialogue_df d ON d.dialogue_id = j.dialogue_id
 WHERE t.source LIKE '%"generate_method": "llm_expand"%'
 LIMIT 100;
+
+-- -----------------------------------------------------------------------------------------------------
+-- 6. 生成数据的多模态思维链（dwd_ai_cot_label_di；导出格式 std_jsonl / sft_jsonl / swift_jsonl，代码 cot_gen.export_rows）
+--    先按 2 / 3 的条件筛出记录 ID，再按 dataset + record_id 取 std_json。微调样本只出 needs_review = 0 的（渲染在代码里做）。
+-- -----------------------------------------------------------------------------------------------------
+-- 6a. 每个数据集的思维链条数：通过 / 需复核
+SELECT dataset, COUNT(*) AS total, SUM(needs_review = 0) AS ok, SUM(needs_review = 1) AS review, MAX(updated_at) AS last_updated
+FROM dwd_ai_cot_label_di
+GROUP BY dataset;
+
+-- 6b. 客服对话：已生成但还没有思维链的会话数（python run.py cot-fill --ds cs 要补写的量）
+SELECT COUNT(*) AS without_cot
+FROM dwd_cus_cs_session_di s
+LEFT JOIN dwd_ai_cot_label_di c ON c.dataset = 'cs_label' AND c.record_id = s.session_id
+WHERE c.record_id IS NULL;
+
+-- 6c. 讲解内容评价 / 个性化讲解同理
+SELECT 'ge_label' AS dataset, COUNT(*) AS without_cot
+FROM dwd_guide_eval_sample_di e LEFT JOIN dwd_ai_cot_label_di c ON c.dataset = 'ge_label' AND c.record_id = e.eval_task_id
+WHERE c.record_id IS NULL
+UNION ALL
+SELECT 'nar_label', COUNT(*)
+FROM dwd_guide_narration_sample_di n LEFT JOIN dwd_ai_cot_label_di c ON c.dataset = 'nar_label' AND c.record_id = n.request_id
+WHERE c.record_id IS NULL;
+
+-- 6d. 按筛选结果取标准 JSON（示例：某景区的客服会话；std_jsonl 一行就是 std_json）
+SET @scenic_id = NULL;
+SELECT s.session_id, c.status, c.std_json
+FROM dwd_cus_cs_session_di s
+JOIN dwd_ai_cot_label_di c ON c.dataset = 'cs_label' AND c.record_id = s.session_id
+WHERE (@scenic_id IS NULL OR s.scenic_id = @scenic_id)
+ORDER BY s.session_id
+LIMIT 100;
+
+-- 6e. 需复核的思维链和问题清单（抽查用）
+SELECT dataset, record_id, model, run_id, problems, updated_at
+FROM dwd_ai_cot_label_di
+WHERE needs_review = 1
+ORDER BY updated_at DESC
+LIMIT 100;
