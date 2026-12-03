@@ -36,6 +36,7 @@ from pathlib import Path
 from workbench.core import llm
 from workbench.config import settings
 from workbench.repositories import watermark
+from workbench.services.labeling import cot_gen
 from workbench.services.synth import cs_intents, cs_sources
 from workbench.services.synth import cs_synth
 from workbench.services.synth.cs_synth import CHANNELS, MONEY_RE, PERSONAS, TIME_RE, _seeded
@@ -713,7 +714,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         cs_synth.mysql_check()
         watermark.ensure()
 
-    def write_mysql(rec):
+    def write_mysql(rec, cot_res=None):
         nonlocal conn
         import pymysql
         for attempt in (1, 2):
@@ -725,6 +726,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                     g = rec["source"]  # 样本写进去之后紧跟着记水印
                     watermark.mark(cur, "cs_expand", g["watermark"]["key"], rec["session_id"], run_id, model=g.get("model"),
                                    needs_review=g.get("needs_review"))
+                    cot_gen.save(cot_res, cur=cur, run_id=run_id)
                 return None
             except Exception as e:  # noqa: BLE001
                 conn = None
@@ -757,6 +759,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",
                                        "end_type", "satisfaction_score", "session_duration_sec", "source"]}
             rec["source"].update(persona=plan["persona"], elapsed=round(time.time() - t0, 1), request_id=meta.get("request_id"))
+            cot_gen.safe_attach("cs", rec, cfg, run_id, getattr(args, "cot", True), log)  # 附带多模态思维链（再调一次模型）
             return ("ok", row, topic, v, plan, rec, ex_)
         except Exception as e:  # noqa: BLE001
             return ("rejected", row, topic, v, plan, dict(error=f"{type(e).__name__}: {e}", raw=text[:2000]), ex_)
@@ -766,9 +769,10 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         if kind == "cancelled":
             stats["cancelled"] += 1
             return
+        cot_res = cot_gen.take(rec)
         key = f"{row['_id']}|{topic}|{v}"
         if kind == "ok" and args.mysql:  # 先写库；只写库模式下写库失败 = 没存下来，算调用失败，下次重跑
-            err = write_mysql(rec)
+            err = write_mysql(rec, cot_res)
             if err:
                 log(f"  写 MySQL 失败 {rec['session_id']}：{err}")
                 if not files:
@@ -791,6 +795,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 have_kn.add(u["unit_id"])
             with f_dlg.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            cot_gen.save(cot_res, out_dir=out)
             g = rec["source"]
             mw.writerow([rec["session_id"], rec["scenic_id"], rec["scenic_name"], g["topic_name"], v, ",".join(x["dialogue_id"] for x in g["style_refs"]),
                          len(rec["turns"]), int(g["needs_review"]), "；".join(g["check_flags"]), g["model"], g["generated_at"], *cs_synth._ic_cols(g)])
@@ -801,6 +806,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 f.write(key + "\n")
             stats["ok"] += 1
             stats["review"] += int(g["needs_review"])
+            cot_gen.count(stats, cot_res)
+            if cot_res and ex_ is not None:
+                ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"))
         else:
             with f_rej.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(dict(key=key, scenic_id=row["_id"], topic=topic, variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")
@@ -848,7 +856,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         conn.close()
     write_stats(out, stats)
     log(f"完成：成功 {stats['ok']}（其中需复核 {stats['review']}），不合格 {stats['rejected']}，调用失败 {stats['failed']}"
-        + (f"，停止前未处理 {stats['cancelled']}" if stats["cancelled"] else "") + f"。\n  输出：{out}")
+        + (f"，停止前未处理 {stats['cancelled']}" if stats["cancelled"] else "") + "。" + cot_gen.summary(stats) + f"\n  输出：{out}")
     return stats
 
 
@@ -876,6 +884,8 @@ def main(argv=None):
     ap.add_argument("--fact-check", default="", help="只输出景区表自相矛盾字段的清单 CSV（票价倒挂、地址与简介不一致），生成时这些字段不用")
     ap.add_argument("--profile", default=str(settings.rel(settings.browser.profile_dir)), help="读 AI 设置的浏览器目录（数据库里有设置时以数据库为准）")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--no-cot", dest="cot", action="store_false",
+                    help="不附带多模态思维链（默认每条生成后再调一次模型写感知 + 五步推理，存进思维链表 / 批次目录 cot_std.jsonl）")
     args = ap.parse_args(argv)
     if args.fact_check:
         rows = conflict_report(args)

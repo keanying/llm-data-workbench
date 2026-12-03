@@ -14,6 +14,7 @@ COMMANDS = {
     "cs-expand": ("workbench.services.synth.cs_expand", "main", "智能客服对话：按景区表真实字段扩展（百万级）"),
     "cs-sources": ("workbench.services.synth.cs_sources", "cli", "扩展用外部资料：export-refs 从 RiSAWOZ / CrossWOZ 提取景点对话"),
     "guide": ("workbench.services.synth.guide_synth", "main", "讲解类训练数据：讲解内容评价 / 子景点个性化讲解"),
+    "cot-fill": ("workbench.services.labeling.cot_gen", "main", "已生成的客服 / 讲解数据补写多模态思维链（感知 + 五步推理，存思维链表）"),
     "cot": ("workbench.services.labeling.cot", "main", "CoT 标注协议 v1.2：check 三层质检 / render 渲染训练样本（inline / field）/ clean 输入清洗 / new 空白骨架"),
     "label": ("workbench.services.labeling.img_label", "main", "AI 标注 · 景点图像识别：img 标注 / export 导出（完整结构、微调样本、四张表 CSV）"),
     "fix": ("workbench.services.fix.data_fix", "main", "已交付数据修正（客服会话 / 个性化讲解）"),

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from fastapi import Body, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from workbench.core import llm
+from workbench.services.labeling import cot_gen
 from workbench.services.synth import cs_expand
 from workbench.services.synth import cs_synth
 from workbench.services.synth import guide_synth
@@ -22,6 +23,7 @@ def register(app, svc):
     CS_DEFAULTS = dict(mode="rewrite", data_dir="", data_type="真实", split="train", city="", intent="", scenic="", scenic_city="", limit=20, variants=1,
                        workers=3, allow_unmapped=False, no_db=False, mysql=True, out="", seed=7, topics="", grade="", only_approved=False, kb="",
                        ai_model="", ai_web_search=None,  # 这两个只对本次生成生效，空 = 用设置页的
+                       cot=True,  # 附带多模态思维链：每条生成后再调一次模型写感知 + 五步推理（ai-label/2.0）
                        files=False)  # 工作台只写 MySQL（不写 dialogs / mapping / *_extract 文件），进度另存小文件
 
     def cs_args(p):
@@ -279,7 +281,7 @@ def register(app, svc):
                   gen_date: str = "", sid: str = ""):
         """讲解评价 / 个性化讲解样本：从 MySQL 流式导出（JSONL / JSON 数组 / CSV）。"""
         t = "narr" if task == "narr" else "eval"
-        fmt = fmt if fmt in ("l1_jsonl", "prov_jsonl", "jsonl", "json", "csv") else "l1_jsonl"
+        fmt = fmt if fmt in ("l1_jsonl", "prov_jsonl", "jsonl", "json", "csv", *cot_gen.EXPORT_FORMATS) else "l1_jsonl"
         f = dict(scenic=scenic, city=city, review=review, verdict=verdict, limit=limit, gen_date=gen_date, sid=sid)
         name = f"guide_{t}_{fmt.replace('_jsonl', '')}_{time.strftime('%Y%m%d_%H%M%S')}.{'jsonl' if fmt.endswith('jsonl') else fmt}"
         mt = "text/csv; charset=utf-8" if fmt == "csv" else "application/json; charset=utf-8"
@@ -305,7 +307,7 @@ def register(app, svc):
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, str(e)) from e
         f = export_filters(locals())
-        ext = {"jsonl": "jsonl", "json": "json", "l1_jsonl": "jsonl", "prov_jsonl": "jsonl"}.get(fmt, "csv")
+        ext = "jsonl" if fmt.endswith("jsonl") else {"json": "json"}.get(fmt, "csv")
         tag = {"llm_rewrite": "rewrite_", "llm_expand": "expand_"}.get(method, "") + {"ok": "ok_", "review": "review_"}.get(review, "")
         name = f"cs_mysql_{tag}{fmt}_{time.strftime('%Y%m%d_%H%M%S')}.{ext}"
         mt = "text/csv; charset=utf-8" if ext == "csv" else "application/json; charset=utf-8"

@@ -46,6 +46,7 @@ from pathlib import Path
 
 from workbench.core import llm
 from workbench.repositories import watermark
+from workbench.services.labeling import cot_gen
 from workbench.services.synth import cs_intents
 from workbench.config import settings
 
@@ -471,12 +472,13 @@ def load_jsonl(path, log=print, should_stop=lambda: False, progress=lambda done,
         if i % 50 == 0 or i == len(lines):
             progress(i, len(lines))
     log(f"已写入 {n} 个会话到 {SESSION_TABLE} / {TURN_TABLE}")
-    return dict(written=n, total=len(lines))
+    c = cot_gen.load_file(Path(path).with_name("cot_std.jsonl"), log) if n == len(lines) else 0  # 同批次的思维链一起补写
+    return dict(written=n, total=len(lines), cot=c)
 
 
 OUT_ROOT = settings.path("out_dir")
 BATCH_PREFIXES = ("cs_synth_", "cs_expand_", "guide_eval_", "guide_narr_")
-BATCH_FILES = ["dialogs.jsonl", "mapping.csv", "source_extract.jsonl", "scenic_extract.jsonl", "knowledge_extract.jsonl", "rejected.jsonl"]
+BATCH_FILES = ["dialogs.jsonl", "cot_std.jsonl", "mapping.csv", "source_extract.jsonl", "scenic_extract.jsonl", "knowledge_extract.jsonl", "rejected.jsonl"]
 _count_cache = {}
 
 
@@ -542,7 +544,8 @@ def batch_dir(name):
 
 # ---------------------------------------------------------------- 从 MySQL 导出（页面「导出」→「从 MySQL」）
 EXPORT_FORMATS = {"l1_jsonl": "标注交付 L1 JSONL（不含答案 / 标签，给标注员）", "prov_jsonl": "溯源 sidecar JSONL（source + 结束方式 + 满意度，仅数据侧 / QC）",
-                  "jsonl": "完整 JSONL（L1 + source，内部用）", "json": "完整 JSON 数组（内部用）", "csv_sessions": "会话表 CSV", "csv_turns": "轮次表 CSV"}
+                  "jsonl": "完整 JSONL（L1 + source，内部用）", "json": "完整 JSON 数组（内部用）", "csv_sessions": "会话表 CSV", "csv_turns": "轮次表 CSV",
+                  **cot_gen.EXPORT_FORMATS}  # 带多模态思维链的标准 JSON / 微调样本（思维链表里有的才导出）
 
 # 交付拆分（校验报告 T2 P0-1 / T3「反标注泄漏」）：标注员只拿 L1；答案、标签、生成参考、质检结论放 provenance sidecar
 L1_KEYS = {
@@ -682,6 +685,9 @@ def export_iter(f, fmt="jsonl", batch=500):
                 rows = scur.fetchmany(batch)
                 if not rows:
                     break
+                if fmt in cot_gen.EXPORT_FORMATS:  # 标准 JSON / 微调样本：按会话 ID 取思维链表
+                    yield "".join(cot_gen.export_rows("cs_label", [r["session_id"] for r in rows], fmt))
+                    continue
                 if fmt == "csv_sessions":
                     out = []
                     for r in rows:
@@ -748,6 +754,8 @@ def main(argv=None):
     ap.add_argument("--mysql", action="store_true", help=f"生成结果同时写进 MySQL：{SESSION_TABLE}（会话）、{TURN_TABLE}（轮次）")
     ap.add_argument("--profile", default=str(settings.rel(settings.browser.profile_dir)), help="读 AI 设置的浏览器目录（和工作台共用），默认服务的")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--no-cot", dest="cot", action="store_false",
+                    help="不附带多模态思维链（默认每条生成后再调一次模型写感知 + 五步推理，存进思维链表 / 批次目录 cot_std.jsonl）")
     args = ap.parse_args(argv)
     if args.load_jsonl:
         load_jsonl(args.load_jsonl, log=lambda m: print(m, flush=True))
@@ -1021,6 +1029,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             rec["source"].update(persona=persona, elapsed=round(time.time() - t0, 1), request_id=meta.get("request_id"))
             if len(hits) > 1:
                 rec["source"]["other_scenic_ids"] = [h["scenic_id"] for h in hits[1:]]
+            cot_gen.safe_attach("cs", rec, cfg, run_id, getattr(args, "cot", True), log)  # 附带多模态思维链（再调一次模型）
             return ("ok", s, v, rec, ex_)
         except NotRelevant as e:
             return ("skipped", s, v, dict(error=str(e), raw=text[:2000]), ex_)
@@ -1031,6 +1040,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         futs = [ex.submit(one, *j) for j in jobs]
         for n, fut in enumerate(as_completed(futs), 1):
             kind, s, v, rec, ex_ = fut.result()
+            cot_res = cot_gen.take(rec)
             with lock:
                 if kind == "cancelled":
                     stats["cancelled"] += 1
@@ -1043,6 +1053,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                             g = rec["source"]  # 样本写进去之后紧跟着记水印
                             watermark.mark(cur, "cs_rewrite", g["watermark"]["key"], rec["session_id"], run_id, model=g.get("model"),
                                            needs_review=g.get("needs_review"))
+                            cot_gen.save(cot_res, cur=cur, run_id=run_id)
                     except Exception as e:  # noqa: BLE001
                         log(f"  写 MySQL 失败 {rec['session_id']}：{type(e).__name__}: {e}")
                         if not files:
@@ -1064,6 +1075,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 if kind == "ok" and files:
                     with f_dlg.open("a", encoding="utf-8") as f:
                         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    cot_gen.save(cot_res, out_dir=out)
                     g = rec["source"]
                     mw.writerow([rec["session_id"], s["id"], v, rec["scenic_id"] or "", rec["scenic_name"], s["attraction_id"], s["attraction_name"],
                                  s["intent"], s["scene"], len(rec["turns"]), int(g["needs_review"]), "；".join(g["check_flags"]), g["model"], g["generated_at"],
@@ -1073,6 +1085,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                     g = rec["source"]
                     stats["ok"] += 1
                     stats["review"] += int(g["needs_review"])
+                    cot_gen.count(stats, cot_res)
+                    if cot_res and ex_ is not None:
+                        ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"))
                 else:
                     with f_rej.open("a", encoding="utf-8") as f:
                         f.write(json.dumps(dict(source_dialogue_id=s["id"], variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")
@@ -1087,7 +1102,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                     log(f"  进度 {n}/{len(jobs)}：成功 {stats['ok']}（需复核 {stats['review']}），跳过 {stats['skipped']}，不合格 {stats['rejected']}，调用失败 {stats['failed']}")
     fm.close()
     log(f"完成：成功 {stats['ok']}（其中需复核 {stats['review']}），非本景区跳过 {stats['skipped']}，不合格 {stats['rejected']}，调用失败 {stats['failed']}"
-        + (f"，停止前未处理 {stats['cancelled']}" if stats["cancelled"] else "") + "。\n"
+        + (f"，停止前未处理 {stats['cancelled']}" if stats["cancelled"] else "") + "。" + cot_gen.summary(stats) + "\n"
           f"  生成：{f_dlg}\n  原始：{f_src}\n  对照：{f_map}" + (f"\n  不合格 / 失败：{f_rej}" if stats["rejected"] or stats["failed"] else ""))
     return stats
 

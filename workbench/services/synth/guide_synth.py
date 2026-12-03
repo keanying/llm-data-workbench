@@ -33,6 +33,7 @@ from pathlib import Path
 from workbench.core import llm
 from workbench.config import settings
 from workbench.repositories import watermark
+from workbench.services.labeling import cot_gen
 from workbench.services.synth import cs_expand
 from workbench.services.synth import cs_sources
 from workbench.services.synth import cs_synth
@@ -664,7 +665,8 @@ def load_jsonl(task, path, log=print, should_stop=lambda: False, progress=lambda
             if i % 200 == 0 or i == len(lines):
                 progress(i, len(lines))
     log(f"已写入 {n} 条到 {table(task).strip('`')}")
-    return dict(written=n, total=len(lines))
+    c = cot_gen.load_file(Path(path).with_name("cot_std.jsonl"), log) if n == len(lines) else 0  # 同批次的思维链一起补写
+    return dict(written=n, total=len(lines), cot=c)
 
 
 def table(task):
@@ -732,6 +734,9 @@ def export_iter(task, f, fmt="jsonl"):
                 rows = cur.fetchmany(500)
                 if not rows:
                     break
+                if fmt in cot_gen.EXPORT_FORMATS:  # 标准 JSON / 微调样本：按记录 ID 取思维链表
+                    yield "".join(cot_gen.export_rows("ge_label" if task == "eval" else "nar_label", [r[key] for r in rows], fmt))
+                    continue
                 out = []
                 for r in rows:
                     if fmt == "csv":
@@ -830,7 +835,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             cur.execute(ddl(task))
             watermark.ensure(cur)
 
-    def write_mysql(rec):
+    def write_mysql(rec, cot_res=None):
         nonlocal conn
         import pymysql
         from workbench.core import db
@@ -843,6 +848,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                     g = rec["source"]  # 样本写进去之后紧跟着记水印：这个生成单元完成了
                     watermark.mark(cur, ds, g["watermark"]["key"], rec.get("eval_task_id") or rec.get("request_id"), run_id,
                                    model=g.get("model"), needs_review=g.get("needs_review"))
+                    cot_gen.save(cot_res, cur=cur, run_id=run_id)
                 return None
             except Exception as e:  # noqa: BLE001
                 conn = None
@@ -887,6 +893,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             rec = build_record(task, row, u, v, plan, js, cfg)
             watermark.stamp(rec["source"], ds, f"{u['unit_id']}|{v}", run_id)
             rec["source"].update(scenic_name=row["_name"], elapsed=round(time.time() - t0, 1), request_id_llm=meta.get("request_id"))
+            cot_gen.safe_attach(task, rec, cfg, run_id, getattr(args, "cot", True), log)  # 附带多模态思维链（再调一次模型）
             return ("ok", sid, u, v, plan, rec, ex_)
         except Exception as e:  # noqa: BLE001
             return ("rejected", sid, u, v, plan, dict(error=f"{type(e).__name__}: {e}", raw=text[:2000]), ex_)
@@ -896,10 +903,11 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         if kind == "cancelled":
             stats["cancelled"] += 1
             return
+        cot_res = cot_gen.take(rec)
         row = byid[sid]
         key = f"{u['unit_id']}|{v}"
         if kind == "ok" and args.mysql:  # 先写库；只写库模式下写库失败算调用失败，下次重跑
-            err = write_mysql(rec)
+            err = write_mysql(rec, cot_res)
             if err:
                 log(f"  写 MySQL 失败：{err}")
                 if not files:
@@ -911,6 +919,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 have_kn.add(u["unit_id"])
             with f_dlg.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            cot_gen.save(cot_res, out_dir=out)
             g = rec["source"]
             rid = rec.get("eval_task_id") or rec.get("request_id")
             summary = (f"{rec['eval_result']['verdict']} {(rec['eval_result'].get('scores') or {}).get('总分', '')}" if task == "eval"
@@ -924,6 +933,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 f.write(key + "\n")
             stats["ok"] += 1
             stats["review"] += int(g["needs_review"])
+            cot_gen.count(stats, cot_res)
+            if cot_res and ex_ is not None:
+                ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"))
         else:
             with f_rej.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(dict(key=key, scenic_id=sid, unit_id=u["unit_id"], variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")
@@ -969,7 +981,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         conn.close()
     cs_expand.write_stats(out, stats)
     log(f"完成：成功 {stats['ok']}（其中需复核 {stats['review']}），不合格 {stats['rejected']}，调用失败 {stats['failed']}"
-        + (f"，停止前未处理 {stats['cancelled']}" if stats["cancelled"] else "") + f"。\n  输出：{out}")
+        + (f"，停止前未处理 {stats['cancelled']}" if stats["cancelled"] else "") + "。" + cot_gen.summary(stats) + f"\n  输出：{out}")
     return stats
 
 
@@ -990,6 +1002,8 @@ def main(argv=None):
     ap.add_argument("--preview", action="store_true")
     ap.add_argument("--profile", default=str(settings.rel(settings.browser.profile_dir)))
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--no-cot", dest="cot", action="store_false",
+                    help="不附带多模态思维链（默认每条生成后再调一次模型写感知 + 五步推理，存进思维链表 / 批次目录 cot_std.jsonl）")
     args = ap.parse_args(argv)
     if args.preview:
         import sys

@@ -8,7 +8,7 @@ import json
 import shutil
 
 from workbench.services.synth import cs_synth
-from workbench.repositories import watermark
+from workbench.repositories import cot_store, watermark
 from workbench.core import db
 from workbench.services.synth import guide_synth
 
@@ -90,7 +90,7 @@ def clear(datasets, scope="all", log=print, batch=2000):
     done = {}
     for ds_id in datasets:
         ds = DATASETS[ds_id]
-        n, keys = 0, []
+        n, keys, rids = 0, [], []
         with db.cursor() as cur:
             if ds["kind"] == "cs":
                 if not db.table_exists(cur, db.ident(cs_synth.SESSION_TABLE)):
@@ -108,6 +108,7 @@ def clear(datasets, scope="all", log=print, batch=2000):
                             keys.append(_key(ds_id, json.loads(r["source"] or "{}")))
                         except ValueError:
                             pass
+                    rids += [r["session_id"] for r in rows]
                     pairs = [(r["session_id"], r["travel_date"]) for r in rows]
                     ph = ",".join(["(%s,%s)"] * len(pairs))
                     flat = [x for p in pairs for x in p]
@@ -129,9 +130,16 @@ def clear(datasets, scope="all", log=print, batch=2000):
                             keys.append(_key(ds_id, json.loads(r["record_json"]).get("source")))
                         except ValueError:
                             pass
+                    rids += [r["id"] for r in rows]
                     cur.execute(f"DELETE FROM {t} WHERE {idc} IN ({','.join(['%s'] * len(rows))})", [r["id"] for r in rows])
                     n += len(rows)
                     log(f"{ds['name']}：已删 {n} 条")
+        if rids:  # 这些记录的多模态思维链一起删
+            try:
+                c = cot_store.delete({"cs": "cs_label", "eval": "ge_label", "narr": "nar_label"}[ds.get("task") or "cs"], rids)
+                log(f"{ds['name']}：思维链删了 {c} 条")
+            except Exception as e:  # noqa: BLE001
+                log(f"{ds['name']}：删思维链失败 {type(e).__name__}: {e}")
         dirs = _drop_progress(ds_id, None if scope == "all" else keys)
         wm = watermark.unmark(WM[ds_id], None if scope == "all" else [k for k in keys if k])
         log(f"{ds['name']}：共删 {n} 条；" + (f"水印已清空（{wm} 条），本机批次目录删了 {dirs} 个" if scope == "all"

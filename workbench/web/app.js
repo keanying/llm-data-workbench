@@ -934,6 +934,10 @@
     <//>`;
   }
 
+  // 带多模态思维链的导出（生成时附带的感知 + 五步推理，存在思维链表里；没有思维链的记录不导出，微调样本不含需复核的）
+  const COT_FMT = { std_jsonl: '标准 JSON（感知 + 五步推理 + 结果）', sft_jsonl: '微调样本（<think> 思维链 + <answer> 结果）',
+    swift_jsonl: '微调样本（ms-swift / LLaMA-Factory）' };
+
   /** 从 MySQL 两张表按条件导出（流式下载，百万条也行） */
   function CsExportDb({ cities, bt }) {
     const [f, setF] = useState({ ds: 'cs', method: '', city: '', scenic: '', review: '', verdict: '', range: null, fmt: 'l1_jsonl', limit: 0 });
@@ -948,7 +952,7 @@
     };
     const count = async () => { setBusy(true); try { setCnt(await api((gd ? '/api/gd/export/count?' : '/api/cs/export/count?') + qs())); } catch (e) { Toast.error(e.message); } setBusy(false); };
     const formats = gd ? { l1_jsonl: '标注交付 L1 JSONL（不含标准答案，给标注员）', prov_jsonl: '溯源 sidecar JSONL（标准答案 + source，仅数据侧 / QC）',
-      jsonl: '完整 JSONL（L1 + 答案 + source，内部用）', json: '完整 JSON 数组（内部用）', csv: '表 CSV（含 record_json）' }
+      jsonl: '完整 JSONL（L1 + 答案 + source，内部用）', json: '完整 JSON 数组（内部用）', csv: '表 CSV（含 record_json）', ...COT_FMT }
       : (bt && bt.formats) || { jsonl: '会话 JSONL', json: '会话 JSON 数组', csv_sessions: '会话表 CSV', csv_turns: '轮次表 CSV' };
     const setDs = (v) => { setF((o) => ({ ...o, ds: v, fmt: 'l1_jsonl' })); setCnt(null); };
     return html`<div className="form cs-exp">
@@ -1040,7 +1044,7 @@
 
   const CS_MODE_NAME = { rewrite: '改写客服对话', expand: '扩展客服对话', guide_eval: '讲解内容评价', guide_narr: '个性化讲解' };
   const CS_DEF = { data_type: '真实', split: 'train', city: '', intent: [], scenic: '', scenic_city: '', limit: 20, variants: 1, workers: 3, allow_unmapped: false,
-    topics: [], grade: [], only_approved: false, kb: [], ai_model: '', ai_web_search: false };
+    topics: [], grade: [], only_approved: false, kb: [], ai_model: '', ai_web_search: false, cot: true };
   const CS_DS = { rewrite: 'cs_rewrite', expand: 'cs_expand', guide_eval: 'eval', guide_narr: 'narr' };
   const CS_TD = { rewrite: { ds: 'cs', method: 'llm_rewrite' }, expand: { ds: 'cs', method: 'llm_expand' }, guide_eval: { ds: 'eval' }, guide_narr: { ds: 'narr' } };
 
@@ -1063,6 +1067,7 @@
           const x = { ...o[m], ...(saved[m] || {}) };
           for (const k of ['intent', 'topics', 'grade', 'kb']) if (typeof x[k] === 'string') x[k] = x[k].split(',').filter(Boolean);
           if (x.ai_web_search == null) x.ai_web_search = false;
+          if (x.cot == null) x.cot = true;
           return [m, x];
         })));
       });
@@ -1179,6 +1184,8 @@
             <${Field} label="选项">
               <span className="muted sm">数据只写 MySQL；参数按生成方式分别保存</span>
               ${!scen && html`<${Checkbox} checked=${p.allow_unmapped} onChange=${(e) => set('allow_unmapped')(e.target.checked)}>对不到我们景区的也生成<//>`}
+              <${Tooltip} content="每条生成后再调一次模型，按标注规则写「感知 + 五步推理」（ai-label/2.0 标准 JSON），程序校验，不通过的标需复核；导出里选「标准 JSON / 微调样本」">
+                <${Checkbox} checked=${p.cot !== false} onChange=${(e) => set('cot')(e.target.checked)}>附带多模态思维链<//><//>
               <span style=${{ flex: 1 }}></span>
               <${Button} onClick=${() => setCapOpen(true)} icon=${html`<${Ic.IconHistogram} />`}>可生成总量<//>
               <${Button} onClick=${doPreview} loading=${pvBusy} icon=${html`<${Ic.IconSearch} />`}>预估（不调模型）<//>
@@ -1547,9 +1554,11 @@
   };
   const TD_FMT = {
     cs: [['l1_jsonl', '标注交付 L1 JSONL（给标注员，不含结束方式 / 满意度 / source）'], ['prov_jsonl', '溯源 sidecar JSONL（结束方式 + 满意度 + source）'],
-      ['jsonl', '完整 JSONL（L1 + source）'], ['json', '完整 JSON 数组'], ['csv_sessions', '会话表 CSV（Excel 直接打开）'], ['csv_turns', '轮次表 CSV（一行一条消息）']],
+      ['jsonl', '完整 JSONL（L1 + source）'], ['json', '完整 JSON 数组'], ['csv_sessions', '会话表 CSV（Excel 直接打开）'], ['csv_turns', '轮次表 CSV（一行一条消息）'],
+      ...Object.entries(COT_FMT)],
     gd: [['l1_jsonl', '标注交付 L1 JSONL（给标注员，不含标准答案）'], ['prov_jsonl', '溯源 sidecar JSONL（标准答案 + source）'],
-      ['jsonl', '完整 JSONL（L1 + 答案 + source）'], ['json', '完整 JSON 数组'], ['csv', '表 CSV（含 record_json，Excel 直接打开）']],
+      ['jsonl', '完整 JSONL（L1 + 答案 + source）'], ['json', '完整 JSON 数组'], ['csv', '表 CSV（含 record_json，Excel 直接打开）'],
+      ...Object.entries(COT_FMT)],
   };
   const TD_METHOD = { llm_rewrite: '改写真实对话', llm_expand: '按景区数据扩展', llm_eval: '讲解内容评价', llm_narr: '个性化讲解' };
   const parseYmd = (v) => (v && /^\d{8}$/.test(v) ? new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6)) : null);
