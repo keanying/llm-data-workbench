@@ -107,7 +107,7 @@ cd llm-data-workbench
 
 `standard.validate()` 校验 Schema 和多模态规则 MM1~MM7（媒体全覆盖、定位合法、证据可回查、先看再想、感知不认名字……）。
 说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（8 条，含图片 / 语音 / 录音转写 / 卡片）在
-`docs/样例/标准JSON_五个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。
+`docs/样例/标准JSON_五个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。字段手册 `docs/样例/字段手册.html`（浏览器打开即可）用 `python docs/样例/build_field_viewer.py` 重新生成。
 
 ## 项目结构
 
