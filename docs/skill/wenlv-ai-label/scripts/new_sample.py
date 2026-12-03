@@ -1,0 +1,128 @@
+"""按数据集生成空白标注样本（ai-label/2.0 骨架）：raw 原样放入，媒体索引、5 步阶段、output 字段、meta 自动填好，其余留空给标注员写。
+
+    python scripts/new_sample.py CS --raw 会话.json -o CS_样本.json
+    python scripts/new_sample.py IMG --raw 图片行.json --prelabel 候选.json --annotator A01 -o IMG_样本.json
+    python scripts/new_sample.py SEN --raw 评论.jsonl -o SEN_待标.jsonl      # 一个文件多条原始记录：一条出一个骨架
+
+raw 文件就是交付数据 / 客户语料的原始记录（字段名、层级不改）；.jsonl 一行一条，.json 单条或数组。
+骨架本身校验不过（感知、推理、结果都是空的），写完再跑 scripts/validate.py。
+"""
+import argparse
+import copy
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 从任何目录运行都能找到 _common / ailabel
+
+from _common import SKILL, TASKS, read_samples, standard, write_samples
+
+_EXAMPLES = {}
+
+
+def example(task):
+    if task not in _EXAMPLES:
+        _EXAMPLES[task] = json.loads((SKILL / "examples" / f"{task}.json").read_text(encoding="utf-8"))[0]
+    return _EXAMPLES[task]
+
+
+def blank(v):
+    """样例的值 → 空白：字符串 ""、数字 / 布尔 null、对象逐个字段置空、对象数组留 1 个空白元素示范结构。"""
+    if isinstance(v, dict):
+        return {k: blank(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [blank(v[0])] if v and isinstance(v[0], dict) else []
+    return "" if isinstance(v, str) else None
+
+
+def media_of(task, raw):
+    """按数据集从 raw 里找出媒体，生成 media 索引（路径指向 raw，不搬运数据）。"""
+    out = []
+    if task == "IMG":
+        m = dict(id="img1", type="image", role="待识别图片（游客点评图）", url_path="image_url", text_path=None)
+        if raw.get("width") and raw.get("height"):
+            m.update(width=raw["width"], height=raw["height"])
+        out.append(m)
+    elif task == "CS":
+        n = {"image": 0, "voice": 0, "card": 0}
+        for i, t in enumerate(raw.get("turns") or []):
+            mt = t.get("msg_type")
+            if mt not in n:
+                continue
+            n[mt] += 1
+            who = "游客" if t.get("role") == "user" else "客服"
+            if mt == "image":
+                out.append(dict(id=f"img{n[mt]}", type="image", role=f"第 {t.get('turn')} 轮{who}发送的图片", url_path=f"turns[{i}].text", text_path=None))
+            elif mt == "voice":
+                out.append(dict(id=f"aud{n[mt]}", type="audio", role=f"第 {t.get('turn')} 轮{who}语音（识别文字）", url_path=None, text_path=f"turns[{i}].text"))
+            else:
+                out.append(dict(id=f"card{n[mt]}", type="card", role=f"第 {t.get('turn')} 轮{who}发送的卡片", url_path=None, text_path=f"turns[{i}].text"))
+    elif task == "GE":
+        clip = raw.get("guide_clip") or {}
+        m = dict(id="aud1", type="audio", role="讲解录音（ASR 转写）", url_path="guide_clip.media_url", text_path="guide_clip.asr_text")
+        if clip.get("duration_sec") is not None:
+            m["duration_sec"] = clip["duration_sec"]
+        out.append(m)
+    elif task == "SEN":
+        for i, _ in enumerate(raw.get("images") or []):
+            out.append(dict(id=f"img{i + 1}", type="image", role=f"评论配图第 {i + 1} 张", url_path=f"images[{i}]", text_path=None))
+    return out  # NAR / REC / PRI：纯文本 / 结构化，没有媒体
+
+
+def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="真实"):
+    ex = example(task)
+    rid = raw.get(standard.RAW_ID[task])
+    if rid is None:
+        raise SystemExit(f"raw 里没有主键 {standard.RAW_ID[task]}：确认数据集选对了（{task} {standard.TASK_NAME[task]}）")
+    sid = sample_id or f"{standard.DATASET[task].split('_')[0]}l_{rid}_v1"
+    media = media_of(task, raw)
+    if task == "IMG" and prelabel is None:
+        prelabel = {"candidates": [dict(blank(ex["prelabel"]["candidates"][0]), no=n) for n in "ABC"]}
+    steps = []
+    for s, hint in zip(ex["reasoning"]["steps"], standard.STAGE_HINT[task]):
+        st = {"no": s["no"], "stage": s["stage"], "title": s["title"] if task == "REC" else hint, "content": "", "evidence": []}
+        if "items" in s:
+            st["items"] = []
+        if "calc" in s:
+            st["calc"] = blank(s["calc"])
+        steps.append(st)
+    meta = {"dataset": standard.DATASET[task], "model": "人工标注", "prompt_version": "manual", "labeled_at": "",
+            "watermark": {"dataset": standard.DATASET[task], "key": sid, "run_id": ""}, "source_record_id": str(rid), "origin": origin}
+    if annotator:
+        meta.update(annotator_id=annotator, review_status="submitted")
+    std = {"schema": standard.SCHEMA_VERSION, "sample_id": sid, "task": task, "task_name": standard.TASK_NAME[task], "modalities": [],
+           "raw": copy.deepcopy(raw), "raw_hidden": list(standard.IMG_HIDDEN) if task == "IMG" else [],
+           "prelabel": prelabel if task == "IMG" else None, "media": media,
+           "perception": [{"id": f"p{i}", "media": m["id"], "aspect": "", "desc": "", "region": {"whole": True}, "clarity": "清晰"}
+                          for i, m in enumerate(media, 1)],
+           "reasoning": {"steps": steps, "summary": ""}, "output": blank(ex["output"]),
+           "quality": {"needs_review": True, "checks": [], "flags": ["未质检"]}, "meta": meta}
+    std["modalities"] = standard.modalities_of(std)
+    return std
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="生成空白标注样本（ai-label/2.0 骨架）")
+    ap.add_argument("task", choices=TASKS, help="数据集代码：" + "、".join(f"{t} {standard.TASK_NAME[t]}" for t in TASKS))
+    ap.add_argument("--raw", required=True, help="原始记录（.json 单条 / 数组，.jsonl 一行一条）")
+    ap.add_argument("--prelabel", help="IMG：3 个候选（{\"candidates\": [...]}，和平台给标注员看的一致）")
+    ap.add_argument("--id", help="sample_id（只有一条原始记录时可指定；默认 <数据集>l_<主键>_v1）")
+    ap.add_argument("--annotator", help="标注员 ID（写进 meta.annotator_id）")
+    ap.add_argument("--origin", default="真实", choices=["真实", "构造"], help="数据来源，默认 真实")
+    ap.add_argument("-o", "--out", help="输出文件（.json / .jsonl）；不给就打印")
+    a = ap.parse_args(argv)
+    raws = read_samples(a.raw)
+    pre = read_samples(a.prelabel)[0] if a.prelabel else None
+    if a.id and len(raws) > 1:
+        raise SystemExit("--id 只能在一条原始记录时用")
+    out = [skeleton(a.task, r, a.id, pre, a.annotator, a.origin) for r in raws]
+    if a.out:
+        write_samples(a.out, out)
+        print(f"已生成 {len(out)} 个骨架 → {a.out}", file=sys.stderr)
+    else:
+        print(json.dumps(out[0] if len(out) == 1 else out, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

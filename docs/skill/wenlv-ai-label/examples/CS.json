@@ -1,0 +1,765 @@
+[
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "csl_cs_20260701_3056388360_v1",
+    "task": "CS",
+    "task_name": "智能客服对话",
+    "modalities": [
+      "card",
+      "text"
+    ],
+    "raw": {
+      "session_id": "cs_20260701_3056388360",
+      "channel": "APP-在线客服",
+      "visitor_id": null,
+      "scenic_id": null,
+      "scenic_name": "白河县天宝梯彩农园景区",
+      "start_time": null,
+      "related_order_id": null,
+      "turns": [
+        {
+          "turn": 1,
+          "role": "user",
+          "msg_type": "text",
+          "text": "在吗，想问下白河县天宝梯彩农园景区的门票",
+          "ts": null
+        },
+        {
+          "turn": 2,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "您好，亲，欢迎咨询白河县天宝梯彩农园景区~请问有什么可以帮您？",
+          "ts": null
+        },
+        {
+          "turn": 3,
+          "role": "user",
+          "msg_type": "text",
+          "text": "我周末打算带孩子过去，门票多少钱呀？小孩有没有优惠票？另外景区能停车不？",
+          "ts": null
+        },
+        {
+          "turn": 4,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "亲，景区不是免费的哈。成人票旺季120元，淡季60元，优惠票60元，您可以先看看这张卡片~",
+          "ts": null
+        },
+        {
+          "turn": 5,
+          "role": "agent",
+          "msg_type": "card",
+          "text": "[门票卡片] 成人票（淡季） ¥60 / 成人票（旺季） ¥120 / 优惠票 ¥60",
+          "ts": null
+        },
+        {
+          "turn": 6,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "停车方面您放心，景区有停车场，一共200个车位。另外景区支持线上购票，您可以在APP上提前买好，到了直接入园更方便。孩子具体身高年龄的优惠政策，这个以景区官方公告为准哈~",
+          "ts": null
+        },
+        {
+          "turn": 7,
+          "role": "user",
+          "msg_type": "text",
+          "text": "好的，那我提前线上买票。谢谢啦",
+          "ts": null
+        },
+        {
+          "turn": 8,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "不客气的亲，祝您和孩子游玩愉快，欢迎再来咨询~",
+          "ts": null
+        }
+      ],
+      "session_duration_sec": null
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "card1",
+        "type": "card",
+        "role": "第 5 轮客服发送的门票卡片",
+        "url_path": null,
+        "text_path": "turns[4].text"
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "card1",
+        "aspect": "卡片内容",
+        "desc": "门票卡片列出三种票：成人票淡季 60 元、旺季 120 元，优惠票 60 元",
+        "region": {
+          "char": [
+            7,
+            43
+          ]
+        },
+        "quote": "成人票（淡季） ¥60 / 成人票（旺季） ¥120 / 优惠票 ¥60",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "card1",
+        "aspect": "卡片内容",
+        "desc": "卡片只有票种和价格，没有写优惠票适用的身高 / 年龄条件",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      }
+    ],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "逐轮读对话、找诉求句",
+          "content": "共 8 轮，第 5 轮是客服发的门票卡片（p1）。第 1 轮游客说想问门票，是引出话题；第 3 轮一句话问了三件事：门票多少钱、小孩有没有优惠票、景区能不能停车；第 7 轮是告知，不是提问。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[0].text",
+              "quote": "想问下白河县天宝梯彩农园景区的门票"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[2].text",
+              "quote": "门票多少钱呀？小孩有没有优惠票？另外景区能停车不？"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[6].text",
+              "quote": "那我提前线上买票"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "意图候选与槽位",
+          "content": "第 3 轮拆出三个候选诉求：①门票价格（收费）②儿童优惠票（收费）③停车（状态）。卡片（p1）与第 4 轮文字报价一致，票种槽位取成人票、儿童票；「周末」不是具体日期，「带孩子」没说几个人，日期、人数取不到。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[3].text",
+              "quote": "成人票旺季120元，淡季60元，优惠票60元"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-槽位规则(5)",
+              "quote": "不得推断未提及信息：没说人数就不填人数，没提日期就不填日期"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照意图定义与拆分口径",
+          "content": "门票价格和儿童优惠共享对象「门票」、都问价格，属同一诉求，按口径不拆，合成 1 个收费类意图；停车是另一个对象、问能不能停（状态），拆成第 2 个意图。两个意图各自能单独作答。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T2-多意图拆分(2)",
+              "quote": "共享业务对象 + 同一诉求 → 不拆；共享业务对象 + 诉求类型不同 → 拆"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-多意图拆分(3)",
+              "quote": "拆出的每个意图必须可独立生成一条回复"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-意图判定(2)(3)",
+              "quote": "问状态/事实 → 状态类；问价格 → 收费类"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "不另立的诉求、缺失槽位不补",
+          "content": "第 1 轮是引子、第 7 轮是告知，不另立意图；visit_date、people_count 取不到，不写；卡片没有优惠票的适用条件（p2），客服也说以公告为准，回复里不补身高年龄数字。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-槽位规则(2)",
+              "quote": "无法提取的槽位不写该 key，禁止填 null / 未知"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[5].text",
+              "quote": "孩子具体身高年龄的优惠政策，这个以景区官方公告为准"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "意图 / 槽位 / 回复",
+          "content": "2 个意图，按原文语序编号：①收费 · 门票（成人票、儿童票）②状态 · 停车场；一级 / 二级分类：①价格咨询 / 门票价格 ②服务设施 / 停车，整段记多意图复合 / 2 个诉求；回复取自第 4~6 轮客服原话和卡片。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "turns[3].text",
+              "quote": "成人票旺季120元，淡季60元，优惠票60元"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[5].text",
+              "quote": "景区有停车场，一共200个车位"
+            }
+          ]
+        }
+      ],
+      "summary": "第3轮游客一句话问了门票多少钱、小孩有没有优惠票、能不能停车。客服第5轮门票卡片与第4轮文字报价一致。前两问共享对象门票且都问价格，按口径不拆，合为1个收费类意图，票种槽位为成人票和儿童票；停车是另一对象，拆为状态类意图。周末不是具体日期、人数未说，槽位省略；卡片无儿童优惠条件，回复不补数字。"
+    },
+    "output": {
+      "intents": [
+        {
+          "no": 1,
+          "category": "价格咨询",
+          "subcategory": "门票价格",
+          "intent": "收费",
+          "item": "门票",
+          "need": "票价及儿童优惠",
+          "turn": 3,
+          "slots": {
+            "ticket_type": [
+              "成人票",
+              "儿童票"
+            ],
+            "need_type": "票价"
+          },
+          "answer": "成人票旺季120元、淡季60元，优惠票60元；孩子具体身高年龄的优惠政策以景区官方公告为准。"
+        },
+        {
+          "no": 2,
+          "category": "服务设施",
+          "subcategory": "停车",
+          "intent": "状态",
+          "item": "停车场",
+          "need": "能否停车",
+          "turn": 3,
+          "slots": {
+            "facility": "停车场",
+            "need_type": "是否提供"
+          },
+          "answer": "景区有停车场，共200个车位。"
+        }
+      ],
+      "intent_class": {
+        "level1": "多意图复合",
+        "level2": "2 个诉求"
+      },
+      "no_business_intent": false
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "意图不超过 3 个，按原文语序编号",
+          "pass": true
+        },
+        {
+          "rule": "槽位用英文 key，缺失即省略",
+          "pass": true
+        },
+        {
+          "rule": "回复里的价格、数量和对话 / 卡片原文一致",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "cs_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "cs_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.9,
+      "watermark": {
+        "dataset": "cs_label",
+        "key": "cs_20260701_3056388360|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "cs_20260701_3056388360",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "多意图",
+        "卡片与文字互证"
+      ],
+      "notes": "raw 取自交付会话；visitor_id、scenic_id、start_time、related_order_id、session_duration_sec、各轮 ts、agent_id 手头没有原值，置 null / 省略。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "csl_cs_20260815_000231_v1",
+    "task": "CS",
+    "task_name": "智能客服对话",
+    "modalities": [
+      "image",
+      "audio",
+      "text"
+    ],
+    "raw": {
+      "session_id": "cs_20260815_000231",
+      "channel": "小程序-在线客服",
+      "visitor_id": "V52318764",
+      "scenic_id": "PFTSCE01001756",
+      "scenic_name": "天坛公园",
+      "start_time": "2026-08-15 09:12:05",
+      "related_order_id": null,
+      "turns": [
+        {
+          "turn": 1,
+          "role": "user",
+          "msg_type": "text",
+          "text": "你好",
+          "ts": "09:12:05"
+        },
+        {
+          "turn": 2,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "您好，很高兴为您服务～请问有什么可以帮您？",
+          "ts": "09:12:09",
+          "agent_id": "ROBOT"
+        },
+        {
+          "turn": 3,
+          "role": "user",
+          "msg_type": "image",
+          "text": "https://dimg04.c-ctrip.com/images/1mh6c12000h7w8zjk3C96_W_640_10000.jpg?proc=autoorient",
+          "ts": "09:12:31"
+        },
+        {
+          "turn": 4,
+          "role": "user",
+          "msg_type": "voice",
+          "text": "我现在就在这个大殿前面 这个能进去里面参观吗 门票里含不含",
+          "ts": "09:12:40"
+        },
+        {
+          "turn": 5,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "亲，殿内是否开放参观、是否需要另购联票，请以景区当天公告和现场指引为准哈～",
+          "ts": "09:13:26",
+          "agent_id": "A1027"
+        },
+        {
+          "turn": 6,
+          "role": "user",
+          "msg_type": "text",
+          "text": "好吧 那厕所在哪",
+          "ts": "09:14:02"
+        },
+        {
+          "turn": 7,
+          "role": "agent",
+          "msg_type": "text",
+          "text": "您可以在小程序首页点「导览地图」，查看离您最近的卫生间位置～",
+          "ts": "09:14:39",
+          "agent_id": "A1027"
+        }
+      ],
+      "session_duration_sec": 214
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "img1",
+        "type": "image",
+        "role": "第 3 轮游客发送的现场照片",
+        "url_path": "turns[2].text",
+        "text_path": null
+      },
+      {
+        "id": "aud1",
+        "type": "audio",
+        "role": "第 4 轮游客语音（识别文字）",
+        "url_path": null,
+        "text_path": "turns[3].text"
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "img1",
+        "aspect": "主体形态",
+        "desc": "正面拍摄一座圆形平面、三重檐攒尖顶的殿宇，底层有朱红门窗",
+        "region": {
+          "bbox": [
+            110,
+            50,
+            945,
+            640
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "img1",
+        "aspect": "参照物",
+        "desc": "拍摄位置在殿前台阶下方，殿门正对镜头，台阶上游客很多",
+        "region": {
+          "bbox": [
+            170,
+            560,
+            870,
+            1000
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p3",
+        "media": "aud1",
+        "aspect": "诉求",
+        "desc": "问指代对象「这个」能不能进去参观",
+        "region": {
+          "char": [
+            12,
+            22
+          ]
+        },
+        "quote": "这个能进去里面参观吗",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p4",
+        "media": "aud1",
+        "aspect": "诉求",
+        "desc": "问门票是否包含（进殿参观）",
+        "region": {
+          "char": [
+            23,
+            29
+          ]
+        },
+        "quote": "门票里含不含",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p5",
+        "media": "aud1",
+        "aspect": "指代",
+        "desc": "「这个大殿」没有说名字，要靠前一轮照片确定",
+        "region": {
+          "char": [
+            5,
+            9
+          ]
+        },
+        "quote": "这个大殿",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p6",
+        "media": "aud1",
+        "aspect": "识别质量",
+        "desc": "语音识别文字无标点、口语化，没有明显错字",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      }
+    ],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "逐轮读对话、找诉求句",
+          "content": "第 3 轮游客发来照片（p1、p2），第 4 轮语音说「这个大殿」（p5），问能不能进去参观（p3）和门票含不含（p4），语音转写可读（p6）；第 6 轮文字问厕所在哪。第 1 轮是寒暄。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p5"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "perception",
+              "ref": "p6"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[5].text",
+              "quote": "那厕所在哪"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "意图候选与槽位（跨模态指代）",
+          "content": "语音里的「这个大殿」指第 3 轮照片里正对镜头的圆形三重檐殿宇（p1、p2），事项记为「大殿」；对它有两个诉求：能否进入参观（p3）、门票是否包含（p4）。第 6 轮另有一个诉求：卫生间位置。日期、人数、订单号都没提。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-指代消解(1)",
+              "quote": "指代词和省略要回溯上文（含图片、语音、卡片）确定对象"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照意图定义与拆分口径",
+          "content": "「能否进殿参观」问状态，「门票含不含」问门票包含范围、属政策，同一对象但诉求类型不同，按口径拆成 2 个；「厕所在哪」问位置，属导览。共 3 个意图，没超上限。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T2-多意图拆分(2)",
+              "quote": "共享业务对象 + 诉求类型不同 → 拆"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-意图判定",
+              "quote": "问位置 → 导览；问是否包含 / 规则 → 政策；问开放 → 状态"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "不另立的诉求、缺失槽位不补",
+          "content": "照片只用来确定「这个」指哪座建筑，不在标注里写图外的建筑名称；客服没有给出殿内是否开放、是否含票的确切答案，回复照原话写以景区公告为准，不编。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "turns[4].text",
+              "quote": "请以景区当天公告和现场指引为准"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-指代消解(2)",
+              "quote": "图中对象用通用名，不写只能靠图外知识得到的专名"
+            },
+            {
+              "type": "rule",
+              "ref": "T2-回复规则(3)",
+              "quote": "无依据时不得给出看似精确的假数字"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "意图 / 槽位 / 回复",
+          "content": "3 个意图：①状态 · 大殿（能否进入参观）②政策 · 大殿（门票是否包含）③导览 · 卫生间（位置）；一级 / 二级分类：①设施状态 / 是否开放 ②票务政策 / 门票包含范围 ③服务设施 / 厕所，整段记多意图复合 / 3 个诉求；回复取自第 5、7 轮客服原话。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "turns[4].text",
+              "quote": "殿内是否开放参观、是否需要另购联票"
+            },
+            {
+              "type": "raw",
+              "ref": "turns[6].text",
+              "quote": "查看离您最近的卫生间位置"
+            }
+          ]
+        }
+      ],
+      "summary": "游客第3轮发来现场照片，第4轮语音说这个大殿能不能进去参观、门票含不含。语音里的这个大殿指照片中正对镜头的圆形三重檐殿宇，对它问开放和含票两件事，诉求类型不同拆为状态与政策两个意图；第6轮问厕所位置为导览意图。客服没给确切答复，回复照原话写以公告为准；照片只用于消解指代，不写图外名称。"
+    },
+    "output": {
+      "intents": [
+        {
+          "no": 1,
+          "category": "设施状态",
+          "subcategory": "是否开放",
+          "intent": "状态",
+          "item": "大殿",
+          "need": "能否进入参观",
+          "turn": 4,
+          "slots": {
+            "facility": "大殿",
+            "need_type": "是否开放"
+          },
+          "answer": "殿内是否开放参观请以景区当天公告和现场指引为准。"
+        },
+        {
+          "no": 2,
+          "category": "票务政策",
+          "subcategory": "门票包含范围",
+          "intent": "政策",
+          "item": "大殿",
+          "need": "门票是否包含进殿参观",
+          "turn": 4,
+          "slots": {
+            "facility": "大殿",
+            "policy": "门票包含范围"
+          },
+          "answer": "是否需要另购联票请以景区当天公告和现场指引为准。"
+        },
+        {
+          "no": 3,
+          "category": "服务设施",
+          "subcategory": "厕所",
+          "intent": "导览",
+          "item": "卫生间",
+          "need": "位置",
+          "turn": 6,
+          "slots": {
+            "facility": "卫生间",
+            "need_type": "位置"
+          },
+          "answer": "可在小程序首页点「导览地图」查看离您最近的卫生间位置。"
+        }
+      ],
+      "intent_class": {
+        "level1": "多意图复合",
+        "level2": "3 个诉求"
+      },
+      "no_business_intent": false
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "意图不超过 3 个，按原文语序编号",
+          "pass": true
+        },
+        {
+          "rule": "指代对象由图片确定，不写图外名称",
+          "pass": true
+        },
+        {
+          "rule": "回复只用客服原话，无依据不编",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "cs_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "cs_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.85,
+      "watermark": {
+        "dataset": "cs_label",
+        "key": "cs_20260815_000231|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "cs_20260815_000231",
+      "origin": "构造",
+      "difficulty": "难",
+      "tags": [
+        "图片指代",
+        "语音消息",
+        "多意图"
+      ],
+      "notes": "按原始数据规则 2.2 的数据字典构造的难例（游客发图 + 语音指代），图片为真实游客点评图。"
+    }
+  }
+]

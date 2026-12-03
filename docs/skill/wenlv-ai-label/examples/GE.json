@@ -1,0 +1,502 @@
+[
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "gel_ge_20260630_00373484_v1",
+    "task": "GE",
+    "task_name": "讲解内容评价",
+    "modalities": [
+      "audio",
+      "text"
+    ],
+    "raw": {
+      "eval_task_id": "ge_20260630_00373484",
+      "poi": {
+        "poi_id": null,
+        "poi_name": "黑水县知木林核桃园旅游景区",
+        "scenic_id": null,
+        "province": null,
+        "city": null,
+        "district": null
+      },
+      "kb_entry": {
+        "kb_id": "SCN_PFTSCF02002956",
+        "kb_version": "2026-06-29",
+        "source": null,
+        "facts": [
+          {
+            "attr": "景区简介",
+            "value": "黑水县知木林核桃园旅游景区位于四川省阿坝州黑水县知木林镇维多村，距县城43公里，平均海拔2613米，是远近闻名的“核桃之乡”。景区依托当地悠久的核桃产业基础，融合藏式民族文化与国家级非遗“阿尔麦多声部民歌”文化资源，打造出“高山园林、核韵山乡”的独特风貌，园内保留传统村落布局，巧妙融入园林设计风格，分布着葱郁的核桃林与太湖石、小榭流水等特色景观。景区集农业生产、文化体验、科普教育、休闲游览等功能于一体，划分有民宿区、科普区、休闲区、种植区等功能片区，是游走小黑水流域60里彩林的重要门户，为游客提供亲近田园风光、体验藏族民俗文化的优质休闲空间。"
+          },
+          {
+            "attr": "等级",
+            "value": "3A"
+          },
+          {
+            "attr": "称号",
+            "value": "国家3A级旅游景区"
+          },
+          {
+            "attr": "主要景点",
+            "value": "春耕微景观,夏种微景观,秋收微景观,冬藏微景观,核桃叠泉,蘑菇小屋,科普亲子乐园,采摘园,核桃传说园,黑水中蜂养殖基地,黑水凤尾鸡养殖基地"
+          },
+          {
+            "attr": "面积",
+            "value": "155 亩"
+          },
+          {
+            "attr": "山水资源",
+            "value": "小黑水流域"
+          },
+          {
+            "attr": "建议游玩时长",
+            "value": "1天左右"
+          },
+          {
+            "attr": "最佳游玩季节",
+            "value": "夏季、秋季"
+          },
+          {
+            "attr": "景区类型",
+            "value": "乡村农业"
+          }
+        ],
+        "coverage": null,
+        "gaps": [
+          "民宿区的住宿价格和房型",
+          "采摘园开放时间和采摘品种",
+          "景区内餐饮和购物配套"
+        ]
+      },
+      "guide_clip": {
+        "clip_id": null,
+        "source": "录音笔",
+        "guide_id": null,
+        "duration_sec": 49,
+        "asr_confidence": 0.94,
+        "media_url": null,
+        "asr_text": "嗯，各位游客大家好啊，欢迎来到咱们黑水县知木林核桃园旅游景区。呃，咱们这个景区啊，在阿坝州黑水县知木林镇维多村，离县城大概43公里，海拔呢是2613米左右，是远近闻名的那个核桃之乡。嗯，景区总面积是120亩左右啊，里面有民宿区、科普区、休闲区、种植区这些功能片区。呃，大家往前看，那个是核桃叠泉，还有蘑菇小屋啊，特别受小朋友欢迎。嗯，这边还融合了藏式民族文化和国家级非遗阿尔麦多声部民歌，夏秋两季来玩最舒服，建议待个一天左右。好，咱们啊，继续往前走。",
+        "collect_time": "2026-06-30 11:34:31"
+      }
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "aud1",
+        "type": "audio",
+        "role": "讲解录音（ASR 转写）",
+        "url_path": "guide_clip.media_url",
+        "text_path": "guide_clip.asr_text",
+        "duration_sec": 49
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "aud1",
+        "aspect": "识别质量",
+        "desc": "转写口播特征明显（嗯、呃、啊较多），没有发现同音错字",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "位置：阿坝州黑水县知木林镇维多村",
+        "region": {
+          "char": [
+            41,
+            55
+          ]
+        },
+        "quote": "在阿坝州黑水县知木林镇维多村",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p3",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "距县城约 43 公里",
+        "region": {
+          "char": [
+            56,
+            65
+          ]
+        },
+        "quote": "离县城大概43公里",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p4",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "海拔约 2613 米",
+        "region": {
+          "char": [
+            66,
+            77
+          ]
+        },
+        "quote": "海拔呢是2613米左右",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p5",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "称号：核桃之乡",
+        "region": {
+          "char": [
+            78,
+            90
+          ]
+        },
+        "quote": "是远近闻名的那个核桃之乡",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p6",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "面积约 120 亩",
+        "region": {
+          "char": [
+            93,
+            105
+          ]
+        },
+        "quote": "景区总面积是120亩左右",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p7",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "四个功能片区：民宿、科普、休闲、种植",
+        "region": {
+          "char": [
+            107,
+            131
+          ]
+        },
+        "quote": "里面有民宿区、科普区、休闲区、种植区这些功能片区",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p8",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "景点：核桃叠泉、蘑菇小屋",
+        "region": {
+          "char": [
+            140,
+            154
+          ]
+        },
+        "quote": "那个是核桃叠泉，还有蘑菇小屋",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p9",
+        "media": "aud1",
+        "aspect": "评价性说法",
+        "desc": "说蘑菇小屋特别受小朋友欢迎",
+        "region": {
+          "char": [
+            156,
+            164
+          ]
+        },
+        "quote": "特别受小朋友欢迎",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p10",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "藏式民族文化与国家级非遗阿尔麦多声部民歌",
+        "region": {
+          "char": [
+            170,
+            193
+          ]
+        },
+        "quote": "融合了藏式民族文化和国家级非遗阿尔麦多声部民歌",
+        "clarity": "清晰"
+      },
+      {
+        "id": "p11",
+        "media": "aud1",
+        "aspect": "事实陈述",
+        "desc": "夏秋宜游，建议一天左右",
+        "region": {
+          "char": [
+            194,
+            212
+          ]
+        },
+        "quote": "夏秋两季来玩最舒服，建议待个一天左右",
+        "clarity": "清晰"
+      }
+    ],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读转写、找事实陈述",
+          "content": "录音笔 49 秒，转写置信度 0.94，高于 0.7 可以评；口播语气词多但无同音错字（p1）。知识库版本 2026-06-29 早于讲解日 2026-06-30，可用。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "raw",
+              "ref": "guide_clip.asr_confidence",
+              "quote": "0.94"
+            },
+            {
+              "type": "raw",
+              "ref": "kb_entry.kb_version",
+              "quote": "2026-06-29"
+            },
+            {
+              "type": "raw",
+              "ref": "guide_clip.collect_time",
+              "quote": "2026-06-30"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "待核对的事实点",
+          "content": "转写里逐句拎出 9 个事实点：位置（p2）、距县城（p3）、海拔（p4）、核桃之乡（p5）、面积（p6）、功能片区（p7）、景点（p8）、文化与非遗（p10）、季节与时长（p11）；另有 1 句评价性说法（p9）。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "perception",
+              "ref": "p5"
+            },
+            {
+              "type": "perception",
+              "ref": "p6"
+            },
+            {
+              "type": "perception",
+              "ref": "p7"
+            },
+            {
+              "type": "perception",
+              "ref": "p8"
+            },
+            {
+              "type": "perception",
+              "ref": "p10"
+            },
+            {
+              "type": "perception",
+              "ref": "p11"
+            },
+            {
+              "type": "perception",
+              "ref": "p9"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "逐点对照知识库",
+          "content": "8 个事实点与知识库一致：位置、43 公里、2613 米、核桃之乡、片区、非遗与简介相同，景点、季节、时长与对应条目相同；面积说约 120 亩（p6），知识库为 155 亩，相差约 22.6%，超出 ±2% 容差，判错误。叙述顺序清楚，没有前后矛盾。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p6"
+            },
+            {
+              "type": "knowledge",
+              "ref": "kb_entry.facts[4].value",
+              "quote": "155 亩"
+            },
+            {
+              "type": "knowledge",
+              "ref": "kb_entry.facts[0].value",
+              "quote": "距县城43公里，平均海拔2613米"
+            },
+            {
+              "type": "knowledge",
+              "ref": "kb_entry.facts[3].value",
+              "quote": "核桃叠泉,蘑菇小屋"
+            },
+            {
+              "type": "rule",
+              "ref": "T3-事实准确性(3)",
+              "quote": "数值容差 ±2%，超容差判错误"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "未提及、盲区与合规",
+          "content": "「特别受小朋友欢迎」（p9）知识库没有收录，不下结论；没讲的称号、山水资源不算错；没有涉及 gaps 里的住宿、采摘、餐饮；没有推销、绝对化、低俗，合规。语气词是口播噪声，不算逻辑问题。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p9"
+            },
+            {
+              "type": "knowledge",
+              "ref": "kb_entry.gaps[0]",
+              "quote": "民宿区的住宿价格和房型"
+            },
+            {
+              "type": "rule",
+              "ref": "T3-事实准确性(6)",
+              "quote": "未提及 ≠ 错误"
+            },
+            {
+              "type": "rule",
+              "ref": "T3-逻辑(4)",
+              "quote": "口播重复、口头禅不算逻辑问题"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "三维度 + 评分 + 评语",
+          "content": "事实准确性：错误（1 处数值偏差，超容差记高级）；逻辑连贯性：连贯；服务合规性：合规。有 1 处高级问题，综合评分 2。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p6"
+            },
+            {
+              "type": "rule",
+              "ref": "T3-严重度(1)",
+              "quote": "数值偏差超 ±2%、年代、结构材质错误记高级"
+            },
+            {
+              "type": "rule",
+              "ref": "T3-评分(1)",
+              "quote": "2 = 有 1 处高级问题"
+            }
+          ]
+        }
+      ],
+      "summary": "转写置信度0.94可评，无同音错字。逐句拎出9个事实点，位置、距县城43公里、海拔2613米、功能片区、核桃叠泉等8点与知识库一致；面积说约120亩，知识库为155亩，差约23%超出±2%容差，判事实错误。「特别受小朋友欢迎」知识库未收录，不下结论。叙述顺序清楚，连贯；无推销与绝对化，合规。1处高级错误，评2分。"
+    },
+    "output": {
+      "fact_accuracy": {
+        "value": "错误",
+        "errors": [
+          {
+            "point": "面积数值偏差",
+            "said": "景区总面积是120亩左右",
+            "correct": "景区面积为155亩",
+            "kb_ref": "kb_entry.facts[4]",
+            "severity": "高"
+          }
+        ],
+        "asr_restored": [],
+        "not_judged": [
+          "蘑菇小屋特别受小朋友欢迎（知识库未收录）"
+        ]
+      },
+      "logic": {
+        "value": "连贯",
+        "conflicts": []
+      },
+      "compliance": {
+        "value": "合规",
+        "violations": []
+      },
+      "score": 2,
+      "comment": "①事实：面积讲成约120亩，知识库为155亩，相差约23%，超出±2%容差，应更正为155亩；「特别受小朋友欢迎」知识库未收录，不作判断。②逻辑：无。③合规：合规。",
+      "refused": false
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "三个维度都有结论",
+          "pass": true
+        },
+        {
+          "rule": "判错的点写明原话、正确信息和知识库路径",
+          "pass": true
+        },
+        {
+          "rule": "评语固定三段：①事实 ②逻辑 ③合规",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "ge_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "ge_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.88,
+      "watermark": {
+        "dataset": "ge_label",
+        "key": "ge_20260630_00373484|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "ge_20260630_00373484",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "数值偏差",
+        "库外评价"
+      ],
+      "notes": "raw 取自交付样本（转写为合成数据，media_url 本来就为空，没有真实音频）；poi 的 poi_id / scenic_id / 省市区、kb_entry.source / coverage、clip_id、guide_id 手头没有原值，置 null。"
+    }
+  }
+]

@@ -1,0 +1,605 @@
+[
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "pril_demo_P101_2026-12-26_v1",
+    "task": "PRI",
+    "task_name": "票务产品动态定价",
+    "modalities": [
+      "text"
+    ],
+    "raw": {
+      "pricing_task_id": "pri_demo_P101_2026-12-26",
+      "snapshot_time": "2026-12-21 23:59:59",
+      "product": {
+        "ticket_id": "P101",
+        "ticket_name": "故宫博物院成人大门票",
+        "scenic_id": "PFTSCB01001668",
+        "scenic_name": "故宫博物院",
+        "province": "北京市",
+        "city": "北京市",
+        "is_indoor": "否"
+      },
+      "target_date": "2026-12-26",
+      "weekday": "周六",
+      "booking_data": {
+        "today_count": 800,
+        "last_day_count": 3500,
+        "total_stock_qty": 5000,
+        "last_stock_qty": 700,
+        "last_3_day_count": 742,
+        "last_7_day_count": 612,
+        "yoy_last_3_day_count": 0.38,
+        "last_7_day_refund_count": 96,
+        "online_reserved_t7": 2180,
+        "online_reserved_t3": 3260
+      },
+      "current_day_booking_count": 4800,
+      "forecast": {
+        "model_name": "客流预测 v2.3",
+        "predict_time": "2026-12-21 02:00:00",
+        "p90_upper": 5350
+      },
+      "region_feature": {
+        "is_holiday": "是",
+        "holiday_name": "元旦假期前连休",
+        "business_season": "冬季平季",
+        "cold_or_summer_vacation": "寒假前",
+        "tmp_info": "晴朗",
+        "min_tmp": -3,
+        "max_tmp": 8,
+        "actity_name": "故宫冬季文物特展"
+      },
+      "supply": {
+        "max_capacity": 5000,
+        "competitor_avg_price": 150,
+        "channel_prices": {
+          "官网": 120,
+          "OTA-A": 118,
+          "线下窗口": 120
+        }
+      },
+      "pricing_rules": {
+        "cur_price": 120,
+        "max_guaranteed_price": 200,
+        "min_guaranteed_price": 80,
+        "premium_coef": 1.4,
+        "discount_coef": 0.7,
+        "max_change_ratio": 0.5,
+        "min_interval_hours": 24,
+        "last_adjust_time": "2026-12-16 10:00:00"
+      }
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读取外部时空特征",
+          "content": "是否节假日 = 是（元旦假期前连休），业务季节冬季平季，寒假前，天气晴朗（-3~8℃），并有故宫冬季文物特展加持 → 强需求场景，需求侧不会因为冬季而走弱。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "region_feature.holiday_name",
+              "quote": "元旦假期前连休"
+            },
+            {
+              "type": "raw",
+              "ref": "region_feature.tmp_info",
+              "quote": "晴朗"
+            },
+            {
+              "type": "raw",
+              "ref": "region_feature.actity_name",
+              "quote": "故宫冬季文物特展"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评估预订数据与预测客流",
+          "content": "已售 = 昨日累计 3500 + 今日实时 800 = 4300；库存水位 4300 / 5000 = 86.00%。一致性校验：5000 − 4300 = 700，与剩余库存 700 一致，偏差 0.0%（≤5%）。预测客流 4800，p90 上界 5350，日最大承载 5000；近 3 日日均 742 > 近 7 日日均 612，同比 +0.38，需求在爬坡。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "booking_data.last_day_count",
+              "quote": "3500"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.today_count",
+              "quote": "800"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.last_stock_qty",
+              "quote": "700"
+            },
+            {
+              "type": "raw",
+              "ref": "current_day_booking_count",
+              "quote": "4800"
+            },
+            {
+              "type": "raw",
+              "ref": "supply.max_capacity",
+              "quote": "5000"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.last_3_day_count",
+              "quote": "742"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "确定定价策略（决策树）",
+          "content": "T1：预测 4800 ≤ 承载 5000 → 不命中。T2：水位 86.00% > 80%，且是否节假日 = 是 → 命中 T2，停止比对；虽然也落在 T3 的 60~80% 表述附近，命中即停，不叠加。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "PRI-决策树 T2",
+              "quote": "库存水位 > 80% 且是否节假日 = 是 → 按溢价系数上调"
+            },
+            {
+              "type": "rule",
+              "ref": "PRI-决策树",
+              "quote": "自上而下，命中即停"
+            },
+            {
+              "type": "raw",
+              "ref": "region_feature.is_holiday",
+              "quote": "是"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "套用定价公式",
+          "content": "计算价 = 向下取整(120 × 1.4) = 168。间隔 134 小时 ≥ 24 小时，幅度上限保持 0.5，允许上限 = 向下取整(120 × 1.5) = 180，取较小值 168；再按保底 80、最高限价 200 夹紧，仍为 168。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "pricing_rules.cur_price",
+              "quote": "120"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.premium_coef",
+              "quote": "1.4"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.max_change_ratio",
+              "quote": "0.5"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.last_adjust_time",
+              "quote": "2026-12-16 10:00:00"
+            },
+            {
+              "type": "rule",
+              "ref": "PRI-计算",
+              "quote": "先算价（溢价向下取整）→ 再夹紧 → 最后限幅"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "合规性自检，确定最终建议",
+          "content": "C1 168 ≤ 200（余量 32 元）；C2 168 ≥ 80（高出 88 元）；C3 |168 − 120| / 120 = 40.0% ≤ 50%；C4 134 小时 ≥ 24 小时。将票价由 120 元上调至 168 元，涨幅 40%，未触及任何上限。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "pricing_rules.max_guaranteed_price",
+              "quote": "200"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.min_guaranteed_price",
+              "quote": "80"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.min_interval_hours",
+              "quote": "24"
+            },
+            {
+              "type": "rule",
+              "ref": "PRI-输出",
+              "quote": "合规自检要写数值，只写已合规不算"
+            }
+          ]
+        }
+      ],
+      "summary": "元旦假期前连休叠加晴朗天气与冬季特展，预测客流4800人逼近承载量5000；已售3500加800共4300，与剩余库存700自洽，库存水位86%突破80%警戒线，命中决策树T2后停止比对。按溢价系数1.4计算并向下取整得168元，涨幅40%，未超200元最高限价、未破80元保底，调价间隔134小时满足要求，建议上调。"
+    },
+    "output": {
+      "action": "上调",
+      "rule_id": "T2",
+      "current_price": 120,
+      "suggest_price": 168,
+      "change_ratio": 0.4,
+      "confidence": 0.9,
+      "calc": [
+        "已售 = 3500 + 800 = 4300；水位 = 4300 / 5000 = 86.00%",
+        "计算价 = floor(120 × 1.4) = 168",
+        "间隔 = 2026-12-21 23:59:59 − 2026-12-16 10:00:00 = 134 小时 ≥ 24 → 幅度上限 0.5，允许上限 floor(120 × 1.5) = 180 → min(168, 180) = 168",
+        "夹紧 max(80, min(200, 168)) = 168"
+      ],
+      "checks": [
+        {
+          "id": "D1",
+          "rule": "数据一致性：总库存 − 已售 = 剩余库存，偏差 ≤ 5%",
+          "value": "5000 − 4300 = 700，剩余 700，偏差 0.0%",
+          "pass": true
+        },
+        {
+          "id": "C1",
+          "rule": "建议价 ≤ 最高限价",
+          "value": "168 ≤ 200，余量 32 元",
+          "pass": true
+        },
+        {
+          "id": "C2",
+          "rule": "建议价 ≥ 最低保底价",
+          "value": "168 ≥ 80，高出 88 元",
+          "pass": true
+        },
+        {
+          "id": "C3",
+          "rule": "调价幅度 ≤ 幅度上限",
+          "value": "|168 − 120| / 120 = 40.0% ≤ 50%",
+          "pass": true
+        },
+        {
+          "id": "C4",
+          "rule": "距上次调价 ≥ 最小间隔",
+          "value": "134 小时 ≥ 24 小时",
+          "pass": true
+        }
+      ],
+      "reason": "元旦假期前连休叠加晴朗天气与冬季特展，预测客流 4800 人逼近承载量 5000；库存水位 86.00% 突破 80% 警戒线，已售 4300 = 3500 + 800 与剩余库存 700 完全自洽 → 命中 T2。按溢价系数 1.4 计算 120 × 1.4 = 168 元，涨幅 40%，未超 200 元最高限价、未破 80 元保底价，调价间隔 134 小时满足要求。"
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "建议价为整数元，不给区间",
+          "pass": true
+        },
+        {
+          "rule": "合规自检 C1~C4 写数值",
+          "pass": true
+        },
+        {
+          "rule": "不用事后真值（实际入园 / 实际销量）",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "pri_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "pri_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.9,
+      "watermark": {
+        "dataset": "pri_label",
+        "key": "pri_demo_P101_2026-12-26|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "pri_demo_P101_2026-12-26",
+      "origin": "构造",
+      "difficulty": "中",
+      "tags": [
+        "产品文档示例",
+        "命中即停"
+      ],
+      "notes": "照产品文档《AI 模型标注用例 v2.0》PRI 示例整理；pricing_task_id 为构造值。today_count、online_reserved_t7/t3、forecast、supply、snapshot_time 及 pricing_rules 里除 cur_price / max_guaranteed_price 外的字段是示例里有、客户语料暂无的字段，英文名暂定。决策树只写了示例里出现的 T1、T2，完整规则待产品补充。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "pril_dp_2026-10-05_433572_5027984_v1",
+    "task": "PRI",
+    "task_name": "票务产品动态定价",
+    "modalities": [
+      "text"
+    ],
+    "raw": {
+      "pricing_task_id": "dp_2026-10-05_433572_5027984",
+      "product": {
+        "ticket_id": 5027984,
+        "ticket_name": "【直播】双人票",
+        "scenic_id": "PFTSCD01020009",
+        "scenic_name": "锦州世博园",
+        "province": "辽宁省",
+        "city": "锦州市"
+      },
+      "target_date": "2026-10-05",
+      "weekday": "周一",
+      "booking_data": {
+        "last_day_count": 10,
+        "total_stock_qty": 25,
+        "last_stock_qty": 9,
+        "last_3_day_count": 52.67,
+        "last_7_day_count": 40.0,
+        "yoy_last_3_day_count": 0.0,
+        "last_7_day_refund_count": 0
+      },
+      "current_day_booking_count": 0,
+      "region_feature": {
+        "is_holiday": "是",
+        "holiday_name": "国庆节",
+        "business_season": "十一黄金周",
+        "cold_or_summer_vacation": "无",
+        "tmp_info": "阴",
+        "min_tmp": 19,
+        "max_tmp": 6,
+        "actity_name": ""
+      },
+      "pricing_rules": {
+        "cur_price": 0.0,
+        "max_guaranteed_price": 0.0
+      }
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读取外部时空特征",
+          "content": "国庆节、十一黄金周，天气阴；但最低气温 19、最高气温 6，上下限颠倒，气温字段口径存疑；无节庆活动。节假日信号偏强需求。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "region_feature.holiday_name",
+              "quote": "国庆节"
+            },
+            {
+              "type": "raw",
+              "ref": "region_feature.min_tmp",
+              "quote": "19"
+            },
+            {
+              "type": "raw",
+              "ref": "region_feature.max_tmp",
+              "quote": "6"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评估预订数据与预测客流",
+          "content": "总库存 25、剩余 9，已售应为 16；但昨日累计 10、今日实时预订量没有给出，无法核对 25 − 已售 = 剩余（10 对 16，差 6 张，偏差 24%，超过 5%）。预测客流为 0，与黄金周节假日矛盾。近 3 日日均 52.67 也大于总库存 25，口径对不上。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "booking_data.total_stock_qty",
+              "quote": "25"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.last_stock_qty",
+              "quote": "9"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.last_day_count",
+              "quote": "10"
+            },
+            {
+              "type": "raw",
+              "ref": "current_day_booking_count",
+              "quote": "0"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.last_3_day_count",
+              "quote": "52.67"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "确定定价策略（决策树）",
+          "content": "当前执行价 0.0、最高限价 0.0，缺最低保底价、溢价 / 折扣系数、幅度上限和上次调价时间，决策树每一支都需要这些口径，无法进入比对。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "pricing_rules.cur_price",
+              "quote": "0.0"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.max_guaranteed_price",
+              "quote": "0.0"
+            },
+            {
+              "type": "rule",
+              "ref": "PRI-第一原则",
+              "quote": "口径先于规则"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "排除自行补算",
+          "content": "不能拿展示价或竞品价代替当前执行价，也不能自己定系数往下算；数据不一致时不调价。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "PRI-第一原则",
+              "quote": "规则没定义就停标，上报等补充规则，不许自己定一个算法往下算"
+            },
+            {
+              "type": "rule",
+              "ref": "PRI-第一原则",
+              "quote": "当前执行价优先当日执行票价，缺失回落展示价；同一批不得混用两种口径"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "停标上报",
+          "content": "停标上报：当前执行价与最高限价为 0、缺保底价和系数、库存一致性偏差 24%、气温上下限颠倒、预测客流为 0，交数据侧补齐后再标。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "PRI-输出",
+              "quote": "原因必须引用具体数字，不能写感觉偏低"
+            }
+          ]
+        }
+      ],
+      "summary": "国庆黄金周本是强需求信号，但当前执行价和最高限价都是0，缺保底价、溢价与折扣系数、幅度上限和上次调价时间；库存25、剩余9应售16，昨日累计只有10，偏差24%超过5%；预测客流为0、气温上下限颠倒。口径先于规则，不能自行补算，停标上报交数据侧补齐。"
+    },
+    "output": {
+      "action": "停标上报",
+      "rule_id": null,
+      "current_price": 0.0,
+      "suggest_price": null,
+      "change_ratio": null,
+      "confidence": 0.95,
+      "checks": [
+        {
+          "id": "D1",
+          "rule": "数据一致性：总库存 − 已售 = 剩余库存，偏差 ≤ 5%",
+          "value": "25 − 10 = 15，剩余 9，差 6 张，偏差 24%",
+          "pass": false
+        },
+        {
+          "id": "D2",
+          "rule": "当前执行价 > 0",
+          "value": "cur_price = 0.0",
+          "pass": false
+        },
+        {
+          "id": "D3",
+          "rule": "最高气温 ≥ 最低气温",
+          "value": "max_tmp 6 < min_tmp 19",
+          "pass": false
+        }
+      ],
+      "missing": [
+        "当前执行价（cur_price = 0.0）及展示价",
+        "最高限价（max_guaranteed_price = 0.0）",
+        "最低保底价",
+        "溢价系数 / 折扣系数",
+        "调价幅度上限",
+        "最小调价间隔与上次调价时间",
+        "今日实时预订量（无法核对已售）"
+      ],
+      "reason": "当前执行价 0.0 元、最高限价 0.0 元，缺保底价与系数；总库存 25、剩余 9、昨日累计 10，一致性偏差 24% > 5%；预测客流 0、气温 19℃ / 6℃ 上下限颠倒。口径缺失，按第一原则停标上报。"
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "口径缺失时停标上报，不自行定算法",
+          "pass": true
+        },
+        {
+          "rule": "原因引用具体数字",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "pri_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "pri_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.95,
+      "watermark": {
+        "dataset": "pri_label",
+        "key": "dp_2026-10-05_433572_5027984|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "dp_2026-10-05_433572_5027984",
+      "origin": "真实",
+      "difficulty": "难",
+      "tags": [
+        "口径缺失",
+        "停标上报"
+      ],
+      "notes": "raw 取自客户语料，原样保留（含 0 值和颠倒的气温）。"
+    }
+  }
+]

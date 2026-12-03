@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cot-annotation/annotation_sample/1.2",
+  "title": "标注样本（Annotation Sample）",
+  "description": "标注层的一条记录。思维链以结构化形式存放在 reasoning_content，答案存放在 content；导出训练时由 render.py 渲染成 Train Sample。本结构对 7 类任务通用，任务差异由 templates/task_templates.json 约束。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sample_id", "task_type", "protocol_version", "input", "reasoning_content", "content", "meta"],
+  "properties": {
+    "sample_id": {"type": "string", "pattern": "^[A-Za-z0-9_\\-]+$"},
+    "task_type": {"enum": ["IMG", "CS", "GE", "NAR", "SEN", "REC", "PRI"]},
+    "protocol_version": {"type": "string", "pattern": "^(IMG|CS|GE|NAR|SEN|REC|PRI)/\\d+\\.\\d+$", "description": "如 REC/1.2"},
+    "input": {"type": "object", "description": "清洗后的模型输入，原样进入训练样本的 user 消息"},
+    "reasoning_content": {"$ref": "#/$defs/cot"},
+    "content": {"type": "object", "description": "最终答案，结构由任务模板的 answer_schema 约束"},
+    "meta": {"$ref": "#/$defs/meta"}
+  },
+
+  "$defs": {
+    "cot": {
+      "title": "通用结构化思维链",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cot_version", "template_id", "steps"],
+      "properties": {
+        "cot_version": {"const": "1.0"},
+        "template_id": {"type": "string", "description": "对应任务模板，如 REC-5step-v1"},
+        "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/step"}}
+      }
+    },
+
+    "step": {
+      "title": "一个推理步骤",
+      "description": "四个构件按需组合：evidence（引用输入字段）、items（逐项判定）、calc（计算与自检）、conclusion（本步小结，必填）。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["no", "key", "name", "evidence", "items", "calc", "conclusion"],
+      "properties": {
+        "no": {"type": "integer", "minimum": 1},
+        "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        "name": {"type": "string", "minLength": 1},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+        "calc": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/calc"}]},
+        "conclusion": {"type": "string", "minLength": 1}
+      }
+    },
+
+    "evidence": {
+      "title": "字段引用",
+      "description": "ref 是相对 input 的路径，value 必须与 input 中的实际值一致（质检会回查）。路径语法：a.b、a[0]、a[key=value].b",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "value"],
+      "properties": {
+        "ref": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\[[^\\]]+\\])?(\\.[A-Za-z_][A-Za-z0-9_]*(\\[[^\\]]+\\])?)*$"},
+        "value": {},
+        "note": {"type": "string"}
+      }
+    },
+
+    "item": {
+      "title": "逐项判定",
+      "description": "对候选对象（产品、候选景点、意图、知识点、评价实体等）逐个给结论。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_id", "verdict", "reason"],
+      "properties": {
+        "target_id": {"type": "string"},
+        "target_name": {"type": "string"},
+        "facts": {"type": "string", "description": "该对象的关键事实摘要，如「¥40 / 余3200」"},
+        "verdict": {"type": "string", "description": "取值由任务模板 verdicts 限定"},
+        "reason_code": {"type": "string", "description": "否定结论时必填，取值由任务模板 reason_codes 限定"},
+        "reason": {"type": "string", "minLength": 1},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+      }
+    },
+
+    "calc": {
+      "title": "计算与自检",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["terms", "result"],
+      "properties": {
+        "target_id": {"type": "string"},
+        "expr": {"type": "string", "description": "可选的公式文字，如 120 × 1.4 = 168"},
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "value"],
+            "properties": {
+              "name": {"type": "string"},
+              "weight": {"type": "number"},
+              "coef": {"type": "number"},
+              "value": {"type": "number"},
+              "basis": {"type": "string"}
+            }
+          }
+        },
+        "result": {"type": ["number", "string"]},
+        "unit": {"type": "string"},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "expr", "pass"],
+            "properties": {"id": {"type": "string"}, "expr": {"type": "string"}, "pass": {"type": "boolean"}}
+          }
+        },
+        "compare": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "runner_up_id": {"type": ["string", "null"]},
+            "runner_up_score": {"type": ["number", "null"]},
+            "gap": {"type": ["number", "null"]},
+            "status": {"enum": ["正常", "接近", "无次优"]}
+          }
+        }
+      }
+    },
+
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["annotator_id", "review_status", "data_flags"],
+      "properties": {
+        "annotator_id": {"type": "string"},
+        "reviewer_id": {"type": ["string", "null"]},
+        "review_status": {"enum": ["draft", "submitted", "approved", "rejected"]},
+        "annotated_at": {"type": "string"},
+        "data_flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "note"],
+            "properties": {
+              "code": {"enum": ["数据矛盾", "说明截断", "字段缺失", "串图错配", "资源失效", "其他"]},
+              "target_id": {"type": ["string", "null"]},
+              "note": {"type": "string"}
+            }
+          }
+        },
+        "reject_reasons": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

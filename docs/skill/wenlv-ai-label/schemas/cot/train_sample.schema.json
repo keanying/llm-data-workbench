@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cot-annotation/train_sample/1.2",
+  "title": "训练样本（Train Sample）",
+  "description": "由 render.py 从 Annotation Sample 生成，不手工编写。两种渲染模式：inline 把思维链写进 assistant.content 的 <think> 标签（DeepSeek-R1 蒸馏格式，适合通用模板与 RL 规则奖励）；field 把思维链放进 assistant.reasoning_content 字段（DeepSeek API / Qwen3 原生思考模板格式）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sample_id", "task_type", "protocol_version", "render_mode", "messages"],
+  "properties": {
+    "sample_id": {"type": "string"},
+    "task_type": {"enum": ["IMG", "CS", "GE", "NAR", "SEN", "REC", "PRI"]},
+    "protocol_version": {"type": "string"},
+    "render_mode": {"enum": ["inline", "field"]},
+    "messages": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["role", "content"],
+          "properties": {"role": {"const": "system"}, "content": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["role", "content"],
+          "properties": {"role": {"const": "user"}, "content": {"type": "string", "minLength": 2, "description": "input 的紧凑 JSON 字符串"}}
+        },
+        {"$ref": "#/$defs/assistant"}
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"render_mode": {"const": "inline"}}},
+      "then": {"properties": {"messages": {"prefixItems": [true, true, {"required": ["role", "content"], "not": {"required": ["reasoning_content"]}, "properties": {"content": {"pattern": "^<think>\\n[\\s\\S]+\\n</think>\\n<answer>\\n[\\s\\S]+\\n</answer>$"}}}]}}}
+    },
+    {
+      "if": {"properties": {"render_mode": {"const": "field"}}},
+      "then": {"properties": {"messages": {"prefixItems": [true, true, {"required": ["role", "reasoning_content", "content"], "properties": {"content": {"pattern": "^\\{[\\s\\S]+\\}$"}}}]}}}
+    }
+  ],
+  "$defs": {
+    "assistant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "content"],
+      "properties": {
+        "role": {"const": "assistant"},
+        "reasoning_content": {"type": "string", "minLength": 1, "description": "field 模式：渲染后的思维链文本，不含 <think> 标签"},
+        "content": {"type": "string", "minLength": 1, "description": "inline 模式：<think>…</think><answer>…</answer>；field 模式：答案 JSON 字符串"}
+      }
+    }
+  }
+}

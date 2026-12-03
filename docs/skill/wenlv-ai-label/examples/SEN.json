@@ -1,0 +1,1308 @@
+[
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "senl_684169641_v1",
+    "task": "SEN",
+    "task_name": "游客反馈情感分析",
+    "modalities": [
+      "image",
+      "text"
+    ],
+    "raw": {
+      "review_id": 684169641,
+      "poi_id": 75595,
+      "poi_name": "故宫博物院",
+      "user_id": "U70213984",
+      "user_level": "V3",
+      "rating": 2,
+      "publish_time": "2026-08-09 18:42:07",
+      "content": "这景区的演出太敷衍了，音响还差，而且门票卖这么贵，简直是坑人！不过厕所倒是挺干净的。",
+      "content_len": 48,
+      "images": [
+        "https://dimg04.c-ctrip.com/images/r/20260809/a1.jpg"
+      ],
+      "useful_count": 12,
+      "source": "OTA评论",
+      "travel_type": null,
+      "reply": null,
+      "is_deleted": 0
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "img1",
+        "type": "image",
+        "role": "评论配图第 1 张",
+        "url_path": "images[0]",
+        "text_path": null
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "img1",
+        "aspect": "画面质量",
+        "desc": "图片链接返回 404，取不到画面，没有可观察内容",
+        "region": {
+          "whole": true
+        },
+        "clarity": "模糊"
+      }
+    ],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读评论原文、配图和元数据",
+          "content": "评分 2 星（只作参考），1 张配图但链接失效、看不到画面（p1）。正文先批评演出、音响和门票价格，再用「不过」转到夸厕所干净。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "raw",
+              "ref": "rating",
+              "quote": "2"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(4)",
+              "quote": "评分不作为依据，必须独立判断文本情感"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评价维度与片段",
+          "content": "拆出 3 个评价维度：演出（敷衍、音响差）、门票（贵、坑人）、厕所（干净）。配图取不到（p1），没有可对齐的画面。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "这景区的演出太敷衍了，音响还差"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "而且门票卖这么贵，简直是坑人"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "不过厕所倒是挺干净的"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照实体码表、判极性",
+          "content": "演出 → 景点项目·演艺表演；门票 → 票务类型·门票；厕所同义归一为卫生间 → 设施设备·基础设施。演出、门票负面，卫生间正面；「简直是坑人」是对门票的情绪强化，不是反讽。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-实体识别(1)",
+              "quote": "厕所 / 侧所 / 洗手间 / WC → 卫生间"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(1)",
+              "quote": "三值：正面 / 中性 / 负面，不设混合"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "合并、拆分与剔除",
+          "content": "「敷衍」和「音响差」都是对演出这一项目活动的评价，按产品示例合并为 1 条；「有褒有贬」拆成对立条目：负面 2 条、正面 1 条。配图失效，不能佐证任何一条，图证记「无关」。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-抽取粒度(2)",
+              "quote": "同一维度内多条相近表达合并 1 条"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-多模态(3)",
+              "quote": "有图但无关记无关"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "情感反馈",
+          "content": "正常标注，3 条：演出负面、门票负面、卫生间正面；核心观点保留对象和评价点，不复述原文整句。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-核心观点(1)(2)",
+              "quote": "含对象 + 评价点，10~30 字"
+            }
+          ]
+        }
+      ],
+      "summary": "评分2星只作参考，配图链接失效看不到画面。正文拆成三个维度：演出敷衍且音响差合并为一条负面，门票贵、坑人记负面，厕所归一为卫生间记正面。有褒有贬分开标注，配图不能佐证任何一条，图证记无关；内容与景区相关、对象明确，正常标注3条。"
+    },
+    "output": {
+      "discard": "正常标注",
+      "feedbacks": [
+        {
+          "level1": "景点项目",
+          "level2": "演艺表演",
+          "entity": "演出",
+          "polarity": "负面",
+          "opinion": "演出敷衍且音响效果差",
+          "quote": "这景区的演出太敷衍了，音响还差",
+          "image_support": "无关"
+        },
+        {
+          "level1": "票务类型",
+          "level2": "门票",
+          "entity": "门票",
+          "polarity": "负面",
+          "opinion": "门票价格偏高感觉不值",
+          "quote": "而且门票卖这么贵，简直是坑人",
+          "image_support": "无关"
+        },
+        {
+          "level1": "设施设备",
+          "level2": "基础设施",
+          "entity": "卫生间",
+          "polarity": "正面",
+          "opinion": "卫生间干净整洁，卫生状况好",
+          "quote": "不过厕所倒是挺干净的",
+          "image_support": "无关"
+        }
+      ]
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "不超过 5 条，一条只覆盖一个维度",
+          "pass": true
+        },
+        {
+          "rule": "核心观点 10~30 字、含对象和评价点",
+          "pass": true
+        },
+        {
+          "rule": "实体在码表内（手册 7.3.2，8 大类 / 29 子类）",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "sen_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "sen_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.9,
+      "watermark": {
+        "dataset": "sen_label",
+        "key": "684169641|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "684169641",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "一评多维",
+        "配图失效"
+      ],
+      "notes": "raw 取自客户语料；产品文档示例里同一条评论写的是出游类型「情侣出游」、字数 42，与语料（travel_type 为空、content_len 48）不一致，以语料为准。配图链接 404，感知如实记录。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "senl_684169702_v1",
+    "task": "SEN",
+    "task_name": "游客反馈情感分析",
+    "modalities": [
+      "text"
+    ],
+    "raw": {
+      "review_id": 684169702,
+      "poi_id": 75595,
+      "poi_name": "故宫博物院",
+      "user_id": "U70220118",
+      "user_level": "V1",
+      "rating": 5,
+      "publish_time": "2026-08-09 20:11:36",
+      "content": "带娃来的，检票员小姐姐超有耐心，帮我们推车过了闸机😭 但是！！中间那个休息区连个遮阳的都没有，娃差点中暑。观光车等了40分钟…算了不说了",
+      "content_len": 76,
+      "images": [],
+      "useful_count": 3,
+      "source": "OTA评论",
+      "travel_type": "亲子游",
+      "reply": "感谢您的建议，我们已增设备用遮阳棚。",
+      "is_deleted": 0
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读评论原文和元数据",
+          "content": "评分 5 星，但正文有 2 处不满，情感以文字为准；没有配图；商家回复不是游客评价，不参与标注。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "rating",
+              "quote": "5"
+            },
+            {
+              "type": "raw",
+              "ref": "reply",
+              "quote": "感谢您的建议"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(4)",
+              "quote": "评分不作为依据，必须独立判断文本情感"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评价维度与片段",
+          "content": "拆出 3 个评价对象：检票员（有耐心、帮推车）、休息区（没遮阳、娃差点中暑）、观光车（等了 40 分钟）。「带娃来的」是背景，与 travel_type 一致，本身没有评价。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "检票员小姐姐超有耐心，帮我们推车过了闸机"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "中间那个休息区连个遮阳的都没有，娃差点中暑"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "观光车等了40分钟"
+            },
+            {
+              "type": "raw",
+              "ref": "travel_type",
+              "quote": "亲子游"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照实体码表、判极性",
+          "content": "检票员 → 工作人员·岗位，正面；休息区 → 设施设备·基础设施，负面；观光车 → 设施设备·基础设施，负面（说的是等车时间，不是游玩体验）。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(1)",
+              "quote": "三值：正面 / 中性 / 负面，不设混合"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-实体识别(1)",
+              "quote": "同义词归一到码表实体"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "合并、拆分与剔除",
+          "content": "😭 在这里是感动，不改变检票员一条的极性；「算了不说了」是情绪收尾，并入观光车一条；「带娃来的」没有评价点，不出条目。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "算了不说了"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-抽取粒度(2)",
+              "quote": "同一维度内多条相近表达合并 1 条"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "情感反馈",
+          "content": "正常标注，3 条：检票员正面、休息区负面、观光车负面；无配图，图证一律为无图。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-核心观点(1)(2)",
+              "quote": "含对象 + 评价点，10~30 字"
+            }
+          ]
+        }
+      ],
+      "summary": "评分5星但正文有两处不满，情感以文字为准，商家回复不参与标注。拆出三个评价对象：检票员有耐心帮推车记正面，休息区没有遮阳孩子差点中暑记负面，观光车等了40分钟记负面。表情是感动不改极性，带娃来的只是背景不出条目；无配图，正常标注3条。"
+    },
+    "output": {
+      "discard": "正常标注",
+      "feedbacks": [
+        {
+          "level1": "工作人员",
+          "level2": "岗位",
+          "entity": "检票员",
+          "polarity": "正面",
+          "opinion": "检票员很有耐心，帮推车过闸机",
+          "quote": "检票员小姐姐超有耐心，帮我们推车过了闸机",
+          "image_support": "无图"
+        },
+        {
+          "level1": "设施设备",
+          "level2": "基础设施",
+          "entity": "休息区",
+          "polarity": "负面",
+          "opinion": "休息区缺少遮阳设施，孩子险中暑",
+          "quote": "中间那个休息区连个遮阳的都没有，娃差点中暑",
+          "image_support": "无图"
+        },
+        {
+          "level1": "设施设备",
+          "level2": "基础设施",
+          "entity": "观光车",
+          "polarity": "负面",
+          "opinion": "观光车候车时间长，等了40分钟",
+          "quote": "观光车等了40分钟",
+          "image_support": "无图"
+        }
+      ]
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "不超过 5 条，一条只覆盖一个维度",
+          "pass": true
+        },
+        {
+          "rule": "核心观点 10~30 字、含对象和评价点",
+          "pass": true
+        },
+        {
+          "rule": "实体在码表内（手册 7.3.2，8 大类 / 29 子类）",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "sen_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "sen_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.9,
+      "watermark": {
+        "dataset": "sen_label",
+        "key": "684169702|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "684169702",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "评分与情感不一致",
+        "商家回复"
+      ],
+      "notes": "raw 取自客户语料。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "senl_684169815_v1",
+    "task": "SEN",
+    "task_name": "游客反馈情感分析",
+    "modalities": [
+      "text"
+    ],
+    "raw": {
+      "review_id": 684169815,
+      "poi_id": 75595,
+      "poi_name": "故宫博物院",
+      "user_id": "U70224466",
+      "user_level": "V2",
+      "rating": 3,
+      "publish_time": "2026-08-10 08:03:55",
+      "content": "早上八点来的，人还不多，走完中轴线大概两个半小时。指示牌有点少，绕了两圈才找到出口。索道没坐，价格劝退。",
+      "content_len": 52,
+      "images": [],
+      "useful_count": 8,
+      "source": "小程序点评",
+      "travel_type": null,
+      "reply": null,
+      "is_deleted": 0
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读评论原文和元数据",
+          "content": "评分 3 星，没有配图。正文讲入园时间、游览时长、指示牌和索道四件事。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "rating",
+              "quote": "3"
+            },
+            {
+              "type": "raw",
+              "ref": "poi_name",
+              "quote": "故宫博物院"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评价维度与片段",
+          "content": "早上八点（人不多）、中轴线（约两个半小时，陈述）、指示牌（少，绕路找出口）、索道（价格劝退）。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "早上八点来的，人还不多"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "走完中轴线大概两个半小时"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "指示牌有点少，绕了两圈才找到出口"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "索道没坐，价格劝退"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照实体码表、判极性",
+          "content": "早上八点 → 时间事件·时间段，正面；中轴线 → 地理位置·区域，只是陈述时长，中性；指示牌 → 设施设备·标识系统，负面；索道票 → 票务类型·其他，负面。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(2)",
+              "quote": "纯事实陈述不给褒贬，记中性"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-实体识别(1)",
+              "quote": "同义词归一到码表实体"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "合并、拆分与剔除",
+          "content": "「绕了两圈才找到出口」是指示牌少的后果，与指示牌合并 1 条，不另立出口；故宫博物院景区信息里没有索道，这句疑似串了别的景区，照原文标注并标需复核。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "绕了两圈才找到出口"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-剔除(多景区串味)",
+              "quote": "疑似串景区先标注、再人工复核"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "情感反馈",
+          "content": "正常标注，4 条：早上八点正面、中轴线中性、指示牌负面、索道票负面（需复核）。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-核心观点(1)(2)",
+              "quote": "含对象 + 评价点，10~30 字"
+            }
+          ]
+        }
+      ],
+      "summary": "评分3星、无配图，正文讲了入园时间、游览时长、指示牌和索道。早上八点人不多记正面，中轴线两个半小时是事实陈述记中性，指示牌少导致绕路找出口合并为一条负面，索道价格劝退记负面。故宫没有索道，疑似串了别的景区，照原文标注并转人工复核。"
+    },
+    "output": {
+      "discard": "正常标注",
+      "feedbacks": [
+        {
+          "level1": "时间事件",
+          "level2": "时间段",
+          "entity": "早上八点",
+          "polarity": "正面",
+          "opinion": "早上八点入园人少，游览不拥挤",
+          "quote": "早上八点来的，人还不多",
+          "image_support": "无图"
+        },
+        {
+          "level1": "地理位置",
+          "level2": "区域",
+          "entity": "中轴线",
+          "polarity": "中性",
+          "opinion": "中轴线游览全程约需两个半小时",
+          "quote": "走完中轴线大概两个半小时",
+          "image_support": "无图"
+        },
+        {
+          "level1": "设施设备",
+          "level2": "标识系统",
+          "entity": "指示牌",
+          "polarity": "负面",
+          "opinion": "指示牌偏少，找出口要绕路",
+          "quote": "指示牌有点少，绕了两圈才找到出口",
+          "image_support": "无图"
+        },
+        {
+          "level1": "票务类型",
+          "level2": "其他",
+          "entity": "索道票",
+          "polarity": "负面",
+          "opinion": "索道票价偏高，劝退未乘坐",
+          "quote": "索道没坐，价格劝退",
+          "image_support": "无图"
+        }
+      ]
+    },
+    "quality": {
+      "needs_review": true,
+      "flags": [
+        "故宫博物院没有索道：疑似多景区串味，转人工复核"
+      ],
+      "checks": [
+        {
+          "rule": "不超过 5 条，一条只覆盖一个维度",
+          "pass": true
+        },
+        {
+          "rule": "核心观点 10~30 字、含对象和评价点",
+          "pass": true
+        },
+        {
+          "rule": "实体在码表内（手册 7.3.2，8 大类 / 29 子类）",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "sen_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "sen_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.75,
+      "watermark": {
+        "dataset": "sen_label",
+        "key": "684169815|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "684169815",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "中性陈述",
+        "疑似串景区"
+      ],
+      "notes": "raw 取自客户语料。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "senl_772157863_v1",
+    "task": "SEN",
+    "task_name": "游客反馈情感分析",
+    "modalities": [
+      "text"
+    ],
+    "raw": {
+      "review_id": 772157863,
+      "poi_id": null,
+      "poi_name": "天山天池",
+      "user_id": null,
+      "user_level": null,
+      "rating": 3.0,
+      "publish_time": "2026-07-31 14:52:40",
+      "content": "故事吸引人，天池也好看，但是这个性价比不高。不过有一个地方点赞的，就是区间车很新很干净，而且不需要排队，效率高，坐车要系安全带，安全意识点赞",
+      "content_len": 70,
+      "images": null,
+      "useful_count": null,
+      "source": null,
+      "travel_type": null,
+      "reply": null,
+      "is_deleted": null
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读评论原文和元数据",
+          "content": "评论 70 字，没有配图，评分 3 星（只作参考）。先夸故事和天池，再用「但是」说性价比不高，又用「不过」转回夸区间车和坐车系安全带。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "但是这个性价比不高"
+            },
+            {
+              "type": "raw",
+              "ref": "rating",
+              "quote": "3.0"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(4)",
+              "quote": "评分不作为依据，必须独立判断文本情感"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评价维度与片段",
+          "content": "拆出 5 个评价对象：故事（文化内容）、天池（景观）、性价比（价格）、区间车（车况与排队效率）、坐车系安全带（安全管理）。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "故事吸引人"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "天池也好看"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "区间车很新很干净，而且不需要排队，效率高"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "坐车要系安全带，安全意识点赞"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照实体码表、判极性",
+          "content": "按通用实体标签表归类：故事 → 景点项目·人文景观；天池 → 景点项目·自然景点；区间车归一为观光车 → 设施设备·游玩设施；性价比没说具体票种 → 票务类型·其他。故事、天池、观光车车况、系安全带 → 正面；性价比不高 → 负面。没有反讽、疑问或期望句。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(1)",
+              "quote": "三值：正面 / 中性 / 负面，不设混合"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-实体识别(1)",
+              "quote": "同义词归一到码表实体"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "合并、拆分与剔除",
+          "content": "区间车「新、干净」和「不排队、效率高」是同一实体同一评价点，合并 1 条；系安全带是同一实体的另一个评价点（安全），单列 1 条；内容与景区相关、不是广告，正常标注；共 5 条，没超上限。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-抽取粒度(2)",
+              "quote": "同一维度内多条相近表达合并 1 条"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-抽取粒度",
+              "quote": "一条评论最多 5 个情感"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "情感反馈",
+          "content": "正常标注，5 条情感反馈：正面 4 条、负面 1 条（性价比）；无配图，图证一律为无图。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-核心观点(1)(2)",
+              "quote": "含对象 + 评价点，10~30 字"
+            }
+          ]
+        }
+      ],
+      "summary": "评论无配图，先夸故事和天池，再说性价比不高，又夸区间车与安全提示，3星评分只作参考。按维度拆为5条：故事传说正面、天池景观正面、景区性价比负面、区间车车况与效率正面（新、干净、不排队合并为1条）、乘车安全带要求正面。车况与安全是观光车的两个评价点分列；内容与景区相关、对象明确，正常标注。"
+    },
+    "output": {
+      "discard": "正常标注",
+      "feedbacks": [
+        {
+          "level1": "景点项目",
+          "level2": "人文景观",
+          "entity": "景区故事",
+          "polarity": "正面",
+          "opinion": "景区讲述的故事传说很吸引人",
+          "quote": "故事吸引人",
+          "image_support": "无图"
+        },
+        {
+          "level1": "景点项目",
+          "level2": "自然景点",
+          "entity": "天池",
+          "polarity": "正面",
+          "opinion": "天池湖景好看，景色本身令人满意",
+          "quote": "天池也好看",
+          "image_support": "无图"
+        },
+        {
+          "level1": "票务类型",
+          "level2": "其他",
+          "entity": "景区整体",
+          "polarity": "负面",
+          "opinion": "景区整体游览的性价比不高",
+          "quote": "但是这个性价比不高",
+          "image_support": "无图"
+        },
+        {
+          "level1": "设施设备",
+          "level2": "游玩设施",
+          "entity": "观光车",
+          "polarity": "正面",
+          "opinion": "区间车新且干净，无需排队，运行效率高",
+          "quote": "区间车很新很干净，而且不需要排队，效率高",
+          "image_support": "无图"
+        },
+        {
+          "level1": "设施设备",
+          "level2": "游玩设施",
+          "entity": "观光车",
+          "polarity": "正面",
+          "opinion": "区间车要求系安全带，安全意识到位",
+          "quote": "坐车要系安全带，安全意识点赞",
+          "image_support": "无图"
+        }
+      ]
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "不超过 5 条，一条只覆盖一个维度",
+          "pass": true
+        },
+        {
+          "rule": "核心观点 10~30 字、含对象和评价点",
+          "pass": true
+        },
+        {
+          "rule": "实体在码表内（手册 7.3.2，8 大类 / 29 子类）",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "sen_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "sen_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.9,
+      "watermark": {
+        "dataset": "sen_label",
+        "key": "772157863|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "772157863",
+      "origin": "真实",
+      "difficulty": "中",
+      "tags": [
+        "一评多维",
+        "评分与情感不一致"
+      ],
+      "notes": "raw 只有 review_id、poi_name、rating、publish_time、content、travel_type 的原值，其余字段（含 images）手头没有原值，置 null。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "senl_684170023_v1",
+    "task": "SEN",
+    "task_name": "游客反馈情感分析",
+    "modalities": [
+      "image",
+      "text"
+    ],
+    "raw": {
+      "review_id": 684170023,
+      "poi_id": 75599,
+      "poi_name": "天坛公园",
+      "user_id": "U70231456",
+      "user_level": "V2",
+      "rating": 4,
+      "publish_time": "2026-08-10 17:26:41",
+      "content": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看！就是人也太多了吧，台阶上全是人，想拍张没人的照片根本不可能😅 检票倒是挺快的",
+      "content_len": 59,
+      "images": [
+        "https://dimg04.c-ctrip.com/images/1mh6c12000h7w8zjk3C96_W_640_10000.jpg?proc=autoorient"
+      ],
+      "useful_count": 6,
+      "source": "OTA评论",
+      "travel_type": "朋友结伴",
+      "reply": null,
+      "is_deleted": 0
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [
+      {
+        "id": "img1",
+        "type": "image",
+        "role": "评论配图第 1 张",
+        "url_path": "images[0]",
+        "text_path": null
+      }
+    ],
+    "perception": [
+      {
+        "id": "p1",
+        "media": "img1",
+        "aspect": "主体形态",
+        "desc": "圆形三重檐攒尖顶殿宇，屋面深蓝色琉璃瓦，顶端金色圆球宝顶",
+        "region": {
+          "bbox": [
+            110,
+            48,
+            945,
+            640
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p2",
+        "media": "img1",
+        "aspect": "人流",
+        "desc": "殿前台基、台阶和前景挤满游客，台阶上几乎没有空位",
+        "region": {
+          "bbox": [
+            0,
+            620,
+            1000,
+            1000
+          ]
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p3",
+        "media": "img1",
+        "aspect": "环境光线",
+        "desc": "晴天，光线充足，主体清晰",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      },
+      {
+        "id": "p4",
+        "media": "img1",
+        "aspect": "设施状况",
+        "desc": "画面里没有检票口、闸机或排队队列",
+        "region": {
+          "whole": true
+        },
+        "clarity": "清晰"
+      }
+    ],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读评论原文、配图和元数据",
+          "content": "评论 1 张配图：晴天正面拍的圆形三重檐蓝瓦殿宇（p1、p3），殿前和台阶挤满游客（p2）。文字先夸祈年殿震撼好看，再抱怨人太多，最后说检票快；评分 4 星只作参考。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "raw",
+              "ref": "rating",
+              "quote": "4"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(4)",
+              "quote": "评分不作为依据，必须独立判断文本情感"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评价维度与片段（图文对齐）",
+          "content": "文字拆出 3 个评价对象：祈年殿建筑外观、游客拥挤、检票效率。图文对齐：「蓝瓦金顶」对应图中深蓝琉璃瓦和金色宝顶（p1）；「台阶上全是人」对应图中台阶人群（p2）；检票在图里没有对应画面（p4）。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "台阶上全是人"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "检票倒是挺快的"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "对照实体码表、判极性",
+          "content": "祈年殿 → 景点项目·人文景观；台阶人多 → 地理位置·区域；检票 → 地理位置·出入口（检票口）。建筑外观震撼好看 → 正面；人太多拍不了照 → 负面；检票快 → 正面。情感都以文字为准，配图对前两条是佐证，对检票无关。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "T4-情感判定(1)",
+              "quote": "三值：正面 / 中性 / 负面，不设混合"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-多模态(1)",
+              "quote": "情感以文字为准，图只作佐证；图文矛盾以文字为准并写明"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "合并、拆分与剔除",
+          "content": "「震撼」「好看」同一对象同一极性，合并 1 条；拥挤和检票是不同维度，分开；图里能看到的晴天、栏杆等文字没评价，不单凭图新增情感；表情符号不改变极性。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p3"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-抽取粒度(2)",
+              "quote": "同一维度内多条相近表达合并 1 条"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-多模态(2)",
+              "quote": "不单凭图片新增情感"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "情感反馈",
+          "content": "正常标注，3 条：建筑外观正面（图佐证）、游客拥挤负面（图佐证）、检票效率正面（图无关）。",
+          "evidence": [
+            {
+              "type": "perception",
+              "ref": "p1"
+            },
+            {
+              "type": "perception",
+              "ref": "p2"
+            },
+            {
+              "type": "perception",
+              "ref": "p4"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-核心观点(1)(2)",
+              "quote": "含对象 + 评价点，10~30 字"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-多模态(3)",
+              "quote": "图中能定位到支持区域记佐证，有图但无关记无关"
+            }
+          ]
+        }
+      ],
+      "summary": "评论配图为晴天正面拍的蓝瓦金顶三重檐殿宇，殿前台阶挤满游客。文字夸祈年殿震撼好看，与图中蓝瓦金顶互证，记正面；抱怨人多拍不了照，与图中台阶人群互证，记拥挤负面；检票快图中没有对应画面，记正面、图证无关。情感以文字为准，不单凭图新增；4星评分只作参考，正常标注3条。"
+    },
+    "output": {
+      "discard": "正常标注",
+      "feedbacks": [
+        {
+          "level1": "景点项目",
+          "level2": "人文景观",
+          "entity": "祈年殿",
+          "polarity": "正面",
+          "opinion": "祈年殿建筑震撼，蓝瓦金顶外观好看",
+          "quote": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看",
+          "image_support": "佐证"
+        },
+        {
+          "level1": "地理位置",
+          "level2": "区域",
+          "entity": "祈年殿台阶",
+          "polarity": "负面",
+          "opinion": "祈年殿台阶游客过多，难拍到无人照片",
+          "quote": "就是人也太多了吧，台阶上全是人，想拍张没人的照片根本不可能",
+          "image_support": "佐证"
+        },
+        {
+          "level1": "地理位置",
+          "level2": "出入口",
+          "entity": "检票口",
+          "polarity": "正面",
+          "opinion": "检票口通行速度快，入园顺畅",
+          "quote": "检票倒是挺快的",
+          "image_support": "无关"
+        }
+      ]
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "不超过 5 条，一条只覆盖一个维度",
+          "pass": true
+        },
+        {
+          "rule": "情感以文字为准，图只作佐证",
+          "pass": true
+        },
+        {
+          "rule": "实体在码表内（手册 7.3.2，8 大类 / 29 子类）",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "sen_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "sen_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.88,
+      "watermark": {
+        "dataset": "sen_label",
+        "key": "684170023|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "684170023",
+      "origin": "构造",
+      "difficulty": "中",
+      "tags": [
+        "图文互证",
+        "一评多维"
+      ],
+      "notes": "按原始数据规则 5.2 的数据字典构造的图文评论，配图为真实游客点评图。"
+    }
+  }
+]

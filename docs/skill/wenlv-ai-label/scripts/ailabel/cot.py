@@ -1,0 +1,699 @@
+# 由 docs/skill/build_wenlv_skill.py 从工作台 workbench/services/labeling/cot.py 生成，不要手改：改工作台的原文件后重新构建。
+"""文旅 CoT 标注协议 v1.2：标注样本（Annotation Sample）→ 质检 → 训练样本（Train Sample）。
+
+    templates()                       任务模板注册表（docs/schema/cot/task_templates.json）
+    check(sample) → (errs, warns)     三层质检：通用结构 → 通用模板（步骤、构件、字段引用回查、逐项覆盖、答案 schema）→ 任务规则
+    render_train(sample, mode)        inline：<think>…</think><answer>…</answer>；field：reasoning_content + content
+    new_sample(task, input)           按模板生成空白骨架
+
+    python run.py cot check  样本.jsonl              # 有 FAIL 退出码 1
+    python run.py cot render 样本.jsonl -o train.jsonl --mode inline|field
+    python run.py cot clean  raw.json --truncated 1137004 -o input.json
+    python run.py cot new REC --input input.json --id REC_000123 -o sample.json
+
+协议：docs/CoT标注协议v1.2.md（修订 1.2.1）。skill 源码在 docs/skill/cot-annotation-protocol/（打包文件 docs/skill/cot-annotation-protocol.skill），
+两边的模板、Schema 相同，质检、清洗、渲染结果逐条一致（tests/test_cot.py 比对）；改规则时两边一起改。1.2.1 相对协议原版的修订：
+  - 没有票 ID 的产品按 product_id 认（模板 item_id）；field 模式用 system_prompt_field，不再要求输出标签；
+  - REC 话术：禁用词不再一刀切「最」（「最晚入园」「最怕」是事实 / 叙述），只拦绝对化搭配；行动召唤看最后一句（句号分句）；
+  - REC 四维系数：库存、价格系数可由输入算出，按分档回查；客群只能 1.0 / 0.6，痛点只能 1.0 / 0.5 / 0；
+  - REC 模板加 input_schema；说明只做格式清洗；说明截断（desc_truncated）的产品没在 meta.data_flags 上报「说明截断」时给提醒。
+工作台另有：from_standard（ai-label/2.0 标准 JSON → 协议标注样本）。现在 REC 按本协议出样本；其余 6 类模板还是 draft（且本协议没有媒体 / 感知层），继续用 ai-label/2.0。
+"""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+from ._root import ROOT
+
+COT_DIR = ROOT / "schemas" / "cot"
+ADOPTED = {"REC"}  # 工作台按 v1.2 出样本的任务
+CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
+_SEG = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[([^\]]+)\])?")
+
+
+def _load(name):
+    return json.loads((COT_DIR / name).read_text(encoding="utf-8"))
+
+
+def registry():
+    return _load("task_templates.json")
+
+
+def templates():
+    return registry()["tasks"]
+
+
+def schema(name):
+    return _load(f"{name}.schema.json")
+
+
+def is_cot(x):
+    """v1.2 标注样本（有 protocol_version + reasoning_content），区别于 ai-label/2.0 标准 JSON。"""
+    return isinstance(x, dict) and "protocol_version" in x and "reasoning_content" in x
+
+
+# ---------------------------------------------------------------- 字段路径
+class RefError(Exception):
+    pass
+
+
+def resolve(obj, ref):
+    """按路径取值。语法：a.b、a[0]、a[key=value].b、a[*].b（返回列表）。"""
+    cur, multi = [obj], False
+    for part in ref.split("."):
+        m = _SEG.fullmatch(part)
+        if not m:
+            raise RefError(f"路径段非法: {part}")
+        name, sel = m.groups()
+        nxt = []
+        for c in cur:
+            if not isinstance(c, dict) or name not in c:
+                raise RefError(f"找不到字段 {name}")
+            v = c[name]
+            if sel is None:
+                nxt.append(v)
+            elif sel == "*":
+                if not isinstance(v, list):
+                    raise RefError(f"{name} 不是数组")
+                nxt.extend(v)
+                multi = True
+            elif sel.isdigit():
+                try:
+                    nxt.append(v[int(sel)])
+                except (IndexError, TypeError):
+                    raise RefError(f"{name}[{sel}] 越界") from None
+            elif "=" in sel:
+                k, val = sel.split("=", 1)
+                hit = [e for e in v if isinstance(e, dict) and str(e.get(k)) == val]
+                if not hit:
+                    raise RefError(f"{name} 中没有 {k}={val}")
+                nxt.append(hit[0])
+            else:
+                raise RefError(f"选择器非法: [{sel}]")
+        cur = nxt
+    return cur if multi else cur[0]
+
+
+def concrete(obj, ref):
+    """带筛选的路径 → 下标路径（available_products[ticket_id=1137004].ticket_price → available_products[2].ticket_price）；取不到返回 None。"""
+    out, cur = [], obj
+    for part in ref.split("."):
+        m = _SEG.fullmatch(part)
+        if not m or not isinstance(cur, dict) or m.group(1) not in cur:
+            return None
+        name, sel = m.groups()
+        cur = cur[name]
+        if sel is None:
+            out.append(name)
+        elif sel.isdigit() and isinstance(cur, list) and int(sel) < len(cur):
+            out.append(f"{name}[{sel}]")
+            cur = cur[int(sel)]
+        elif sel and "=" in sel and isinstance(cur, list):
+            k, val = sel.split("=", 1)
+            i = next((i for i, e in enumerate(cur) if isinstance(e, dict) and str(e.get(k)) == val), None)
+            if i is None:
+                return None
+            out.append(f"{name}[{i}]")
+            cur = cur[i]
+        else:
+            return None
+    return ".".join(out)
+
+
+def item_key(x, keys=("ticket_id", "product_id")):
+    """候选对象的编号：按 keys 依次取第一个非空值（REC 产品：有票 ID 用票 ID，产品示例没有票的用产品 ID）。"""
+    if not isinstance(x, dict):
+        return str(x)
+    return str(next((x[k] for k in keys if x.get(k) is not None), None))
+
+
+def same_value(a, b):
+    num = (int, float)
+    if isinstance(a, num) and isinstance(b, num) and not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(a - b) < 1e-9
+    return a == b
+
+
+# ---------------------------------------------------------------- 渲染（结构化思维链 → 文本；和协议附带的 cotlib 逐字一致）
+def _fmt(v):
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        return f"{v:g}"
+    if isinstance(v, list):
+        return "/".join(_fmt(x) for x in v) if v else "[]"
+    return str(v)
+
+
+def _display_ref(ref):
+    return ref[len("user_profile."):] if ref.startswith("user_profile.") else ref
+
+
+def render_step(step):
+    no = step["no"]
+    lines = [f"【{CIRCLED[no - 1] if no <= len(CIRCLED) else no} {step['name']}】"]
+    if step["evidence"]:
+        lines.append("依据：" + "；".join(f"{_display_ref(e['ref'])}={_fmt(e['value'])}" for e in step["evidence"]))
+    for it in step["items"]:
+        label = it["target_id"] + (f" {it['target_name']}" if it.get("target_name") else "")
+        if it.get("facts"):
+            label += f"（{it['facts']}）"
+        line = f"- {label}：{it['verdict']}——{it['reason']}"
+        if it.get("reason_code"):
+            line += f"（{it['reason_code']}）"
+        lines.append(line)
+    calc = step["calc"]
+    if calc:
+        terms = calc["terms"]
+        if terms and all("weight" in t and "coef" in t for t in terms):
+            expr = " + ".join(f"{t['name']} {_fmt(t['weight'])}×{float(t['coef']):.1f}（{_fmt(t['value'])}）" for t in terms)
+            prefix = f"{calc['target_id']} = " if calc.get("target_id") else ""
+            lines.append(f"{prefix}{expr} = {_fmt(calc['result'])}{calc.get('unit', '')}")
+        elif calc.get("expr"):
+            lines.append(f"{calc['expr']}{calc.get('unit', '')}")
+        elif terms:
+            lines.append("；".join(f"{t['name']} {_fmt(t['value'])}" for t in terms) + f"，结果 {_fmt(calc['result'])}{calc.get('unit', '')}")
+        for c in calc.get("checks", []):
+            lines.append(f"- {c['id']}：{c['expr']} {'✓' if c['pass'] else '✗'}")
+        cmp_ = calc.get("compare")
+        if cmp_:
+            if cmp_["status"] == "无次优":
+                lines.append("次优：无")
+            else:
+                lines.append(f"次优：{cmp_.get('runner_up_id')}，{_fmt(cmp_.get('runner_up_score'))} 分，分差 {_fmt(cmp_.get('gap'))}，{cmp_['status']}")
+    lines.append(step["conclusion"])
+    return "\n".join(lines)
+
+
+def render_reasoning(cot):
+    return "\n".join(render_step(s) for s in cot["steps"])
+
+
+def render_train(sample, mode="inline", tpl=None):
+    """Annotation Sample → Train Sample。inline：思维链在 <think>，答案在 <answer>；field：思维链在 reasoning_content，content 只放答案 JSON。"""
+    tpl = tpl or templates()[sample["task_type"]]
+    think = render_reasoning(sample["reasoning_content"])
+    # field 模式没有 <think> / <answer> 标签，提示词不能再要求标签（有 system_prompt_field 就用它）
+    system = tpl.get("system_prompt_field", tpl["system_prompt"]) if mode == "field" else tpl["system_prompt"]
+    answer = json.dumps(sample["content"], ensure_ascii=False, indent=2)
+    if mode == "inline":
+        assistant = {"role": "assistant", "content": f"<think>\n{think}\n</think>\n<answer>\n{answer}\n</answer>"}
+    elif mode == "field":
+        assistant = {"role": "assistant", "reasoning_content": think, "content": answer}
+    else:
+        raise ValueError("mode 只能是 inline 或 field")
+    return {"sample_id": sample["sample_id"], "task_type": sample["task_type"], "protocol_version": sample["protocol_version"], "render_mode": mode,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": json.dumps(sample["input"], ensure_ascii=False, separators=(",", ":"))},
+                         assistant]}
+
+
+def new_sample(task, inp=None, sample_id=None):
+    tpl = templates()[task]
+    return {"sample_id": sample_id or f"{task}_000000", "task_type": task, "protocol_version": f"{task}/{registry()['registry_version']}",
+            "input": inp or {},
+            "reasoning_content": {"cot_version": "1.0", "template_id": tpl["template_id"],
+                                  "steps": [{"no": s["no"], "key": s["key"], "name": s["name"], "evidence": [], "items": [], "calc": None, "conclusion": ""}
+                                            for s in tpl["steps"]]},
+            "content": {k: None for k in tpl["answer_schema"].get("required", [])},
+            "meta": {"annotator_id": "", "reviewer_id": None, "review_status": "draft", "data_flags": []}}
+
+
+# ---------------------------------------------------------------- 质检
+def _validator(sch):
+    import jsonschema
+    return jsonschema.Draft202012Validator(sch)
+
+
+def _schema_errors(sch, obj, prefix=""):
+    out = []
+    for e in sorted(_validator(sch).iter_errors(obj), key=lambda e: list(e.path)):
+        out.append(f"{prefix}结构错误 @ {'/'.join(str(p) for p in e.path) or '(根)'}: {e.message[:160]}")
+    return out
+
+
+def _all_evidence(cot):
+    for s in cot["steps"]:
+        for e in s["evidence"]:
+            yield s["no"], e
+        for it in s["items"]:
+            for e in it.get("evidence", []):
+                yield s["no"], e
+
+
+def check_template(sample, tpl):
+    """第 2 层：步骤与模板一致、必填构件、字段引用回查、逐项覆盖、答案 schema（+ 工作台：input_schema）。"""
+    errs, warns = [], []
+    cot, inp = sample["reasoning_content"], sample["input"]
+    if tpl["status"] != "confirmed":
+        warns.append(f"{sample['task_type']} 模板为 draft，步骤待客户确认")
+    if cot["template_id"] != tpl["template_id"]:
+        errs.append(f"template_id 应为 {tpl['template_id']}")
+    if not sample["protocol_version"].startswith(sample["task_type"] + "/"):
+        errs.append("protocol_version 前缀与 task_type 不一致")
+    if tpl.get("input_schema"):
+        errs += _schema_errors(tpl["input_schema"], inp, "输入")
+    steps, tsteps = cot["steps"], tpl["steps"]
+    if len(steps) != len(tsteps):
+        errs.append(f"步骤数应为 {len(tsteps)}，实际 {len(steps)}")
+    for s, t in zip(steps, tsteps):
+        tag = f"第 {t['no']} 步"
+        if (s["no"], s["key"], s["name"]) != (t["no"], t["key"], t["name"]):
+            errs.append(f"{tag} 应为 no={t['no']} key={t['key']} name={t['name']}")
+            continue
+        for part in t.get("require", []):
+            if not s[part]:
+                errs.append(f"{tag}「{t['name']}」缺少 {part}")
+        if len(s["evidence"]) < t.get("min_evidence", 0):
+            errs.append(f"{tag} 字段引用至少 {t['min_evidence']} 条")
+        if "verdicts" in t:
+            for it in s["items"]:
+                if it["verdict"] not in t["verdicts"]:
+                    errs.append(f"{tag} {it['target_id']} 结论「{it['verdict']}」不在 {t['verdicts']}")
+                if it["verdict"] == t.get("negative_verdict"):
+                    codes = tpl["reason_codes"]["veto"] + tpl["reason_codes"]["soft"]
+                    if codes and it.get("reason_code") not in codes:
+                        errs.append(f"{tag} {it['target_id']} 归因码缺失或不在枚举内")
+                    if t.get("item_evidence_required") and not it.get("evidence"):
+                        errs.append(f"{tag} {it['target_id']} 否定结论必须带字段引用")
+        if "items_cover" in t:
+            try:
+                expect = {str(x) for x in resolve(inp, t["items_cover"])}
+                if t.get("item_id"):  # 按几个键依次认（REC：ticket_id，没有票 ID 的用 product_id）
+                    expect = {item_key(x, t["item_id"]) for x in resolve(inp, t["items_cover"])}
+            except RefError as e:
+                errs.append(f"{tag} 覆盖路径无法解析: {e}")
+                expect = None
+            if expect is not None:
+                got = [it["target_id"] for it in s["items"]]
+                if len(got) != len(set(got)):
+                    errs.append(f"{tag} 有重复的 target_id")
+                if set(got) != expect:
+                    errs.append(f"{tag} 未逐项覆盖：缺 {sorted(expect - set(got))}，多 {sorted(set(got) - expect)}")
+    for no, e in _all_evidence(cot):
+        try:
+            real = resolve(inp, e["ref"])
+        except RefError as ex:
+            errs.append(f"第 {no} 步引用 {e['ref']} 无法回查: {ex}")
+            continue
+        if not same_value(real, e["value"]):
+            errs.append(f"第 {no} 步引用 {e['ref']} 的值 {e['value']!r} 与输入 {real!r} 不一致")
+    errs += _schema_errors(tpl["answer_schema"], sample["content"], "答案")
+    return errs, warns
+
+
+# ---- 第 3 层：REC（客户 PPT 第 24~27 页 + 协议第 5 节）
+REC_BANNED = ["第一", "唯一", "独家", "顶级", "限时", "仅剩", "抢光", "名额有限", "史上", "全网", "错过再等", "手慢无"]
+# 「最」只拦绝对化搭配：最便宜 / 最低价 / 最美 / 最好……；「最晚入园」「最怕」是事实或叙述，不拦
+REC_ABSOLUTE = re.compile(r"最(便宜|低价?|划算|美|好|佳|全|强|优|热门?|火|大|值|棒|受欢迎|超值)|最后\d*(张|个|名|份|天)")
+REC_PROFILE_LEAK = ["价格敏感", "会员等级", "V1", "V2", "V3", "画像", "标签"]
+REC_CTA = ["加入行程", "下单", "点击", "预订", "购买", "立即", "现在就", "加购"]
+REC_COEF = {"客群": {1.0, 0.6}, "痛点": {1.0, 0.5, 0.0}}
+
+
+def rec_stock_coef(stock):
+    return 1.0 if stock >= 500 else 0.85 if stock >= 100 else 0.7 if stock >= 1 else 0.0
+
+
+def rec_price_coef(price, sensitivity, on_sale):
+    """价格系数（协议 5.4）：敏感度低 1.0；中：不高于在售中位价 1.0，否则 0.7；高：在售最低价 1.0，不高于中位价 0.7，否则 0.4。在售 = 库存 > 0。"""
+    if sensitivity not in ("中", "高") or not on_sale:
+        return 1.0
+    xs = sorted(on_sale)
+    n = len(xs)
+    median = xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+    if sensitivity == "中":
+        return 1.0 if price <= median else 0.7
+    return 1.0 if price <= xs[0] else 0.7 if price <= median else 0.4
+
+
+def check_rec(sample, tpl):
+    errs, warns = [], []
+    inp, ans = sample["input"], sample["content"]
+    steps = {s["key"]: s for s in sample["reasoning_content"]["steps"]}
+    if not {"traverse", "exclusion", "score"} <= set(steps) or not isinstance(inp.get("available_products"), list):
+        return errs, warns
+    prods = {item_key(p): p for p in inp["available_products"]}
+    bought = inp.get("purchased_products") or []
+    bought_t = {str(b.get("ticket_id")) for b in bought if b.get("ticket_id") is not None}
+    bought_p = {str(b.get("product_id")) for b in bought if b.get("ticket_id") is None}
+    # 重复消费：有票 ID 按票比；已购订单没写票 ID 的按产品比
+    purchased = {k for k, p in prods.items() if str(p.get("ticket_id")) in bought_t or str(p.get("product_id")) in bought_p}
+    items = {it["target_id"]: it for it in steps["traverse"]["items"]}
+    yes = [i for i in items.values() if i["verdict"] == "推"]
+    no = [i for i in items.values() if i["verdict"] == "不推"]
+    for tid, p in prods.items():
+        it = items.get(tid)
+        if not it:
+            continue
+        if (p.get("ticket_stock") or 0) <= 0 and it["verdict"] != "不推":
+            errs.append(f"{tid} 库存为 0 却未排除")
+        if tid in purchased and it["verdict"] != "不推":
+            errs.append(f"{tid} 已购却未排除（重复消费）")
+    if len(prods) >= 3 and len(no) < 2:
+        errs.append("至少需排除 2 个产品")
+    concl3 = steps["exclusion"]["conclusion"]
+    for it in no:
+        if it["target_id"] not in concl3 or (it.get("reason_code") and it["reason_code"] not in concl3):
+            errs.append(f"第 3 步未归入 {it['target_id']}（{it.get('reason_code')}）")
+    rcm = ans.get("recommend")
+    if ans.get("decision") == "推荐":
+        if not rcm or len(yes) != 1 or yes[0]["target_id"] != item_key(rcm):
+            errs.append("必须有且仅有 1 个「推」，且与 content.recommend 一致")
+        else:
+            p = prods.get(item_key(rcm))
+            if not p:
+                errs.append("推荐品不在库存列表内")
+            else:
+                if (p.get("ticket_stock") or 0) <= 0:
+                    errs.append("推荐品库存为 0")
+                if p.get("product_id") != rcm.get("product_id"):
+                    errs.append("推荐品 product_id 不匹配")
+                if p.get("product_name") != rcm.get("product_name") or p.get("ticket_name") != rcm.get("ticket_name"):
+                    errs.append("推荐品名称与库存不一致")
+                if not same_value(p.get("ticket_price"), rcm.get("price_anchor")):
+                    errs.append("价格锚点与列表价不一致")
+    elif rcm is not None or yes:
+        errs.append("没有推荐时 recommend 须为 null，第 2 步不得有「推」")
+
+    calc = steps["score"]["calc"]
+    if ans.get("decision") == "推荐" and calc and rcm:
+        tterms = next(t for t in tpl["steps"] if t["key"] == "score")["calc_terms"]
+        if [(t["name"], t.get("weight")) for t in calc["terms"]] != [(t["name"], t["weight"]) for t in tterms]:
+            errs.append("第 4 步评分维度或权重与模板不一致（客群40/痛点30/库存15/价格15）")
+        for t in calc["terms"]:
+            if "coef" in t and "weight" in t and abs(t["weight"] * t["coef"] - t["value"]) > 0.01:
+                errs.append(f"第 4 步「{t['name']}」{t['weight']}×{t['coef']} ≠ {t['value']}")
+        total = sum(t["value"] for t in calc["terms"])
+        if not isinstance(calc["result"], (int, float)) or abs(total - calc["result"]) > 0.01:
+            errs.append(f"第 4 步总分应为 {total:g}")
+        if calc.get("target_id") != item_key(rcm):
+            errs.append("第 4 步评分对象与推荐品不一致")
+        if not same_value(calc["result"], rcm.get("score")):
+            errs.append("content.recommend.score 与第 4 步总分不一致")
+        # 工作台：系数分档回查（库存、价格可由输入算出）
+        p = prods.get(item_key(rcm))
+        coef = {t["name"]: t.get("coef") for t in calc["terms"]}
+        for name, allowed in REC_COEF.items():
+            if name in coef and coef[name] not in allowed:
+                errs.append(f"第 4 步「{name}」系数 {coef[name]} 不在分档 {sorted(allowed, reverse=True)} 内")
+        if p:
+            want = rec_stock_coef(p.get("ticket_stock") or 0)
+            if "库存" in coef and coef["库存"] != want:
+                errs.append(f"第 4 步「库存」系数应为 {want}（余 {p.get('ticket_stock')}：≥500 → 1.0，100~499 → 0.85，1~99 → 0.7）")
+            on_sale = [q["ticket_price"] for q in inp["available_products"] if (q.get("ticket_stock") or 0) > 0]
+            want = rec_price_coef(p.get("ticket_price"), (inp.get("user_profile") or {}).get("price_sensitivity"), on_sale)
+            if "价格" in coef and coef["价格"] != want:
+                errs.append(f"第 4 步「价格」系数应为 {want}（敏感度 {(inp.get('user_profile') or {}).get('price_sensitivity')}，"
+                            f"¥{p.get('ticket_price'):g}，在售最低 ¥{min(on_sale):g}）")
+        cmp_, ru = calc.get("compare"), ans.get("runner_up")
+        if not cmp_:
+            errs.append("第 4 步缺少次优对比 compare")
+        elif cmp_["status"] == "无次优":
+            if ru is not None:
+                errs.append("无次优时 runner_up 须为 null")
+        else:
+            if ru is None or item_key(ru) != cmp_.get("runner_up_id"):
+                errs.append("runner_up 与第 4 步次优不一致")
+            elif cmp_.get("runner_up_id") in items and items[cmp_["runner_up_id"]]["verdict"] == "不推" \
+                    and items[cmp_["runner_up_id"]].get("reason_code") in tpl["reason_codes"]["veto"]:
+                errs.append("次优只能在未被否决的产品里选")
+            gap = calc["result"] - (cmp_.get("runner_up_score") or 0)
+            if cmp_.get("gap") is None or abs(gap - cmp_["gap"]) > 0.01:
+                errs.append(f"分差应为 {gap:g}")
+            elif (cmp_["gap"] < 10) != (cmp_["status"] == "接近"):
+                errs.append("分差 <10 须标「接近」，≥10 标「正常」")
+            elif ru and (not same_value(ru.get("gap"), cmp_["gap"]) or not same_value(ru.get("score"), cmp_.get("runner_up_score"))):
+                errs.append("runner_up 的 score / gap 与第 4 步 compare 不一致")
+
+    pitch = ans.get("pitch") or ""
+    for w in REC_BANNED:
+        if w in pitch:
+            errs.append(f"话术含绝对化/虚构稀缺用语: {w}")
+    hit = REC_ABSOLUTE.search(pitch)
+    if hit:
+        errs.append(f"话术含绝对化/虚构稀缺用语: {hit.group(0)}")
+    for w in REC_PROFILE_LEAK:
+        if w in pitch:
+            errs.append(f"话术暴露画像字段: {w}")
+    sentences = [x for x in re.split(r"[。！!？?]", pitch) if x.strip()]
+    if not sentences or not any(c in sentences[-1] for c in REC_CTA):
+        errs.append("话术最后一句没有行动召唤")
+    if ans.get("decision") == "推荐" and rcm and item_key(rcm) in prods:
+        p = prods[item_key(rcm)]
+        allowed = {float(p["ticket_price"])} | {float(x) for x in re.findall(r"(\d+(?:\.\d+)?)元", (p.get("product_desc") or "") + (p.get("fee_include") or ""))}
+        for num in re.findall(r"(\d+(?:\.\d+)?)\s*元", pitch):
+            if float(num) not in allowed:
+                errs.append(f"话术金额 {num} 元与列表价/说明不一致")
+        if f"{p['ticket_price']:g}" not in pitch:
+            warns.append("话术未出现价格锚点")
+    flagged = {(f.get("code"), f.get("target_id")) for f in sample["meta"].get("data_flags") or []}
+    for tid, p in prods.items():
+        if p.get("desc_truncated") and ("说明截断", tid) not in flagged:
+            warns.append(f"{tid} 说明被截断，meta.data_flags 没有上报「说明截断」")
+    return errs, warns
+
+
+TASK_RULES = {"REC": check_rec}
+
+
+def check(sample, tpls=None):
+    """标注样本三层质检 → (errs, warns)；errs 为空才算通过。"""
+    errs = _schema_errors(schema("annotation_sample"), sample)
+    if errs:
+        return errs, []
+    tpls = tpls or templates()
+    tpl = tpls[sample["task_type"]]
+    errs, warns = check_template(sample, tpl)
+    rule = TASK_RULES.get(sample["task_type"])
+    if rule:
+        e3, w3 = rule(sample, tpl)
+        errs += e3
+        warns += w3
+    else:
+        warns.append(f"{sample['task_type']} 尚无任务规则，只做了通用检查")
+    if sample["meta"]["review_status"] != "approved":
+        warns.append(f"review_status={sample['meta']['review_status']}，未审核通过不会被渲染")
+    return errs, warns
+
+
+def check_train(t):
+    return _schema_errors(schema("train_sample"), t)
+
+
+def render_all(samples, mode="inline", include_unapproved=False, log=print):
+    """只渲染质检通过且 review_status=approved 的样本；渲染结果再按 train_sample.schema 校验一遍。"""
+    tpls, out = templates(), []
+    for s in samples:
+        sid = s.get("sample_id")
+        errs, _ = check(s, tpls)
+        if errs:
+            log(f"[跳过] {sid}：质检未通过（{len(errs)} 项）：{errs[0]}")
+            continue
+        if s["meta"]["review_status"] != "approved" and not include_unapproved:
+            log(f"[跳过] {sid}：review_status={s['meta']['review_status']}")
+            continue
+        t = render_train(s, mode, tpls[s["task_type"]])
+        terrs = check_train(t)
+        if terrs:
+            log(f"[跳过] {sid}：渲染结果不符合 train_sample.schema：{terrs[0]}")
+            continue
+        out.append(t)
+    return out
+
+
+# ---------------------------------------------------------------- ai-label/2.0 标准 JSON → v1.2 标注样本
+# 工作台里 REC 样本先按 ai-label/2.0 写（字段手册、七个数据集合集、多模态规则都用它），每一步带 v1.2 的 items / calc 构件；
+# 交付和训练按本协议：from_standard 转成标注样本，check 三层质检，render_train 渲染。两边是同一份标注，不会各写各的。
+REC_RENAME = {"purchased_orders": "purchased_products"}  # 原始数据（产品示例）里的字段名 → 协议清洗后的字段名
+_SELECT_KEY = {"available_products": ("ticket_id", "product_id"), "purchased_products": ("order_id",)}
+
+
+def clean_desc(text):
+    """产品说明清洗（协议 5.1）：去 HTML 实体（&nbsp; 等）、合并连续空白、去掉中文标点两侧的空格、去掉紧挨着重复的标签（【开放时间】【开放时间】）。
+    只做格式清洗，不改字词、不补标点、不改编号：截断、编号错乱照原样留着（截断在 data_flags 上报）。"""
+    import html
+    t = html.unescape(text).replace("\xa0", " ")
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r" *([，。；：、！？）】]) *", r"\1", t)
+    t = re.sub(r"([，。；：、！？（【]) +", r"\1", t)
+    return re.sub(r"(【[^】]{1,12}】)(?:\s*\1)+", r"\1", t)
+
+
+def clean_rec_input(raw, data_flags=()):
+    """REC 原始请求 → 协议 5.1 清洗后的 input：补 trigger_product / travel_date（没有为 null）、已购订单改名 purchased_products（缺失为 []）、
+    产品说明去 HTML 实体，被截断的（meta.data_flags 里上报了「说明截断」）加 desc_truncated: true。字段顺序按协议样例。"""
+    truncated = {str(f.get("target_id")) for f in data_flags if f.get("code") == "说明截断"}
+    return _clean_rec(raw, truncated)
+
+
+def _clean_rec(raw, truncated):
+    """与 skill 的 cotlib.clean_rec_input 同一逻辑（tests/test_cot.py 比对）。truncated：说明被截断的产品编号；原始数据自带 desc_truncated: true 的也算。"""
+    out = {}
+    for k in ("request_id", "request_time", "trigger_event"):
+        out[k] = raw.get(k)
+    out["trigger_product"] = raw.get("trigger_product")
+    out["travel_date"] = raw.get("travel_date")
+    out["scenic"] = raw.get("scenic")
+    out["user_profile"] = raw.get("user_profile")
+    prods = []
+    for q in raw.get("available_products") or []:
+        x, cut = {}, item_key(q) in truncated or bool(q.get("desc_truncated"))
+        for k, v in q.items():
+            if k == "desc_truncated":
+                continue
+            x[k] = clean_desc(v) if k == "product_desc" and isinstance(v, str) else v
+            if k == "product_desc":
+                x["desc_truncated"] = cut
+        x.setdefault("desc_truncated", cut)
+        prods.append(x)
+    out["available_products"] = prods
+    out["purchased_products"] = [{"order_id": o.get("order_id"), "product_id": o.get("product_id"), "ticket_id": o.get("ticket_id"),
+                                  "product_name": o.get("product_name"), "ticket_name": o.get("ticket_name"), "ticket_qty": o.get("ticket_qty"),
+                                  "paid_amount": o.get("paid_amount"), "visit_date": o.get("visit_date"), "order_status": o.get("order_status")}
+                                 for o in raw.get("purchased_products") or raw.get("purchased_orders") or []]
+    return out
+
+
+def selector_ref(inp, ref):
+    """标准 JSON 的下标路径（available_products[2].ticket_price）→ 协议的筛选路径（available_products[ticket_id=1137004].ticket_price）。"""
+    parts = []
+    for part in ref.split("."):
+        m = _SEG.fullmatch(part)
+        name, sel = (m.groups() if m else (part, None))
+        name = REC_RENAME.get(name, name) if not parts else name
+        if sel and sel.isdigit() and name in _SELECT_KEY and not parts:
+            row = (inp.get(name) or [None] * (int(sel) + 1))[int(sel)] if int(sel) < len(inp.get(name) or []) else None
+            key = next((k for k in _SELECT_KEY[name] if isinstance(row, dict) and row.get(k) is not None), None)
+            if key:
+                sel = f"{key}={row[key]}"
+        parts.append(name + (f"[{sel}]" if sel else ""))
+    return ".".join(parts)
+
+
+def _ev_value(inp, ev):
+    """ai-label 证据 {type, ref, quote} → 协议证据 {ref, value}；只收 raw 证据里引用整个字段值的（quote 只是长文本里一段的、规则 / 感知证据不收）。"""
+    if ev.get("type") != "raw":
+        return None
+    ref = selector_ref(inp, ev["ref"])
+    try:
+        val = resolve(inp, ref)
+    except RefError:
+        return None
+    q = ev.get("quote")
+    whole = q is None or (q == str(val) if not isinstance(val, list) else set(q.split("、")) == {str(x) for x in val}) \
+        or (isinstance(val, (int, float)) and not isinstance(val, bool) and q in (str(val), f"{val:g}"))
+    return {"ref": ref, "value": val} if whole else None
+
+
+def from_standard(std):
+    """ai-label/2.0 标准 JSON（REC）→ v1.2 标注样本。步骤按模板顺序取 key / name，content → conclusion，items / calc 原样带过去；
+    证据换成协议格式（筛选路径 + 原值）；meta 取 review_status、data_flags，缺失字段的上报自动补上。"""
+    task = std["task"]
+    tpl = templates()[task]
+    meta = std.get("meta") or {}
+    flags = [dict(f) for f in meta.get("data_flags") or []]
+    raw = std.get("raw") or {}
+    inp = clean_rec_input(raw, flags) if task == "REC" else raw
+    if task == "REC":
+        if not raw.get("purchased_orders") and not raw.get("purchased_products") \
+                and not any(f.get("code") == "字段缺失" and "purchased" in (f.get("note") or "") for f in flags):
+            flags.append({"code": "字段缺失", "target_id": None, "note": "purchased_products 原始数据未提供，暂填空数组"})
+        if raw.get("travel_date") is None and not any(f.get("code") == "字段缺失" and "travel_date" in (f.get("note") or "") for f in flags):
+            flags.append({"code": "字段缺失", "target_id": None, "note": "travel_date 未提供"})
+
+    def evs(xs):
+        return [e for e in (_ev_value(inp, x) for x in xs or []) if e]
+    steps = []
+    for t, st in zip(tpl["steps"], (std.get("reasoning") or {}).get("steps") or []):
+        items = []
+        for it in st.get("items") or []:
+            x = {k: it[k] for k in ("target_id", "target_name", "facts", "verdict", "reason_code", "reason") if it.get(k) is not None}
+            if it.get("evidence"):
+                x["evidence"] = evs(it["evidence"])
+            items.append(x)
+        steps.append({"no": t["no"], "key": t["key"], "name": t["name"], "evidence": evs(st.get("evidence")), "items": items,
+                      "calc": st.get("calc"), "conclusion": st.get("content") or ""})
+    m = {"annotator_id": meta.get("annotator_id") or meta.get("model") or "", "reviewer_id": meta.get("reviewer_id"),
+         "review_status": meta.get("review_status") or "submitted", "data_flags": flags}
+    if meta.get("labeled_at"):
+        m["annotated_at"] = meta["labeled_at"]
+    return {"sample_id": std["sample_id"], "task_type": task, "protocol_version": f"{task}/{registry()['registry_version']}", "input": inp,
+            "reasoning_content": {"cot_version": "1.0", "template_id": tpl["template_id"], "steps": steps},
+            "content": std.get("output"), "meta": m}
+
+
+# ---------------------------------------------------------------- 命令行
+def read_samples(path):
+    text = Path(path).read_text(encoding="utf-8")
+    if str(path).endswith(".jsonl"):
+        return [json.loads(x) for x in text.splitlines() if x.strip()]
+    data = json.loads(text)
+    return data if isinstance(data, list) else [data]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="CoT 标注协议 v1.2（修订 1.2.1）：质检 / 渲染 / 输入清洗 / 空白骨架")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("check", help="质检标注样本（.json / .jsonl）；--train 质检训练样本")
+    a.add_argument("src")
+    a.add_argument("--train", action="store_true")
+    a = sub.add_parser("render", help="标注样本 → 训练样本（只渲染 approved 且质检通过的）")
+    a.add_argument("src")
+    a.add_argument("-o", "--out", required=True)
+    a.add_argument("--mode", choices=["inline", "field"], default="inline")
+    a.add_argument("--include-unapproved", action="store_true")
+    a = sub.add_parser("clean", help="REC 原始请求 → 清洗后的 input（只做格式清洗）")
+    a.add_argument("raw")
+    a.add_argument("--truncated", default="", help="说明被截断的产品编号（ticket_id，没有票的用 product_id），逗号分隔")
+    a.add_argument("-o", "--out", help="写到文件（默认打印）")
+    a = sub.add_parser("new", help="按模板生成空白骨架")
+    a.add_argument("task", choices=sorted(templates()))
+    a.add_argument("--id")
+    a.add_argument("--input", help="清洗后的 input JSON 文件")
+    a.add_argument("-o", "--out", help="写到文件（默认打印）")
+    args = ap.parse_args(argv)
+
+    def emit(obj):
+        text = json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"已写出 → {args.out}")
+        else:
+            print(text, end="")
+    if args.cmd == "check":
+        bad = 0
+        for s in read_samples(args.src):
+            errs, warns = (check_train(s), []) if args.train else check(s)
+            print(f"[{'PASS' if not errs else 'FAIL'}] {s.get('sample_id')}")
+            for e in errs:
+                print("   ✗", e)
+            for w in warns:
+                print("   !", w)
+            bad += bool(errs)
+        return 1 if bad else 0
+    if args.cmd == "render":
+        rows = render_all(read_samples(args.src), args.mode, args.include_unapproved)
+        Path(args.out).write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in rows), encoding="utf-8")
+        print(f"完成：写出 {len(rows)} 条 → {args.out}")
+        return 0 if rows else 1
+    if args.cmd == "clean":
+        raw = json.loads(Path(args.raw).read_text(encoding="utf-8"))
+        if not (raw.get("purchased_products") or raw.get("purchased_orders")):
+            print("! purchased_products 原始数据未提供，已填 []；请在 data_flags 上报「字段缺失」", file=sys.stderr)
+        for k in ("trigger_product", "travel_date"):
+            if raw.get(k) is None:
+                print(f"! {k} 未提供，已填 null；请在 data_flags 上报「字段缺失」", file=sys.stderr)
+        emit(_clean_rec(raw, {x.strip() for x in args.truncated.split(",") if x.strip()}))
+        return 0
+    inp = json.loads(Path(args.input).read_text(encoding="utf-8")) if args.input else None
+    emit(new_sample(args.task, inp, args.id))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
