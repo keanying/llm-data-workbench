@@ -177,5 +177,6 @@ def register(app, svc):
     def label_clear(payload: dict = Body(...)):
         if label_current():
             raise HTTPException(409, "有 AI 标注任务在跑，先停止")
-        scope = "review" if (payload or {}).get("scope") == "review" else "all"
+        scope = (payload or {}).get("scope")
+        scope = scope if scope in ("review", "legacy") else "all"
         return dict(deleted=img_label.clear(scope), scope=scope)

@@ -121,12 +121,12 @@ def img_match():
         {"no": "C", "decision": "排除", "reason": "候选资料为明清四合院、城垣；图中是石台基上的圆形多重檐殿宇，没有合院与城墙"}], "boundary": "无"}
     x["meta"] = meta("IMG", x["sample_id"], x["raw"]["record_id"], "真实", 0.93, "易", ["图文对照"], prompt_version="img_label_v2",
                      notes="raw 取自图片交付数据；lon / lat / total_count / collect_time 手头没有原值，置 null。候选 core 为标注时提示词里的核心景点片段。")
-    return finish(x, [{"rule": "T1 规则检查（字数、特征、逐个排除、图外知识、无依据断言）", "pass": True},
+    return finish(x, [{"rule": "T1 规则检查（必选来源、字数、特征、逐个排除、图外知识、无依据断言、不透露答案）", "pass": True},
                       {"rule": "选中项与图片来源景区一致", "pass": True}])
 
 
-# ================================================================ IMG ② 局部特写 → 无法判断
-def img_unsure():
+# ================================================================ IMG ② 局部特写 → 照样选中来源（引导标注 v3）
+def img_closeup():
     x = base("IMG", "imgl_PFTSCE01001756_5360155062386798170_v1")
     x["raw"] = {"record_id": "img_PFTSCE01001756_5360155062386798170", "poi_id": 75599, "poi_name": "天坛公园", "scenic_id": "PFTSCE01001756",
                 "scenic_name": "天坛公园", "image_url": IMG_B, "lon": None, "lat": None, "province": "北京市", "city": "北京市", "district": "东城区",
@@ -142,38 +142,39 @@ def img_unsure():
          "core": None, "desc": None}]}
     x["media"] = [{"id": "img1", "type": "image", "role": "待识别图片（游客点评图）", "url_path": "image_url", "text_path": None, "width": 1917, "height": 2556}]
     x["perception"] = [
-        P("p1", "img1", "主体形态", "从八角形亭子内部向上仰拍，顶部正中是八角形井口状天窗，透光", bbox=[215, 95, 610, 300]),
-        P("p2", "img1", "颜色", "天花与梁枋为青绿彩画，间有蓝色纹样", bbox=[0, 500, 1000, 650]),
-        P("p3", "img1", "参照物", "地面一口石砌井口，上面罩着铁丝网", bbox=[55, 890, 655, 1000]),
+        P("p1", "img1", "主体形态", "从八角形亭子内部向上仰拍，顶部正中是八角形井口状天窗，没有封顶，直接透光", bbox=[215, 95, 610, 300]),
+        P("p2", "img1", "颜色", "天花与梁枋为青绿彩画，间有成片的蓝色纹样", bbox=[0, 500, 1000, 650]),
+        P("p3", "img1", "参照物", "地面一口石砌井口，上面罩着铁丝网，位置正对顶部天窗", bbox=[55, 890, 655, 1000]),
         P("p4", "img1", "参照物", "右侧立一根方形石柱", bbox=[670, 600, 900, 1000]),
         P("p5", "img1", "材质结构", "亭外是一段红墙，墙帽为绿色琉璃瓦，墙后有树木", bbox=[0, 690, 970, 800]),
         P("p6", "img1", "颜色", "朱红色木立柱和木围栏", bbox=[0, 650, 1000, 950]),
         P("p7", "img1", "环境光线", "晴天强逆光，天窗处有明显眩光和光芒，亭内细节仍可辨", whole=True),
-        P("p8", "img1", "画面质量", "只拍到亭子内部和一段院墙，看不到任何建筑的整体外观", whole=True)]
+        P("p8", "img1", "画面质量", "只拍到亭子内部和一段院墙，看不到主体殿宇的整体外观", whole=True)]
     x["reasoning"] = {"steps": [
-        step(1, "主体形态与环境光线", "这是在八角亭内仰拍（p1），天窗处强逆光有眩光，但亭内细节可辨（p7）；画面只有亭子内部和一段院墙，没有任何建筑的整体外观（p8）。",
+        step(1, "主体形态与环境光线", "这是在八角亭内仰拍（p1），天窗处强逆光有眩光，但亭内细节可辨（p7）；画面只有亭子内部和一段院墙，没有主体殿宇的整体外观（p8），属于局部特写，要靠构件和环境判断。",
              ev_p("p1", "p7", "p8")),
-        step(2, "可验证视觉特征", "能看清的特征：青绿彩画梁枋（p2）、石砌井口罩铁丝网（p3）、方形石柱（p4）、红墙绿琉璃瓦墙帽（p5）、朱红立柱与围栏（p6）。这些是官式古建筑群里常见的构件，没有某一处独有的主体。",
-             ev_p("p2", "p3", "p4", "p5", "p6")),
-        step(3, "逐个对照 3 个候选", "A 闽清宏琳厝景区：类型为古民居建筑型，与红墙绿琉璃瓦、彩画亭这类官式建筑不符；B 登封中岳庙景区（道教古建筑群型）和 C 天坛公园（古代祭祀建筑群型）都可能有红墙琉璃瓦和井亭。",
+        step(2, "可验证视觉特征", "顶部八角天窗不封顶，正下方是罩铁网的石砌井口（p1、p3），这是一座覆在井上的井亭；梁枋青绿彩画间有成片蓝色纹样（p2），亭外红墙配绿琉璃瓦墙帽（p5），朱红立柱与围栏（p6），另有方形石柱（p4）。",
+             ev_p("p1", "p3", "p2", "p5", "p6", "p4")),
+        step(3, "逐个对照 3 个候选", "A 闽清宏琳厝景区为古民居建筑型，与红墙绿琉璃瓦、彩画井亭这类官式建筑不符；B 登封中岳庙景区为道教古建筑群型，C 天坛公园为古代祭祀建筑群型，二者都可能有红墙琉璃瓦。井亭是祭祀建筑群里配套的附属建筑，彩画以蓝色为主调，与 C 更相符。",
              [ev("prelabel", "candidates[0].sub_type", "古民居建筑型"), ev("prelabel", "candidates[1].sub_type", "道教古建筑群型"),
-              ev("prelabel", "candidates[2].sub_type", "古代祭祀建筑群型"), *ev_p("p5", "p2")]),
-        step(4, "排除干扰项、检查边界", "排除闽清宏琳厝景区；登封中岳庙景区和天坛公园之间，图里没有能区分二者的主体（看不到殿宇外观、台基、层数），属于局部特写的边界情况。",
-             [ev("prelabel", "candidates[0].name", "闽清宏琳厝景区"), *ev_p("p8"),
-              rule("T1-边界与丢弃", "局部特写或遮挡、区分不了候选 → 无法判断，推理写明信息不足，不硬猜")]),
-        step(5, "标注结果", "画面只有亭子内部和一段院墙，缺少整体建筑轮廓，信息不足，标为无法判断，不顺着来源硬猜。",
-             [*ev_p("p8"), rule("T1-边界与丢弃", "边界情况：局部特写或遮挡")])],
-        "summary": "仰拍八角亭内部，顶部八角形井口天窗透光，天花与梁枋施青绿彩画，朱红立柱；地面是罩铁网的石砌井口和一根石柱，背景为红墙绿琉璃瓦。晴天强逆光，有眩光。排除闽清宏琳厝：民居类型与红墙绿瓦官式建筑不符；登封中岳庙与天坛公园都可能有此类井亭，图中缺少整体建筑轮廓，信息不足，无法判断。"}
-    x["output"] = {"result_type": "unsure", "result": "无法判断", "candidate_no": None, "candidates": [
-        {"no": "A", "decision": "排除", "reason": "候选类型为古民居建筑型；图中是红墙绿琉璃瓦墙帽、彩画八角亭，属官式古建筑，和民居不符"},
-        {"no": "B", "decision": "无法区分", "reason": "道教古建筑群同样可能有红墙琉璃瓦和井亭；图中只有亭子内部和一段院墙，看不到整体殿宇轮廓"},
-        {"no": "C", "decision": "无法区分", "reason": "祭祀建筑群也可能有这类井亭；图中缺少可区分的标志性主体（殿宇外观、台基、层数）"}],
+              ev("prelabel", "candidates[2].sub_type", "古代祭祀建筑群型"), *ev_p("p5", "p2", "p3")]),
+        step(4, "排除干扰项、检查边界", "排除闽清宏琳厝景区：民居没有官式红墙琉璃瓦和彩画井亭；排除登封中岳庙景区：画面里没有道教宫观的香炉、殿宇、神像等元素，只有一座带井的祭祀附属亭。边界情况为局部特写，看不到主殿，置信度相应降低。",
+             [ev("prelabel", "candidates[0].name", "闽清宏琳厝景区"), ev("prelabel", "candidates[1].name", "登封中岳庙景区"), *ev_p("p8"),
+              rule("T1-推理描述(4)", "每条排除都要带理由，逐个点名")]),
+        step(5, "标注结果", "井亭形制（天窗对井口）、以蓝色为主调的彩画、红墙绿琉璃瓦与天坛公园的祭祀建筑群类型相符，判为天坛公园（C）；局部特写，置信度中等。",
+             [*ev_p("p1", "p3", "p2"), rule("T1-边界与丢弃", "边界情况：局部特写或遮挡")])],
+        "summary": "仰拍八角亭内部，顶部八角天窗不封顶，正下方是罩铁网的石砌井口，是一座井亭；梁枋青绿彩画间有成片蓝色纹样，亭外红墙绿琉璃瓦墙帽。晴天强逆光有眩光，只拍到局部。排除闽清宏琳厝：民居没有官式红墙琉璃瓦和彩画井亭；排除登封中岳庙：图中没有香炉、神像等宫观元素。井亭与蓝调彩画符合祭祀建筑群，判为天坛公园。"}
+    x["output"] = {"result_type": "match", "result": "天坛公园", "candidate_no": "C", "candidates": [
+        {"no": "A", "decision": "排除", "reason": "候选类型为古民居建筑型；图中是红墙绿琉璃瓦墙帽、彩画八角井亭，属官式古建筑，和民居不符"},
+        {"no": "B", "decision": "排除", "reason": "道教古建筑群应有香炉、殿宇、神像等宫观元素，图中都没有；只有一座覆在井上的八角亭"},
+        {"no": "C", "decision": "选中", "reason": "天窗正对井口的井亭形制、以蓝色为主调的彩画、红墙绿琉璃瓦，与古代祭祀建筑群相符"}],
         "boundary": "局部特写或遮挡"}
-    x["meta"] = meta("IMG", x["sample_id"], x["raw"]["record_id"], "真实", 0.35, "难", ["局部特写", "逆光", "来源景区也判无法判断"],
-                     prompt_version="img_label_v2",
-                     notes="图片确实出自天坛公园，但只看画面分不出来，按规则标无法判断。lon / lat / total_count / collect_time 手头没有原值，置 null；候选 core / desc 未留存，置 null。")
-    return finish(x, [{"rule": "T1 规则检查（字数、特征、逐个排除、图外知识、无依据断言）", "pass": True},
-                      {"rule": "选中项与图片来源景区一致", "pass": True, "note": "非选中结果不比对"}])
+    x["meta"] = meta("IMG", x["sample_id"], x["raw"]["record_id"], "真实", 0.6, "难", ["局部特写", "逆光", "引导标注"],
+                     prompt_version="img_label_v3",
+                     notes="引导标注（v3）：标注时告诉模型来源是 C，结果必选 C、A/B 排除；画面只有局部，boundary 记局部特写、置信度 0.6。"
+                           "训练样本里不带「哪个是来源」。lon / lat / total_count / collect_time 手头没有原值，置 null；候选 core / desc 未留存，置 null。")
+    return finish(x, [{"rule": "T1 规则检查（必选来源、字数、特征、逐个排除、图外知识、无依据断言、不透露答案）", "pass": True},
+                      {"rule": "选中项与图片来源景区一致", "pass": True}])
 
 
 # ================================================================ CS ① 文字 + 客服卡片（真实）
@@ -467,6 +468,14 @@ def nar_text():
 
 # ================================================================ 景点图像识别：走一遍真实流程（模型输出 → 规则检查 → 四张表 → 完整结构 → 标准 JSON → 微调样本）
 PIPE_FILE = OUT / "景点图像识别_思维链样例.json"
+CLOSEUP_CASE = "局部特写 → 照样选中来源（引导标注）"
+CLOSEUP_STEPS = [  # v3 引导标注后，样例二的 T1 推理步骤（v2 盲标时结论是「无法判断」）
+    {"step": "主体形态", "text": "仰拍八角亭内部，顶部八角形天窗不封顶，正下方是一口罩铁网的石砌井口，天窗对井口，是一座覆在井上的井亭；旁有一根方形石柱。"},
+    {"step": "材质结构", "text": "天花和梁枋施青绿彩画，间有成片蓝色纹样；朱红立柱和木围栏；亭外红墙，墙帽为绿色琉璃瓦。"},
+    {"step": "环境光线", "text": "晴天，天窗处强逆光，有明显眩光，亭内细节可辨；只拍到局部，看不到主殿外观。"},
+    {"step": "逐一排除", "text": "闽清宏琳厝景区是民居，没有官式红墙琉璃瓦和彩画井亭，排除；登封中岳庙景区是道教宫观，图中没有香炉、殿宇、神像等宫观元素，排除。"},
+    {"step": "结论", "text": "井亭形制、以蓝色为主调的彩画、红墙绿琉璃瓦与祭祀建筑群相符，判为天坛公园；局部特写，置信度中等。"},
+]
 
 
 def img_pipeline(samples):
@@ -485,7 +494,8 @@ def img_pipeline(samples):
         model_output = {
             "features": [{"type": p["aspect"], "desc": p["desc"], "bbox": p["region"].get("bbox")} for p in std["perception"]],
             "candidates": [{"no": n, "decision": dec[n]["decision"], "reason": dec[n]["reason"]} for n in "ABC"],
-            "steps": [{"step": st["step"], "text": st["text"]} for st in rec0["reasoning"]["steps"]],
+            "steps": CLOSEUP_STEPS if std["sample_id"] == "imgl_PFTSCE01001756_5360155062386798170_v1"
+            else [{"step": st["step"], "text": st["text"]} for st in rec0["reasoning"]["steps"]],
             "reasoning": std["reasoning"]["summary"],
             "result": std["output"]["candidate_no"] or std["output"]["result"], "boundary": std["output"]["boundary"],
             "confidence": std["meta"]["confidence"]}
@@ -499,7 +509,8 @@ def img_pipeline(samples):
         rec = A.assemble(rows)
         std2 = S.from_img_record(rec, run_id="样例")
         assert S.validate(std2) == [], S.validate(std2)
-        out.append({"case": item.get("case") or item.get("说明"), "model_output": model_output, "record": rec, "standard": std2,
+        case = CLOSEUP_CASE if std["output"]["boundary"] == "局部特写或遮挡" else item.get("case") or item.get("说明")
+        out.append({"case": case, "model_output": model_output, "record": rec, "standard": std2,
                     "sft": S.to_sft(std2, "think"),
                     "tables": {A.TABLE_OF[k]: ([rows[k]] if k == "task" else rows[k]) for k in A.TABLE_OF}})
     PIPE_FILE.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -509,7 +520,7 @@ def img_pipeline(samples):
 
 
 def main():
-    samples = [img_match(), img_unsure(), cs_card(), cs_image_voice(), ge_audio(), sen_text(), sen_image(), nar_text()]
+    samples = [img_match(), img_closeup(), cs_card(), cs_image_voice(), ge_audio(), sen_text(), sen_image(), nar_text()]
     bad = {x["sample_id"]: S.validate(x) for x in samples}
     bad = {k: v for k, v in bad.items() if v}
     if bad:

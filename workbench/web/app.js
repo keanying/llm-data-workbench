@@ -1904,7 +1904,7 @@
     const box = useRef(null); const h = useHeight(box);
     return html`<div className="page">
       <div className="row2 even" style=${{ flex: 'none' }}>
-        <${Card} title="AI 标注 · 景点图像识别" help="每张图配 3 个候选：图片来源景区 + 2 个外观相近的干扰项（同子类型 / 子类型相近 / 同主类型 / 名称同类，优先 4A/5A、不同城市），顺序打乱，模型不知道哪个是来源。模型先描述图中可验证的视觉特征，再按「主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论」推理，点名排除另外两个并给理由。程序按 T1 规则检查（80~200 字、至少 2 个可验证特征、不得用图外知识 / 无依据断言、无法判断要写信息不足），没过的带着问题重写；仍没过、或选了干扰项的标需复核。链接失效、纯色图、过小的图不调模型，直接标无效。">
+        <${Card} title="AI 标注 · 景点图像识别" help="每张图配 3 个候选：图片来源景区 + 2 个外观相近的干扰项（同子类型 / 子类型相近 / 同主类型 / 名称同类，优先 4A/5A、不同城市），顺序打乱。引导标注：提示词里告诉模型哪个是来源，结果一定选来源、另外两个一定排除；模型负责写依据——先描述图中可验证的视觉特征（带 bbox），再按「主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论」推理，点名排除另外两个并给理由。程序按 T1 规则检查（必须选中来源、80~200 字、至少 2 个可验证特征、不得用图外知识 / 无依据断言、不能写「已知答案」），没过的带着问题重写，仍没过标需复核。训练样本里不带答案。链接失效、纯色图、过小的图不调模型，直接标无效。">
           <div className="form">
             <${Field} label="图片来源">
               <${Select} value=${p.file} onChange=${set('file')} style=${{ width: 280 }}
@@ -1989,9 +1989,10 @@
       if (i < list.items.length) setCur(i);
       else if (list.hasMore) { list.loadMore(); Toast.info('正在加载下一页，稍后再按一次'); }
     };
+    const CLEAR_TXT = { review: ['清理需复核的标注？', '需复核的', 'review'], legacy: ['清理没选中来源的标注？', '没选中来源（旧版无法判断 / 错配 / 选了干扰项）的', 'legacy_n'], all: ['清理全部 AI 标注数据？', '全部', 'total'] };
     const clear = (scope) => Modal.confirm({
-      title: scope === 'review' ? '清理需复核的标注？' : '清理全部 AI 标注数据？',
-      content: `从四张表里删掉${scope === 'review' ? '需复核的' : '全部'}标注（${sum ? fmt(scope === 'review' ? sum.review : sum.total) : '?'} 条），下次开始标注会重新标这些图。`, okText: '删除', cancelText: '取消',
+      title: CLEAR_TXT[scope][0],
+      content: `从四张表里删掉${CLEAR_TXT[scope][1]}标注（${sum ? fmt(sum[CLEAR_TXT[scope][2]]) : '?'} 条），下次开始标注会按引导标注重新标这些图。`, okText: '删除', cancelText: '取消',
       onOk: async () => { try { const r = await post('/api/label/clear', { scope }); Toast.success(`已删除 ${fmt(r.deleted)} 条`); list.reload(); refreshSum(); } catch (e) { Toast.error(e.message); } },
     });
     const cols = [
@@ -2023,7 +2024,7 @@
           <//>
           ${s.total != null && html`<span className="lb-sum">
             <span>选中 <b>${fmt(s.match_n)}</b>${s.consistent_rate != null ? html`<em>与来源一致 ${s.consistent_rate}%</em>` : ''}</span>
-            <span>无法判断 <b>${fmt(s.unsure_n)}</b>${s.unsure_rate != null ? html`<em className=${s.unsure_hint ? 'lb-bad' : ''} title=${s.unsure_hint || '规则：一般占 3%~8%'}>${s.unsure_rate}%</em>` : ''}</span>
+            <span>无法判断 <b>${fmt(s.unsure_n)}</b>${s.unsure_rate != null ? html`<em className=${s.unsure_hint ? 'lb-bad' : ''} title=${s.unsure_hint || 'v3 引导标注起不再出现，只会是 v2 旧数据'}>${s.unsure_rate}%</em>` : ''}</span>
             <span>错配 <b>${fmt(s.mismatch_n)}</b></span><span>无效 <b>${fmt(s.invalid_n)}</b></span>
             <span>需复核 <b className="lb-warn">${fmt(s.review)}</b></span>
             ${s.unsure_hint ? html`<span className="lb-bad sm">${s.unsure_hint}</span>` : ''}
@@ -2036,7 +2037,7 @@
         extra=${html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => { list.reload(); refreshSum(); }}>刷新<//>
           <${Dropdown} trigger="click" position="bottomRight" render=${html`<${Dropdown.Menu}>
-              <${Dropdown.Item} onClick=${() => clear('review')}>清理需复核的<//><${Dropdown.Item} type="danger" onClick=${() => clear('all')}>清理全部<//><//>`}>
+              <${Dropdown.Item} onClick=${() => clear('review')}>清理需复核的<//><${Dropdown.Item} onClick=${() => clear('legacy')}>清理没选中来源的（无法判断 / 错配 / 选错）<//><${Dropdown.Item} type="danger" onClick=${() => clear('all')}>清理全部<//><//>`}>
             <${Button} type="danger" theme="light" icon=${html`<${Ic.IconDelete} />`}>清理<//>
           <//>
           <${LbExportMenu} f=${f} formats=${meta && meta.formats} theme="solid" disabled=${!list.total}

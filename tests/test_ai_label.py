@@ -41,7 +41,12 @@ def test_candidates_one_source_two_distractors_deterministic():
     assert all(c["pick_rule"].startswith("同子类型") for c in a if c["role"] == "干扰项")
 
 
-def good(cands, pick="A"):
+def src_no(cands):
+    return next(c["no"] for c in cands if c["role"] == "来源")
+
+
+def good(cands, pick=None):
+    pick = pick or src_no(cands)  # v3 引导标注：默认选来源
     by = {c["no"]: c["scenic_name"] for c in cands}
     others = [n for n in by if n != pick]
     text = (f"图中主体为开阔湖面，近处有木质栈道和亲水平台，远处为低缓的荒漠山体轮廓，水色蓝绿，岸边芦苇成片，天空晴朗顺光。"
@@ -93,12 +98,32 @@ def test_check_flags_rule_violations():
     assert any("没有点名排除" in f for f in flags)
 
 
-def test_check_unsure_needs_information_insufficient():
+def test_guided_prompt_names_the_source_and_drops_unsure():
     cands = ai_label.make_candidates(IMG, POOL, 7, 1)
+    src = next(c for c in cands if c["role"] == "来源")
+    p = ai_label.build_prompt(cands)
+    assert f"这张图来自 {src['no']}（{src['scenic_name']}）" in p and f'"result":"{src["no"]}"' in p
+    assert "无法判断" not in p and "错配" not in p
+
+
+def test_check_requires_the_source_candidate():
+    cands = ai_label.make_candidates(IMG, POOL, 7, 1)
+    src = src_no(cands)
+    wrong = next(c["no"] for c in cands if c["role"] == "干扰项")
+    _, flags = ai_label.check(good(cands, wrong), cands)
+    assert any(f.startswith(f"result 必须是 {src}") for f in flags)
     js = good(cands)
     js.update(result="无法判断", candidates=[{"no": c["no"], "decision": "无法区分", "reason": "只拍到局部，无法与该候选对比"} for c in cands])
     _, flags = ai_label.check(js, cands)
-    assert any("信息不足" in f for f in flags)
+    assert any(f.startswith(f"result 必须是 {src}") for f in flags)
+
+
+def test_check_flags_answer_leak():
+    cands = ai_label.make_candidates(IMG, POOL, 7, 1)
+    js = good(cands)
+    js["reasoning"] = js["reasoning"].replace("综合判断为", "正确答案是")
+    _, flags = ai_label.check(js, cands)
+    assert any("不能提到答案是给定的" in f for f in flags)
 
 
 def test_rows_assemble_and_sft():

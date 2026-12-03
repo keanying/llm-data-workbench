@@ -5,11 +5,13 @@
 
 T1 景点图像识别（IMG）一条标注 = 一张点评图片 + 3 个候选景区：
   ① 候选：图片来源景区（正确答案）+ 2 个外观相近的干扰项（同子类型 / 同主类型 / 名称同类，优先 4A/5A、不同城市），顺序打乱；
-  ② 模型不知道哪个是来源，看图独立判断（盲标）：先描述图中可验证的视觉特征，
-     再按「主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论」推理，逐个点名排除另外两个并给理由；
-  ③ 程序按规则检查（推理 80~200 字、至少 2 个可验证特征、干扰项逐个点名、禁止图外知识 / 无依据断言、无法判断写明信息不足），
-     不合格的带着问题让模型重写一次，仍不合格标「需复核」；模型选的和来源景区不一致也标「需复核」；
+  ② 引导标注（img_label_v3）：提示词里告诉模型哪个候选是图片来源景区，结果一定选它，另外两个一定是「排除」。
+     模型的活是写依据：先描述图中可验证的视觉特征（带 bbox），再按「主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论」推理，
+     说明图中哪些特征指向来源景区、逐个点名排除另外两个并给理由。不再输出「无法判断」「错配」；局部特写、夜景这类情况记在 boundary，结果照样选来源；
+  ③ 程序按规则检查（必须选中来源、推理 80~200 字、至少 2 个可验证特征、干扰项逐个点名、禁止图外知识 / 无依据断言、
+     不能在推理里透露「已告知答案」），不合格的带着问题让模型重写一次，仍不合格标「需复核」；
   ④ 预检不调模型：链接失效（403/404/410）、纯色图、过小的图直接标「无效」。
+  训练样本里没有「哪个是来源」：导出时只给图 + 3 个候选，模型要学的是从图推到答案。
 
 四张表（表名在 config.yaml 的 tables 段）：
   dwd_img_label_task_di         一张图一次标注一行：图片、来源景区、标注结果、推理描述、质检、模型
@@ -46,7 +48,7 @@ from workbench.config import settings
 
 OUT_ROOT = settings.path("out_dir")
 SCENIC_CSV = settings.path("data_dir") / "scenic" / "pft_ai_dim_prd_scenic_base_yr_f.csv"
-PROMPT_VERSION = "img_label_v2"  # v2：图特征带 bbox（感知可定位），候选资料入库
+PROMPT_VERSION = "img_label_v3"  # v3：告诉模型来源景区，必选来源、干扰项逐个排除（v2：盲标，图特征带 bbox）
 
 TASK_TABLE = settings.tables.img_label_task  # config.yaml tables 段
 CAND_TABLE = settings.tables.img_label_candidate
@@ -63,6 +65,7 @@ VERIFIABLE = set(FEATURE_TYPES) - {"环境光线", "人流", "画面质量"}  # 
 BBOX_COLS = ("bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2")
 DECISIONS = ["选中", "排除", "无法区分", "不符"]
 BOUNDARIES = ["无", "局部特写或遮挡", "同框多主体", "夜景雾天逆光", "主体与候选不符", "纯色或文字截图"]
+GUIDED_BOUNDARIES = BOUNDARIES[:4]  # v3 让模型选的：后两种是 v2 盲标时「错配 / 无效」的边界，预检无效仍记「纯色或文字截图」
 REASON_MIN, REASON_MAX = 80, 200
 LETTERS = "ABC"
 
@@ -343,7 +346,10 @@ def _brief(c, n=90):
 
 
 def build_prompt(cands, fix=None):
+    """v3 引导标注：告诉模型来源景区是哪个候选，模型负责写出「为什么是它、为什么不是另外两个」的看图依据。"""
     lines = "\n".join(_brief(c) for c in cands)
+    ans = next(c for c in cands if c["role"] == "来源")
+    others = [c for c in cands if c is not ans]
     redo = ""
     if fix:
         redo = "\n\n你上一次的输出有这些问题，请改正后重新输出完整 JSON：\n" + "\n".join(f"- {x}" for x in fix)
@@ -352,31 +358,30 @@ def build_prompt(cands, fix=None):
 候选景区（资料只用来了解候选是什么样的景区；推理里不能出现资料中的年代、高度、面积、称号、等级）：
 {lines}
 
+已核实的答案：这张图来自 {ans['no']}（{ans['scenic_name']}）。结果必须选 {ans['no']}；{others[0]['no']}（{others[0]['scenic_name']}）、{others[1]['no']}（{others[1]['scenic_name']}）必须排除。
+你的任务是写出看图得出这个答案的依据，写法要像你自己看图判断出来的：不要写「已知答案」「题目给出」「来源景区」「正确答案」这类话。
+
 标注规则：
 1. 推理顺序固定：主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论。
 2. 至少引用 2 个图中直接看得到、可验证的视觉特征（层数、颜色、顶部造型、参照物、倒影、材质、匾额 / 招牌上的文字等）。
    每个特征写 bbox = [x1,y1,x2,y2]：这个特征在图中的位置，坐标按图片宽高归一化到 0~1000，左上角为原点；环境光线、画面质量这类整图属性 bbox 写 null。
-   features 只写看到的东西，不写景区名（匾额、招牌上能读出的文字除外，type 用「文字标识」）。
+   features 只写看到的东西，不写景区名（匾额、招牌上能读出的文字除外，type 用「文字标识」）。只写图里真有的，不能为了凑答案编特征。
 3. 禁止图外知识：不能写建造年代、高度数字、「地标」「著名」「始建于」之类图上看不出的信息；排除理由可以拿图中特征对比候选景区应有的外观。
-4. 禁止无依据断言：不能写「显然」「一看就是」；另外两个候选都要点名，并各给一条具体理由，不能一句「其他都不像」。
-5. 推理描述 {REASON_MIN}~{REASON_MAX} 字。
-6. 边界情况：
-   - 局部特写或遮挡超过 60%（只有塔尖、檐角等），区分不了候选 → 结果「{RESULT_NAME['unsure']}」，推理写明「信息不足」，不要硬猜；
-   - 同框多个同类主体、面积差 <20% → 「{RESULT_NAME['unsure']}」；一主一次（面积差 >50%）→ 以构图中心 / 面积最大的为准正常标注；
-   - 夜景、雾天、逆光但轮廓可辨 → 推理里说明光照影响，正常标注；
-   - 图片主体和 3 个候选都对不上（菜品、人像特写、门票、酒店房间、和景区无关的物品等）→ 「{RESULT_NAME['mismatch']}」；
-   - 纯色图、纯文字截图、看不清内容 → 「{RESULT_NAME['invalid']}」。
+4. 禁止无依据断言：不能写「显然」「一看就是」；两个排除项都要点名，并各给一条具体理由，不能一句「其他都不像」。
+5. 推理描述 {REASON_MIN}~{REASON_MAX} 字，结论里写出 {ans['scenic_name']}。
+6. 画面条件差时照样选 {ans['no']}，但要如实写：
+   - 局部特写或遮挡（只拍到塔尖、檐角、室内一角）→ 用看得到的局部构件、材质、颜色、周边环境作依据，boundary 写「局部特写或遮挡」，confidence 相应降低；
+   - 同框多个主体 → 以构图中心 / 面积最大的为准，boundary 写「同框多主体」；
+   - 夜景、雾天、逆光 → 推理里说明光照影响，boundary 写「夜景雾天逆光」。
 
 只输出一个 JSON 对象，不要输出其他文字{llm.QUOTE_NOTE}：
 {{"features":[{{"type":"{'|'.join(FEATURE_TYPES)}","desc":"图中看得到的具体特征","bbox":[x1,y1,x2,y2]}}],
- "candidates":[{{"no":"A","decision":"选中|排除|无法区分|不符","reason":"理由：拿图中特征对比这个候选"}},{{"no":"B",...}},{{"no":"C",...}}],
+ "candidates":[{{"no":"{ans['no']}","decision":"选中","reason":"图中哪些特征和它对得上"}},{{"no":"{others[0]['no']}","decision":"排除","reason":"拿图中特征对比，为什么不是它"}},{{"no":"{others[1]['no']}","decision":"排除","reason":"..."}}],
  "steps":[{{"step":"主体形态","text":"..."}},{{"step":"材质结构","text":"..."}},{{"step":"环境光线","text":"..."}},{{"step":"逐一排除","text":"..."}},{{"step":"结论","text":"..."}}],
  "reasoning":"把 5 步连成一段 {REASON_MIN}~{REASON_MAX} 字的推理描述",
- "result":"A|B|C|{RESULT_NAME['unsure']}|{RESULT_NAME['mismatch']}|{RESULT_NAME['invalid']}",
- "boundary":"{'|'.join(BOUNDARIES)}",
- "confidence":0到1的小数}}
-decision：result 是某个候选时，它「选中」、另两个「排除」；result 是「{RESULT_NAME['unsure']}」时区分不了的写「无法区分」（能排除的仍写「排除」）；
-「{RESULT_NAME['mismatch']}」「{RESULT_NAME['invalid']}」时三个都写「不符」。{redo}"""
+ "result":"{ans['no']}",
+ "boundary":"{'|'.join(GUIDED_BOUNDARIES)}",
+ "confidence":0到1的小数，表示图中证据对答案的支撑程度}}{redo}"""
 
 
 def norm_bbox(b):
@@ -396,11 +401,14 @@ def norm_bbox(b):
 ASSERT_RE = re.compile(r"显然|一看就是|一眼就(能|可)?(看出|认出)|毫无疑问|众所周知|肯定是")
 OUTSIDE_RE = re.compile(r"始建|建于|修建于|建成于|落成于|\d{3,4}\s*年|(高|海拔)(约|达)?\s*\d+(\.\d+)?\s*米|地标|著名|闻名|知名|AAAA|[345]A级|世界(文化|自然)?遗产|国家级")
 GENERIC_RE = re.compile(r"^(都?不像|不符合?|不是|无关|其他都不像|不一致)[。！]?$")
+LEAK_RE = re.compile(r"来源景区|正确答案|标准答案|已知答案|已核实|题目(给出|已知|提示|告知)|(根据|按照?)提示|已告知")  # 引导标注不能把「告诉过答案」写进推理
 
 
 def check(js, cands):
-    """按 T1 规则检查模型输出。返回 (规范化后的结果, 问题列表)。问题列表非空 → 重写一次 / 仍有则需复核。"""
+    """按 T1 规则检查模型输出。返回 (规范化后的结果, 问题列表)。问题列表非空 → 重写一次 / 仍有则需复核。
+    v3 引导标注：结果必须是来源景区那个候选（cands 里 role=来源），选别的、或答「无法判断 / 错配 / 无效」都记问题。"""
     flags = []
+    src = next((c for c in cands if c.get("role") == "来源"), None)
     by_no = {c["no"]: c for c in cands}
     res = str(js.get("result") or "").strip()
     if res.upper() in by_no:
@@ -434,6 +442,8 @@ def check(js, cands):
     except (TypeError, ValueError):
         conf = None
 
+    if src and res != src["no"]:
+        flags.append(f"result 必须是 {src['no']}（{src['scenic_name']}），现在是「{res}」：结果选它，另外两个排除")
     missing = [n for n in by_no if n not in dec]
     if missing:
         flags.append(f"candidates 缺少 {'、'.join(missing)}：3 个候选都要给出判定和理由")
@@ -482,6 +492,9 @@ def check(js, cands):
     m = OUTSIDE_RE.search(all_text)
     if m:
         flags.append(f"出现图外知识「{m.group(0)}」：只能写图中看得到的特征")
+    m = LEAK_RE.search(all_text)
+    if m:
+        flags.append(f"出现「{m.group(0)}」：推理要写成看图判断，不能提到答案是给定的")
     norm = dict(result=res, result_type=rtype, features=feats, decisions=dec, steps=steps, reasoning=text, boundary=boundary, confidence=conf)
     return norm, flags
 
@@ -843,14 +856,14 @@ def summary():
         cur.execute(f"""SELECT COUNT(*) total, SUM(needs_review) review, SUM(label_result_type='match') match_n, SUM(label_result_type='unsure') unsure_n,
                         SUM(label_result_type='mismatch') mismatch_n, SUM(label_result_type='invalid') invalid_n, SUM(is_consistent=1) consistent_n,
                         SUM(is_consistent=0) inconsistent_n, SUM(model_called=0) precheck_n, COUNT(DISTINCT scenic_id) scenics,
-                        SUM(model_called=1 AND needs_review=0) sft_n FROM {_t(TASK_TABLE)}""")
+                        SUM(model_called=1 AND needs_review=0) sft_n,
+                        SUM(label_result_type IN ('unsure', 'mismatch') OR is_consistent = 0) legacy_n FROM {_t(TASK_TABLE)}""")
         r = {k: int(v or 0) for k, v in cur.fetchone().items()}
     called = r["total"] - r["precheck_n"]
     r["unsure_rate"] = round(r["unsure_n"] / called * 100, 1) if called else None
     r["consistent_rate"] = round(r["consistent_n"] / r["match_n"] * 100, 1) if r["match_n"] else None
-    r["unsure_hint"] = (None if r["unsure_rate"] is None or called < 50 else
-                        "「无法判断」偏低（< 3%），可能在硬猜" if r["unsure_rate"] < 3 else
-                        "「无法判断」偏高（> 8%），图片数据可能有问题" if r["unsure_rate"] > 8 else None)
+    r["unsure_hint"] = ("有 v2 盲标留下的「无法判断 / 错配」，v3 起结果一律选来源景区，可清掉重标"
+                        if r["unsure_n"] or r["mismatch_n"] else None)
     return r
 
 
@@ -943,20 +956,24 @@ def export_iter(f, fmt="full_jsonl"):
         yield "]\n"
 
 
+CLEAR_COND = {"review": " WHERE needs_review = 1", "legacy": " WHERE (label_result_type IN ('unsure', 'mismatch') OR is_consistent = 0)"}
+
+
 def clear(scope="all"):
-    """清理：all 全部 / review 只清需复核的（下次重新标）。"""
+    """清理：all 全部 / review 只清需复核的 / legacy 只清没选中来源的（v2 盲标留下的无法判断、错配、选了干扰项）；清掉的下次重新标。"""
     from workbench.core import db
     with db.cursor() as cur:
         ensure_tables(cur)
-        cond = " WHERE needs_review = 1" if scope == "review" else ""
+        cond = CLEAR_COND.get(scope, "")
         cur.execute(f"SELECT COUNT(*) n FROM {_t(TASK_TABLE)}{cond}")
         n = int(cur.fetchone()["n"])
         for k in ("candidates", "features", "steps"):
-            cur.execute(f"DELETE c FROM {_t(TABLE_OF[k])} c JOIN {_t(TASK_TABLE)} t ON t.label_task_id = c.label_task_id{cond.replace('needs_review', 't.needs_review')}")
+            tcond = cond.replace("needs_review", "t.needs_review").replace("label_result_type", "t.label_result_type").replace("is_consistent", "t.is_consistent")
+            cur.execute(f"DELETE c FROM {_t(TABLE_OF[k])} c JOIN {_t(TASK_TABLE)} t ON t.label_task_id = c.label_task_id{tcond}")
         cur.execute(f"SELECT label_task_id FROM {_t(TASK_TABLE)}{cond}")
         ids = [r["label_task_id"] for r in cur.fetchall()]
         cur.execute(f"DELETE FROM {_t(TASK_TABLE)}{cond}")
-    if scope == "review":  # 清掉的从水印里去掉，下次会重新标
+    if scope in ("review", "legacy"):  # 清掉的从水印里去掉，下次会重新标
         watermark.unmark("img_label", keys=ids)
     else:
         watermark.unmark("img_label")
