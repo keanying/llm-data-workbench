@@ -869,7 +869,7 @@ def summary():
 
 SFT_FMTS = {"sft_jsonl": "think", "sft_split_jsonl": "split", "sft_swift_jsonl": "swift"}  # 微调样本：只出调过模型、质检通过、标准校验通过的
 EXPORT_FMTS = {"std_jsonl": "标准 JSON（ai-label/2.0 多模态思维链，原始记录原样）",
-               "sft_jsonl": "微调样本 · think（<think>感知 + 五步推理</think> + 结果）",
+               "sft_jsonl": "微调样本 · think（<think>感知 + 五步推理</think><answer>结果</answer>）",
                "sft_split_jsonl": "微调样本 · reasoning_content 与结果分开",
                "sft_swift_jsonl": "微调样本 · ms-swift / LLaMA-Factory（<image> 占位）",
                "full_jsonl": "完整结构 JSONL", "full_json": "完整结构 JSON",

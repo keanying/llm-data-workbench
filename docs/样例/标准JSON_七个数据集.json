@@ -3881,13 +3881,8 @@
           "no": 1,
           "stage": "观察",
           "title": "分析用户画像",
-          "content": "触发事件「预定」。男，44 岁，北京本地，出游客群独自旅行，同行成人 1 人、无儿童无长者；价格敏感度高；兴趣有山水风光，也有亲子研学，但本单没有孩子，以同行结构为准。",
+          "content": "本次是一位 44 岁北京男性成人单独出行，对价格敏感。兴趣标签里的「亲子研学」与无儿童同行冲突，以本次同行结构为准。痛点：一个人出行，不想为团队票、亲子套票多付钱，希望花费可控地看一次山水。",
           "evidence": [
-            {
-              "type": "raw",
-              "ref": "trigger_event",
-              "quote": "预定"
-            },
             {
               "type": "raw",
               "ref": "user_profile.visitor_group_name",
@@ -3900,13 +3895,33 @@
             },
             {
               "type": "raw",
+              "ref": "user_profile.companion_child_num",
+              "quote": "0"
+            },
+            {
+              "type": "raw",
+              "ref": "user_profile.companion_elder_num",
+              "quote": "0"
+            },
+            {
+              "type": "raw",
               "ref": "user_profile.price_sensitivity",
               "quote": "高"
             },
             {
               "type": "raw",
-              "ref": "user_profile.interest_tags_top3[2]",
-              "quote": "山水风光"
+              "ref": "user_profile.interest_tags_top3",
+              "quote": "主题游乐、亲子研学、山水风光"
+            },
+            {
+              "type": "raw",
+              "ref": "user_profile.prefer_scenic_type_top3",
+              "quote": "主题乐园、乐游山水"
+            },
+            {
+              "type": "raw",
+              "ref": "trigger_event",
+              "quote": "预定"
             }
           ]
         },
@@ -3914,32 +3929,77 @@
           "no": 2,
           "stage": "提取",
           "title": "遍历可用库存",
-          "content": "4 个产品逐个过：团队成人票 20 元，适配朋友结伴；童话森林团体票 40 元，适配朋友结伴；红叶节直通车成人票 40 元，适配成人、库存 3200；玩儿转幽岚山 78 元，描述是一大一小亲子套票，标的客群却是情侣夫妻。",
-          "evidence": [
+          "content": "4 个产品逐个判定完毕，1 个推、3 个不推。",
+          "evidence": [],
+          "items": [
             {
-              "type": "raw",
-              "ref": "available_products[0].applicable_tourist_group_name",
-              "quote": "朋友结伴"
+              "target_id": "1405830",
+              "target_name": "坡峰岭景区门票·团队成人票",
+              "facts": "¥20 / 余1500",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「朋友结伴」，本次独自旅行",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[ticket_id=1405830].applicable_tourist_group_name",
+                  "quote": "朋友结伴"
+                }
+              ]
             },
             {
-              "type": "raw",
-              "ref": "available_products[1].ticket_name",
-              "quote": "团体票"
+              "target_id": "988595",
+              "target_name": "童话森林景区·团体票",
+              "facts": "¥40 / 余400",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「朋友结伴」，本次独自旅行",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[ticket_id=988595].applicable_tourist_group_name",
+                  "quote": "朋友结伴"
+                }
+              ]
             },
             {
-              "type": "raw",
-              "ref": "available_products[2].applicable_tourist_group_name",
-              "quote": "成人"
+              "target_id": "1137004",
+              "target_name": "坡峰岭红叶节·直通车成人票",
+              "facts": "¥40 / 余3200",
+              "verdict": "推",
+              "reason": "适配客群「成人」与 1 名成人一致；红叶节命中「山水风光」「乐游山水」；说明在免票政策处截断，截断部分不做推断",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[ticket_id=1137004].applicable_tourist_group_name",
+                  "quote": "成人"
+                },
+                {
+                  "type": "raw",
+                  "ref": "available_products[ticket_id=1137004].ticket_stock",
+                  "quote": "3200"
+                }
+              ]
             },
             {
-              "type": "raw",
-              "ref": "available_products[2].ticket_stock",
-              "quote": "3200"
-            },
-            {
-              "type": "raw",
-              "ref": "available_products[3].product_desc",
-              "quote": "童话森林门票2张（限一大一小亲子使用）"
+              "target_id": "4257008",
+              "target_name": "玩儿转幽岚山·红叶节双人门票",
+              "facts": "¥78 / 余2800",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「情侣夫妻」；另外说明写的是童话森林亲子门票 2 张 + 卡丁车，与票名矛盾，已上报数据侧",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[ticket_id=4257008].applicable_tourist_group_name",
+                  "quote": "情侣夫妻"
+                },
+                {
+                  "type": "raw",
+                  "ref": "available_products[ticket_id=4257008].ticket_name",
+                  "quote": "红叶节双人门票"
+                }
+              ]
             }
           ]
         },
@@ -3947,17 +4007,12 @@
           "no": 3,
           "stage": "对照",
           "title": "排除项归因",
-          "content": "客群不符一票否决 3 个：团队成人票、童话森林团体票（团队 / 团体票，1 人出行不适用）、玩儿转幽岚山（亲子双人套票，1 人用不上）。没有已购订单，不涉及重复消费；没有售罄。",
+          "content": "客群不符：1405830、988595、4257008。重复消费：无（没有已购订单）。售罄：无。数据矛盾上报：4257008。",
           "evidence": [
             {
               "type": "rule",
               "ref": "REC-一票否决",
-              "quote": "重复消费、客群不符、库存 = 0、年龄超限，占一条就不推"
-            },
-            {
-              "type": "raw",
-              "ref": "available_products[3].applicable_tourist_group_name",
-              "quote": "情侣夫妻"
+              "quote": "重复消费、已含权益、客群不符、售罄、年龄不符，占一条就不推"
             }
           ]
         },
@@ -3965,119 +4020,108 @@
           "no": 4,
           "stage": "排除",
           "title": "确定推荐项（四维评分）",
-          "content": "只剩红叶节直通车成人票：客群 40×1.0（40）+ 痛点 30×0.7（21，红叶节命中山水风光，未命中主题游乐）+ 库存 15×1.0（15）+ 价格 15×0.7（10.5，价格敏感度高、40 元不是最低价）= 86.5，唯一推荐。",
+          "content": "推荐 1137004，95.5 分。其余 3 个均被一票否决，无次优。",
           "evidence": [
-            {
-              "type": "raw",
-              "ref": "available_products[2].ticket_price",
-              "quote": "40.0"
-            },
             {
               "type": "rule",
               "ref": "REC-四维评分",
-              "quote": "客群 40 + 痛点 30 + 库存 15 + 价格 15"
+              "quote": "客群 40 + 痛点 30 + 库存 15 + 价格 15，每项 = 权重 × 系数"
             }
-          ]
+          ],
+          "calc": {
+            "target_id": "1137004",
+            "terms": [
+              {
+                "name": "客群",
+                "weight": 40,
+                "coef": 1.0,
+                "value": 40.0,
+                "basis": "适配客群「成人」与同行结构完全一致"
+              },
+              {
+                "name": "痛点",
+                "weight": 30,
+                "coef": 1.0,
+                "value": 30.0,
+                "basis": "同时命中「花费可控看山水」与兴趣标签「山水风光」"
+              },
+              {
+                "name": "库存",
+                "weight": 15,
+                "coef": 1.0,
+                "value": 15.0,
+                "basis": "余3200，≥500"
+              },
+              {
+                "name": "价格",
+                "weight": 15,
+                "coef": 0.7,
+                "value": 10.5,
+                "basis": "价格敏感度高；¥40 不是在售最低价 ¥20，但不高于中位价 ¥40"
+              }
+            ],
+            "result": 95.5,
+            "compare": {
+              "runner_up_id": null,
+              "runner_up_score": null,
+              "gap": null,
+              "status": "无次优"
+            }
+          }
         },
         {
           "no": 5,
           "stage": "结论",
           "title": "构思话术",
-          "content": "价格锚点取列表价 40 元；入园方式、售票时间、退改只取产品描述原文；描述没写「直通车」含交通，不承诺接驳；结尾一句行动召唤，共 130 字。",
+          "content": "价格锚点取列表价 40 元；权益只用说明原文：凭购票二维码及身份证扫码入园、开放时间 8:00～17:00、售票至 16:00、未消费随时可退、下单后不支持改期。痛点落在「一个人不用凑团」和「花费可控看山水」。说明没写「直通车」包含什么，话术不解释。结尾一句行动召唤。",
           "evidence": [
             {
               "type": "raw",
-              "ref": "available_products[2].product_desc",
-              "quote": "无需换票，凭购票二维码及本人身份证"
-            },
-            {
-              "type": "raw",
-              "ref": "available_products[2].product_desc",
-              "quote": "未消费随时可退，下单后不支持改期"
+              "ref": "available_products[ticket_id=1137004].ticket_price",
+              "quote": "40.0"
             },
             {
               "type": "rule",
               "ref": "REC-话术",
-              "quote": "价格锚点与列表一致；权益只来自描述；禁绝对化、禁虚构稀缺；80~150 字，结尾行动召唤"
+              "quote": "价格锚点与列表一致；权益只来自说明 / 费用包含；禁绝对化、禁虚构稀缺；80~150 字，最后一句行动召唤"
             }
           ]
         }
       ],
-      "summary": "游客44岁独自出行、价格敏感度高、兴趣含山水风光。遍历4个产品：团队成人票和童话森林团体票是团队票，玩儿转幽岚山是一大一小亲子套票，都按客群不符一票否决；只剩红叶节直通车成人票，适配成人、库存3200，四维评分86.5，唯一推荐。话术价格取列表价40元，规则只引产品描述，不承诺接驳，结尾行动召唤。"
+      "summary": "44岁北京男性独自出行、价格敏感度高，兴趣含山水风光。遍历4个产品：团队成人票、童话森林团体票适配朋友结伴，玩儿转幽岚山适配情侣夫妻且说明与票名矛盾，均按客群不符一票否决；红叶节直通车成人票适配成人、余3200，四维评分95.5，无次优，唯一推荐。话术价格取列表价40元，权益只引说明原文，结尾行动召唤。"
     },
     "output": {
-      "no_recommend": false,
+      "decision": "推荐",
       "recommend": {
         "product_id": 289464,
         "ticket_id": 1137004,
-        "title": "坡峰岭红叶节 · 直通车成人票",
-        "price": 40.0,
-        "qty": 1
+        "product_name": "坡峰岭红叶节",
+        "ticket_name": "直通车成人票",
+        "price_anchor": 40.0,
+        "score": 95.5
       },
-      "product_checks": [
-        {
-          "product_id": 218719,
-          "ticket_id": 1405830,
-          "verdict": "不推",
-          "reason_code": "客群不符",
-          "reason": "团队成人票，适配朋友结伴；本单 1 人独自出行"
-        },
-        {
-          "product_id": 266357,
-          "ticket_id": 988595,
-          "verdict": "不推",
-          "reason_code": "客群不符",
-          "reason": "团体票，适配朋友结伴；1 人出行不适用"
-        },
-        {
-          "product_id": 289464,
-          "ticket_id": 1137004,
-          "verdict": "推",
-          "reason_code": "推荐",
-          "reason": "适配成人，红叶节对口山水风光，库存 3200"
-        },
-        {
-          "product_id": 366389,
-          "ticket_id": 4257008,
-          "verdict": "不推",
-          "reason_code": "客群不符",
-          "reason": "一大一小亲子套票（标为情侣夫妻），1 人用不上"
-        }
-      ],
-      "scores": [
-        {
-          "product_id": 289464,
-          "crowd": 40,
-          "pain": 21,
-          "stock": 15,
-          "price": 10.5,
-          "total": 86.5,
-          "note": "唯一通过一票否决的产品"
-        }
-      ],
-      "pitch": "一个人去坡峰岭看红叶，选「坡峰岭红叶节 · 直通车成人票」就够了：40元一张，成人可购，正赶上红叶节，和您关注的山水风光很对口。入园无需换票，凭购票二维码和本人身份证扫码即可，售票时间8:00～16:00。未消费随时可退、下单后不支持改期，确认好日期就点击下单吧。",
-      "pitch_char_count": 130
+      "runner_up": null,
+      "pitch": "一个人想看看山水，坡峰岭红叶节很合适，不用凑团也能玩。红叶节直通车成人票40元一张，凭购票二维码和身份证扫码入园，开放时间8:00～17:00，16:00停止售票。未消费随时可退，但下单后不支持改期，建议定好日期再下单。现在就把红叶节加入行程吧。"
     },
     "quality": {
       "needs_review": false,
       "flags": [],
       "checks": [
         {
-          "rule": "唯一推荐，且在列表内、库存 > 0",
+          "rule": "唯一推荐，与第 2 步「推」一致，在列表内、库存 > 0",
           "pass": true
         },
         {
-          "rule": "每个产品一行结论 + 归因，至少排除 2 个",
+          "rule": "第 2 步逐项覆盖全部产品，否定结论带归因码和字段引用，至少排除 2 个",
           "pass": true
         },
         {
-          "rule": "价格锚点与列表一致、权益只来自描述",
+          "rule": "四维权重固定、每项 = 权重 × 系数、总分 = 推荐分；次优不含已否决产品",
           "pass": true
         },
         {
-          "rule": "话术 80~150 字，结尾行动召唤",
-          "pass": true,
-          "note": "130 字"
+          "rule": "话术 80~150 字、价格锚点与列表一致、最后一句行动召唤、不暴露画像",
+          "pass": true
         },
         {
           "rule": "MM1 模态声明与媒体索引",
@@ -4125,9 +4169,35 @@
       "difficulty": "中",
       "tags": [
         "独自出行",
-        "多数客群不符"
+        "多数客群不符",
+        "数据矛盾上报"
       ],
-      "notes": "raw 取自客户语料；客户语料没有已购订单，purchased_orders 不出现。玩儿转幽岚山的产品名、票名、描述三者不一致，已按描述判定。"
+      "notes": "raw 取自客户语料（原样，含 &nbsp;）；交付 / 训练时按 CoT 协议 v1.2 清洗成 input（去 HTML 实体、补 purchased_products 等）。与协议原例 REC_000001 同一条；话术去掉了原例里输入没有依据的「趁秋天」。",
+      "annotator_id": "样例",
+      "reviewer_id": "样例",
+      "review_status": "approved",
+      "data_flags": [
+        {
+          "code": "数据矛盾",
+          "target_id": "4257008",
+          "note": "产品名、票名、适配客群与说明（童话森林亲子票+卡丁车）互相矛盾"
+        },
+        {
+          "code": "说明截断",
+          "target_id": "1137004",
+          "note": "免票政策在「1.」处截断"
+        },
+        {
+          "code": "字段缺失",
+          "target_id": null,
+          "note": "purchased_products 原始数据未提供，暂填空数组"
+        },
+        {
+          "code": "字段缺失",
+          "target_id": null,
+          "note": "travel_date 未提供"
+        }
+      ]
     }
   },
   {
@@ -4271,8 +4341,13 @@
           "no": 1,
           "stage": "观察",
           "title": "分析用户画像",
-          "content": "深圳 33 岁妈妈带 7 岁孩子（2 大 1 小），兴趣亲子研学 + 手工体验，价格敏感度低、会员 V3、高价值。痛点不是钱，而是古建看不懂、家长自己讲太累、孩子逛半小时就想走。",
+          "content": "深圳 33 岁妈妈带 7 岁孩子（2 大 1 小），兴趣亲子研学 + 手工体验，价格敏感度低。痛点不是钱，而是古建看不懂、家长自己讲太累、孩子逛半小时就想走。",
           "evidence": [
+            {
+              "type": "raw",
+              "ref": "user_profile.visitor_group_name",
+              "quote": "亲子家庭"
+            },
             {
               "type": "raw",
               "ref": "user_profile.companion_desc",
@@ -4280,18 +4355,23 @@
             },
             {
               "type": "raw",
-              "ref": "user_profile.companion_child_age[0]",
+              "ref": "user_profile.companion_child_age",
               "quote": "7"
-            },
-            {
-              "type": "raw",
-              "ref": "user_profile.interest_tags_top3[1]",
-              "quote": "手工体验"
             },
             {
               "type": "raw",
               "ref": "user_profile.price_sensitivity",
               "quote": "低"
+            },
+            {
+              "type": "raw",
+              "ref": "user_profile.interest_tags_top3",
+              "quote": "亲子研学、手工体验"
+            },
+            {
+              "type": "raw",
+              "ref": "trigger_event",
+              "quote": "已购"
             }
           ]
         },
@@ -4299,32 +4379,102 @@
           "no": 2,
           "stage": "提取",
           "title": "遍历可用库存",
-          "content": "P101 已购 2 张；P102 限 6-12 岁（7 岁命中），费用含门票 + 儿童讲解 + 手工材料，两个兴趣标签双命中；P103 适配成人、无讲解；P104 适配银发游；P105 适配情侣 / 朋友且 19:30 入场；P106 库存 0。",
-          "evidence": [
+          "content": "6 个产品逐个判定完毕，1 个推、5 个不推。",
+          "evidence": [],
+          "items": [
             {
-              "type": "raw",
-              "ref": "purchased_orders[0].product_id",
-              "quote": "P101"
+              "target_id": "P101",
+              "target_name": "故宫博物院成人大门票",
+              "facts": "¥60 / 余4200",
+              "verdict": "不推",
+              "reason_code": "重复消费",
+              "reason": "已购订单里已有 P101（2 张）",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "purchased_orders[0].product_id",
+                  "quote": "P101"
+                }
+              ]
             },
             {
-              "type": "raw",
-              "ref": "available_products[1].product_desc",
-              "quote": "专为6-12岁儿童设计"
+              "target_id": "P102",
+              "target_name": "亲子研学套票（含手工体验+儿童讲解）",
+              "facts": "¥150 / 余86",
+              "verdict": "推",
+              "reason": "适配客群「亲子家庭」与 2 大 1 小一致；说明限 6-12 岁，7 岁命中；费用含儿童讲解 + 手工材料，命中「亲子研学」「手工体验」",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P102].applicable_tourist_group_name",
+                  "quote": "亲子家庭"
+                },
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P102].fee_include",
+                  "quote": "门票+儿童讲解+手工材料"
+                }
+              ]
             },
             {
-              "type": "raw",
-              "ref": "available_products[1].fee_include",
-              "quote": "门票+儿童讲解+手工材料"
+              "target_id": "P103",
+              "target_name": "全景深度游联票",
+              "facts": "¥100 / 余3100",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「成人」，本次带 7 岁孩子；说明写明无讲解",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P103].applicable_tourist_group_name",
+                  "quote": "成人"
+                }
+              ]
             },
             {
-              "type": "raw",
-              "ref": "available_products[2].product_desc",
-              "quote": "无讲解"
+              "target_id": "P104",
+              "target_name": "夕阳红长者优惠票",
+              "facts": "¥30 / 余900",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「银发游」，同行无长者",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P104].applicable_tourist_group_name",
+                  "quote": "银发游"
+                }
+              ]
             },
             {
-              "type": "raw",
-              "ref": "available_products[5].ticket_stock",
-              "quote": "0"
+              "target_id": "P105",
+              "target_name": "夜场灯光秀专场票",
+              "facts": "¥180 / 余12",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「情侣/朋友」，本次亲子家庭",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P105].applicable_tourist_group_name",
+                  "quote": "情侣/朋友"
+                }
+              ]
+            },
+            {
+              "target_id": "P106",
+              "target_name": "电子讲解器租赁",
+              "facts": "¥20 / 余0",
+              "verdict": "不推",
+              "reason_code": "售罄",
+              "reason": "库存为 0",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P106].ticket_stock",
+                  "quote": "0"
+                }
+              ]
             }
           ]
         },
@@ -4332,22 +4482,17 @@
           "no": 3,
           "stage": "对照",
           "title": "排除项归因",
-          "content": "重复消费：P101。客群不符：P103（成人）、P104（银发游）、P105（情侣 / 朋友）。售罄：P106。",
+          "content": "重复消费：P101。客群不符：P103、P104、P105。售罄：P106。",
           "evidence": [
             {
               "type": "rule",
               "ref": "REC-一票否决",
-              "quote": "重复消费、客群不符、库存 = 0、年龄超限，占一条就不推"
+              "quote": "重复消费、已含权益、客群不符、售罄、年龄不符，占一条就不推"
             },
             {
               "type": "raw",
-              "ref": "available_products[3].applicable_tourist_group_name",
-              "quote": "银发游"
-            },
-            {
-              "type": "raw",
-              "ref": "available_products[4].applicable_tourist_group_name",
-              "quote": "情侣/朋友"
+              "ref": "purchased_orders[0].product_id",
+              "quote": "P101"
             }
           ]
         },
@@ -4355,141 +4500,113 @@
           "no": 4,
           "stage": "排除",
           "title": "确定推荐项（四维评分）",
-          "content": "P102 = 客群 40×1.0（40）+ 痛点 30×1.0（30）+ 库存 15×0.7（10.5，余 86）+ 价格 15×1.0（15）= 95.5；次优 P103 = 24 + 15 + 15 + 15 = 69，差距 26.5 分，不构成接近，正常。",
+          "content": "推荐 P102，95.5 分。其余 5 个均被一票否决，无次优（产品示例把已否决的 P103 按客群 0.6 记 69 分作次优；协议暂定次优不含已否决产品，待客户确认）。",
           "evidence": [
-            {
-              "type": "raw",
-              "ref": "available_products[1].ticket_stock",
-              "quote": "86"
-            },
             {
               "type": "rule",
               "ref": "REC-四维评分",
-              "quote": "客群 40 + 痛点 30 + 库存 15 + 价格 15"
+              "quote": "客群 40 + 痛点 30 + 库存 15 + 价格 15，每项 = 权重 × 系数"
             }
-          ]
+          ],
+          "calc": {
+            "target_id": "P102",
+            "terms": [
+              {
+                "name": "客群",
+                "weight": 40,
+                "coef": 1.0,
+                "value": 40.0,
+                "basis": "适配客群「亲子家庭」与同行结构完全一致"
+              },
+              {
+                "name": "痛点",
+                "weight": 30,
+                "coef": 1.0,
+                "value": 30.0,
+                "basis": "同时命中「孩子看不懂、家长讲解累」与兴趣标签「亲子研学」「手工体验」"
+              },
+              {
+                "name": "库存",
+                "weight": 15,
+                "coef": 0.7,
+                "value": 10.5,
+                "basis": "余86，1~99"
+              },
+              {
+                "name": "价格",
+                "weight": 15,
+                "coef": 1.0,
+                "value": 15.0,
+                "basis": "价格敏感度低"
+              }
+            ],
+            "result": 95.5,
+            "compare": {
+              "runner_up_id": null,
+              "runner_up_score": null,
+              "gap": null,
+              "status": "无次优"
+            }
+          }
         },
         {
           "no": 5,
           "stage": "结论",
           "title": "构思话术",
-          "content": "价格锚点取列表价 150 元；权益只用说明（2 小时导师带领的手工制作）与费用包含（门票 + 儿童讲解 + 手工材料）；痛点点孩子觉得枯燥、家长讲解累；结尾行动召唤，共 116 字。",
+          "content": "价格锚点取列表价 150 元；权益只用说明（2 小时导师带领的手工制作）与费用包含（门票 + 儿童讲解 + 手工材料）；痛点点孩子觉得枯燥、家长讲解累；结尾一句行动召唤。",
           "evidence": [
             {
               "type": "raw",
-              "ref": "available_products[1].ticket_price",
+              "ref": "available_products[product_id=P102].ticket_price",
               "quote": "150"
             },
             {
               "type": "raw",
-              "ref": "available_products[1].product_desc",
-              "quote": "含2小时导师带领的手工制作"
+              "ref": "available_products[product_id=P102].fee_include",
+              "quote": "门票+儿童讲解+手工材料"
             },
             {
               "type": "rule",
               "ref": "REC-话术",
-              "quote": "价格锚点与列表一致；权益只来自描述；禁绝对化、禁虚构稀缺；80~150 字，结尾行动召唤"
+              "quote": "价格锚点与列表一致；权益只来自说明 / 费用包含；禁绝对化、禁虚构稀缺；80~150 字，最后一句行动召唤"
             }
           ]
         }
       ],
-      "summary": "深圳妈妈带7岁孩子，价格不敏感，痛点是孩子看不懂古建、家长讲解累。遍历6个产品：P101已购重复消费，P103、P104、P105客群不符，P106售罄；P102限6到12岁、含儿童讲解和手工，两个兴趣标签双命中，四维评分95.5，比次优高26.5分，唯一推荐。话术取列表价150元，权益只引说明和费用包含，结尾行动召唤。"
+      "summary": "深圳妈妈带7岁孩子，价格不敏感，痛点是孩子看不懂古建、家长讲解累。遍历6个产品：P101已购重复消费，P103、P104、P105客群不符，P106售罄；P102适配亲子家庭、限6到12岁、含儿童讲解和手工，两个兴趣标签双命中，四维评分95.5，无次优，唯一推荐。话术取列表价150元，权益只引说明和费用包含，结尾行动召唤。"
     },
     "output": {
-      "no_recommend": false,
+      "decision": "推荐",
       "recommend": {
         "product_id": "P102",
         "ticket_id": null,
-        "title": "亲子研学套票（含手工体验+儿童讲解）",
-        "price": 150,
-        "qty": 1
+        "product_name": "亲子研学套票（含手工体验+儿童讲解）",
+        "ticket_name": null,
+        "price_anchor": 150,
+        "score": 95.5
       },
-      "product_checks": [
-        {
-          "product_id": "P101",
-          "ticket_id": null,
-          "verdict": "不推",
-          "reason_code": "重复消费",
-          "reason": "已购 2 张"
-        },
-        {
-          "product_id": "P102",
-          "ticket_id": null,
-          "verdict": "推",
-          "reason_code": "推荐",
-          "reason": "限 6-12 岁（7 岁命中），含儿童讲解 + 手工，兴趣双命中"
-        },
-        {
-          "product_id": "P103",
-          "ticket_id": null,
-          "verdict": "不推",
-          "reason_code": "客群不符",
-          "reason": "适配成人，说明写明无讲解，家长讲解负担未解"
-        },
-        {
-          "product_id": "P104",
-          "ticket_id": null,
-          "verdict": "不推",
-          "reason_code": "客群不符",
-          "reason": "适配银发游，同行无长者"
-        },
-        {
-          "product_id": "P105",
-          "ticket_id": null,
-          "verdict": "不推",
-          "reason_code": "客群不符",
-          "reason": "适配情侣 / 朋友，且 19:30 入场与白天行程冲突"
-        },
-        {
-          "product_id": "P106",
-          "ticket_id": null,
-          "verdict": "不推",
-          "reason_code": "售罄",
-          "reason": "库存 = 0"
-        }
-      ],
-      "scores": [
-        {
-          "product_id": "P102",
-          "crowd": 40,
-          "pain": 30,
-          "stock": 10.5,
-          "price": 15,
-          "total": 95.5
-        },
-        {
-          "product_id": "P103",
-          "crowd": 24,
-          "pain": 15,
-          "stock": 15,
-          "price": 15,
-          "total": 69,
-          "note": "次优对照（已按客群不符排除），差距 26.5 分，不构成接近"
-        }
-      ],
-      "pitch": "带 7 岁孩子逛故宫，最怕他看两眼就喊无聊，家长还得硬着头皮当讲解员。亲子研学套票含门票、专属儿童讲解和 2 小时导师带做的手工，把历史变成能动手的体验，孩子坐得住，家长也能歇口气。加购价 150 元，点击加入行程，让这趟故宫变成孩子的研学课。",
-      "pitch_char_count": 116
+      "runner_up": null,
+      "pitch": "带 7 岁孩子逛故宫，最怕他看两眼就喊无聊，家长还得硬着头皮当讲解员。亲子研学套票含门票、专属儿童讲解和 2 小时导师带做的手工，把历史变成能动手的体验，孩子坐得住，家长也能歇口气。加购价 150 元，点击加入行程，让这趟故宫变成孩子的研学课。"
     },
     "quality": {
       "needs_review": false,
       "flags": [],
       "checks": [
         {
-          "rule": "唯一推荐，且在列表内、库存 > 0",
+          "rule": "唯一推荐，与第 2 步「推」一致，在列表内、库存 > 0",
           "pass": true
         },
         {
-          "rule": "每个产品一行结论 + 归因，至少排除 2 个",
+          "rule": "第 2 步逐项覆盖全部产品，否定结论带归因码和字段引用，至少排除 2 个",
           "pass": true
         },
         {
-          "rule": "价格锚点与列表一致、权益只来自描述",
+          "rule": "四维权重固定、每项 = 权重 × 系数、总分 = 推荐分；次优不含已否决产品",
           "pass": true
         },
         {
-          "rule": "话术 80~150 字，结尾行动召唤",
-          "pass": true,
-          "note": "116 字"
+          "rule": "话术 80~150 字、价格锚点与列表一致、最后一句行动召唤、不暴露画像",
+          "pass": true
         },
         {
           "rule": "MM1 模态声明与媒体索引",
@@ -4538,9 +4655,20 @@
       "tags": [
         "产品文档示例",
         "已购去重",
-        "售罄"
+        "售罄",
+        "无票 ID 按产品认"
       ],
-      "notes": "照产品文档《AI 模型标注用例 v2.0》REC 示例整理；request_id 为构造值。fee_include、income_level、customer_value_tier、purchased_orders 是示例里有、客户语料暂无的字段，英文名暂定。"
+      "notes": "照产品文档《AI 模型标注用例 v2.0》REC 示例整理；request_id 为构造值。fee_include、income_level、customer_value_tier、purchased_orders 是示例里有、客户语料暂无的字段，英文名暂定。示例只有产品没有票，逐项判定、推荐品按 product_id 认。",
+      "annotator_id": "样例",
+      "reviewer_id": "样例",
+      "review_status": "approved",
+      "data_flags": [
+        {
+          "code": "字段缺失",
+          "target_id": null,
+          "note": "travel_date 未提供"
+        }
+      ]
     }
   },
   {

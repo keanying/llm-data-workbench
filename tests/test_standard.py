@@ -66,7 +66,8 @@ def test_same_reasoning_shape_for_every_task():
     for x in EXAMPLES:
         steps = x["reasoning"]["steps"]
         assert [s["stage"] for s in steps] == standard.STAGES
-        assert all(set(s) == {"no", "stage", "title", "content", "evidence"} for s in steps)
+        # 必有 5 个字段；items（逐项判定）/ calc（计算）是 CoT 协议 v1.2 的可选构件
+        assert all({"no", "stage", "title", "content", "evidence"} <= set(s) <= {"no", "stage", "title", "content", "evidence", "items", "calc"} for s in steps)
         if x["media"]:  # 有媒体就有感知，第 1、2 步都引用感知
             assert x["perception"]
             assert all(any(e["type"] == "perception" for e in s["evidence"]) for s in steps[:2])
@@ -87,14 +88,18 @@ def test_sft_formats():
         think = standard.to_sft(x, "think")
         assert [m["role"] for m in think["messages"]] == ["system", "user", "assistant"]
         body = think["messages"][2]["content"]
-        assert body.startswith("<think>\n") and "【推理】" in body
-        assert json.loads(body.split("</think>")[1]) == x["output"]
+        assert body.startswith("<think>\n") and "\n【① " in body and "</think>\n<answer>\n" in body and body.endswith("</answer>")
+        assert standard.answer_json(body) == x["output"]
         split = standard.to_sft(x, "split")
-        assert json.loads(split["messages"][2]["content"]) == x["output"] and "【推理】" in split["messages"][2]["reasoning_content"]
+        assert standard.answer_json(split["messages"][2]["content"]) == x["output"] and "【① " in split["messages"][2]["reasoning_content"]
+        assert "<answer>" not in split["messages"][0]["content"]  # field / split 模式没有标签，提示词也不能要标签
         js = json.loads(standard.to_sft(x, "json")["messages"][2]["content"])
         assert set(js) == {"perception", "reasoning", "output"}
         s = json.dumps(think, ensure_ascii=False)
         assert "quality" not in s and '"meta"' not in s
+        if x["task"] in standard.COT_TASKS:  # REC：协议模板的系统提示，input 原样（清洗后）
+            assert think["messages"][0]["content"].startswith("你是景区票务组合推荐助手") and think["messages"][1]["content"].startswith("{")
+            continue
         for k in x["raw_hidden"]:  # 隐藏字段不进模型输入
             assert f'"{k}":' not in think["messages"][1]["content"][-1]["text"].split("候选 / 预标：")[0]
     img = standard.to_sft(EXAMPLES[0], "think")["messages"][1]["content"]
@@ -153,20 +158,31 @@ def test_settled_task_conventions():
 
 
 def test_rec_rules():
-    """REC：唯一推荐、逐个产品留痕、价格锚点与列表一致、话术 80~150 字且不用绝对化用语。"""
+    """REC 按 CoT 协议 v1.2 校验：逐项覆盖、唯一推荐、一票否决、四维权重 × 系数、系数分档、次优不含否决项、话术红线。"""
     for sid in ("recl_5a97da24f924f00a642e32fb0b5e3c4e_v1", "recl_demo_V90010101_P102_v1"):
         assert standard.validate(BY_ID[sid]) == []
-    def probs(**mut):
-        x = copy.deepcopy(BY_ID["recl_demo_V90010101_P102_v1"])
-        for f in mut.values():
-            f(x["output"])
+
+    def probs(f, sid="recl_demo_V90010101_P102_v1"):
+        x = copy.deepcopy(BY_ID[sid])
+        f(x, x["output"], x["reasoning"]["steps"])
         return " | ".join(standard.validate(x))
-    assert "价格锚点 120" in probs(a=lambda o: o["recommend"].update(price=120))
-    assert "只能推 1 个" in probs(a=lambda o: o["product_checks"][3].update(verdict="推", reason_code="推荐"))
-    assert "漏了产品 P106" in probs(a=lambda o: o["product_checks"].pop())
-    p = probs(a=lambda o: o.update(pitch=o["pitch"] + "全网最低价，仅剩最后3张！"))
-    assert "绝对化" in p and "pitch_char_count" in p
-    assert "推荐品不是评分最高的" in probs(a=lambda o: o["scores"][1].update(crowd=40, pain=30, stock=15, price=15, total=100))
+    assert "价格锚点与列表价不一致" in probs(lambda x, o, st: o["recommend"].update(price_anchor=120))
+    assert "有且仅有 1 个「推」" in probs(lambda x, o, st: st[1]["items"][3].update(verdict="推"))
+    assert "未逐项覆盖" in probs(lambda x, o, st: st[1]["items"].pop())
+    assert "已购却未排除" in probs(lambda x, o, st: st[1]["items"][0].update(verdict="推"))
+    assert "第 3 步未归入 P106" in probs(lambda x, o, st: st[2].update(content="重复消费：P101。客群不符：P103、P104、P105。"))
+    assert "绝对化" in probs(lambda x, o, st: o.update(pitch=o["pitch"][:-1] + "，全网最低价，仅剩最后3张！"))
+    assert "最后一句没有行动召唤" in probs(lambda x, o, st: o.update(pitch=o["pitch"] + "孩子一定会喜欢的。"))
+    assert "「库存」系数应为 0.7" in probs(lambda x, o, st: (st[3]["calc"]["terms"][2].update(coef=1.0, value=15), st[3]["calc"].update(result=100),
+                                                          o["recommend"].update(score=100)))
+    assert "≠" in probs(lambda x, o, st: st[3]["calc"]["terms"][0].update(value=30))
+    p = probs(lambda x, o, st: (st[3]["calc"].update(compare={"runner_up_id": "P103", "runner_up_score": 69, "gap": 26.5, "status": "正常"}),
+                                o.update(runner_up={"product_id": "P103", "ticket_id": None, "score": 69, "gap": 26.5})))
+    assert "次优只能在未被否决的产品里选" in p
+    assert "话术暴露画像字段" in probs(lambda x, o, st: o.update(pitch="您是 V3 会员，" + o["pitch"]))
+    # 协议的筛选路径也能回查：值对不上直接报
+    assert "MM4" in probs(lambda x, o, st: st[1]["items"][0]["evidence"][0].update(quote="成人"), "recl_5a97da24f924f00a642e32fb0b5e3c4e_v1")
+
 
 def test_pri_rules():
     """PRI：建议价整数、在保底 ~ 封顶之间、调幅不超限、action 与涨跌一致、C1~C4 写数值；停标上报要列缺失口径。"""

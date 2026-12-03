@@ -144,7 +144,7 @@ def test_rows_assemble_and_sft():
         sft = ai_label.sft_sample(rec)
         content = sft["messages"][2]["content"]
         assert content.startswith("<think>\n【感知】") and "bbox[0,300,1000,800]" in content
-        out = json.loads(content.split("</think>")[1])
+        out = standard.answer_json(content)
         assert out["result"] == rec["label"]["result"] and len(out["candidates"]) == 3
         s = json.dumps(sft, ensure_ascii=False)  # 候选是来源还是干扰项、怎么挑的、来源景区，不能进训练样本
         assert all(x not in s for x in ("pick_rule", "candidate_role", "图片来源景区", "同子类型", "(来源)", IMG["record_id"]))

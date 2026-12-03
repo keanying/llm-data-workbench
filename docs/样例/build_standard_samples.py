@@ -614,48 +614,80 @@ def pitch_n(s):
     return len(re.sub(r"\s", "", s))
 
 
+# REC 按《CoT 标注协议 v1.2》写：第 2 步逐项判定（items）、第 4 步四维评分（calc），答案只留推荐品 / 次优 / 话术；
+# 写好后用 cot.from_standard 转成协议标注样本再渲染训练样本（main 里 rec_cot），两边是同一份标注。
+def item(tid, name, facts, verdict, reason, evidence, code=None):
+    return {"target_id": str(tid), "target_name": name, "facts": facts, "verdict": verdict, **({"reason_code": code} if code else {}),
+            "reason": reason, "evidence": evidence}
+
+
+def score4(tid, coefs, basis, compare):
+    terms = [{"name": n, "weight": w, "coef": c, "value": round(w * c, 2), "basis": b}
+             for (n, w), c, b in zip((("客群", 40), ("痛点", 30), ("库存", 15), ("价格", 15)), coefs, basis)]
+    return {"target_id": str(tid), "terms": terms, "result": round(sum(t["value"] for t in terms), 2), "compare": compare}
+
+
+NO_RUNNER = {"runner_up_id": None, "runner_up_score": None, "gap": None, "status": "无次优"}
+REC_RULE_VETO = rule("REC-一票否决", "重复消费、已含权益、客群不符、售罄、年龄不符，占一条就不推")
+REC_RULE_SCORE = rule("REC-四维评分", "客群 40 + 痛点 30 + 库存 15 + 价格 15，每项 = 权重 × 系数")
+REC_RULE_PITCH = rule("REC-话术", "价格锚点与列表一致；权益只来自说明 / 费用包含；禁绝对化、禁虚构稀缺；80~150 字，最后一句行动召唤")
+REC_CHECKS = [{"rule": "唯一推荐，与第 2 步「推」一致，在列表内、库存 > 0", "pass": True},
+              {"rule": "第 2 步逐项覆盖全部产品，否定结论带归因码和字段引用，至少排除 2 个", "pass": True},
+              {"rule": "四维权重固定、每项 = 权重 × 系数、总分 = 推荐分；次优不含已否决产品", "pass": True},
+              {"rule": "话术 80~150 字、价格锚点与列表一致、最后一句行动召唤、不暴露画像", "pass": True}]
+
+
 def rec_corpus():
-    """客户语料：独自出行，4 个产品里只有 1 个适用。"""
+    """客户语料：独自出行，4 个产品里 3 个客群不符一票否决，只推红叶节直通车成人票（与协议原例 REC_000001 同一条）。"""
     x = base("REC", "recl_5a97da24f924f00a642e32fb0b5e3c4e_v1")
     x["raw"] = json.loads(json.dumps(REC_RAW_CORPUS, ensure_ascii=False))
     A = "available_products"
-    pitch = ("一个人去坡峰岭看红叶，选「坡峰岭红叶节 · 直通车成人票」就够了：40元一张，成人可购，正赶上红叶节，和您关注的山水风光很对口。"
-             "入园无需换票，凭购票二维码和本人身份证扫码即可，售票时间8:00～16:00。未消费随时可退、下单后不支持改期，确认好日期就点击下单吧。")
+    sel = lambda tid, k: f"{A}[ticket_id={tid}].{k}"  # noqa: E731
+    pitch = ("一个人想看看山水，坡峰岭红叶节很合适，不用凑团也能玩。红叶节直通车成人票40元一张，凭购票二维码和身份证扫码入园，开放时间8:00～17:00，"
+             "16:00停止售票。未消费随时可退，但下单后不支持改期，建议定好日期再下单。现在就把红叶节加入行程吧。")
+    up = "user_profile."
+    s2 = step(2, "遍历可用库存", "4 个产品逐个判定完毕，1 个推、3 个不推。", [])
+    s2["items"] = [
+        item(1405830, "坡峰岭景区门票·团队成人票", "¥20 / 余1500", "不推", "适配客群「朋友结伴」，本次独自旅行",
+             [ev("raw", sel(1405830, "applicable_tourist_group_name"), "朋友结伴")], "客群不符"),
+        item(988595, "童话森林景区·团体票", "¥40 / 余400", "不推", "适配客群「朋友结伴」，本次独自旅行",
+             [ev("raw", sel(988595, "applicable_tourist_group_name"), "朋友结伴")], "客群不符"),
+        item(1137004, "坡峰岭红叶节·直通车成人票", "¥40 / 余3200", "推", "适配客群「成人」与 1 名成人一致；红叶节命中「山水风光」「乐游山水」；说明在免票政策处截断，截断部分不做推断",
+             [ev("raw", sel(1137004, "applicable_tourist_group_name"), "成人"), ev("raw", sel(1137004, "ticket_stock"), "3200")]),
+        item(4257008, "玩儿转幽岚山·红叶节双人门票", "¥78 / 余2800", "不推", "适配客群「情侣夫妻」；另外说明写的是童话森林亲子门票 2 张 + 卡丁车，与票名矛盾，已上报数据侧",
+             [ev("raw", sel(4257008, "applicable_tourist_group_name"), "情侣夫妻"), ev("raw", sel(4257008, "ticket_name"), "红叶节双人门票")], "客群不符")]
+    s4 = step(4, "确定推荐项（四维评分）", "推荐 1137004，95.5 分。其余 3 个均被一票否决，无次优。", [REC_RULE_SCORE])
+    s4["calc"] = score4(1137004, (1.0, 1.0, 1.0, 0.7), ("适配客群「成人」与同行结构完全一致", "同时命中「花费可控看山水」与兴趣标签「山水风光」", "余3200，≥500",
+                                                        "价格敏感度高；¥40 不是在售最低价 ¥20，但不高于中位价 ¥40"), NO_RUNNER)
     x["reasoning"] = {"steps": [
-        step(1, "分析用户画像", "触发事件「预定」。男，44 岁，北京本地，出游客群独自旅行，同行成人 1 人、无儿童无长者；价格敏感度高；兴趣有山水风光，也有亲子研学，但本单没有孩子，以同行结构为准。",
-             [ev("raw", "trigger_event", "预定"), ev("raw", "user_profile.visitor_group_name", "独自旅行"), ev("raw", "user_profile.companion_adult_num", "1"),
-              ev("raw", "user_profile.price_sensitivity", "高"), ev("raw", "user_profile.interest_tags_top3[2]", "山水风光")]),
-        step(2, "遍历可用库存", "4 个产品逐个过：团队成人票 20 元，适配朋友结伴；童话森林团体票 40 元，适配朋友结伴；红叶节直通车成人票 40 元，适配成人、库存 3200；玩儿转幽岚山 78 元，描述是一大一小亲子套票，标的客群却是情侣夫妻。",
-             [ev("raw", f"{A}[0].applicable_tourist_group_name", "朋友结伴"), ev("raw", f"{A}[1].ticket_name", "团体票"),
-              ev("raw", f"{A}[2].applicable_tourist_group_name", "成人"), ev("raw", f"{A}[2].ticket_stock", "3200"),
-              ev("raw", f"{A}[3].product_desc", "童话森林门票2张（限一大一小亲子使用）")]),
-        step(3, "排除项归因", "客群不符一票否决 3 个：团队成人票、童话森林团体票（团队 / 团体票，1 人出行不适用）、玩儿转幽岚山（亲子双人套票，1 人用不上）。没有已购订单，不涉及重复消费；没有售罄。",
-             [rule("REC-一票否决", "重复消费、客群不符、库存 = 0、年龄超限，占一条就不推"), ev("raw", f"{A}[3].applicable_tourist_group_name", "情侣夫妻")]),
-        step(4, "确定推荐项（四维评分）", "只剩红叶节直通车成人票：客群 40×1.0（40）+ 痛点 30×0.7（21，红叶节命中山水风光，未命中主题游乐）+ 库存 15×1.0（15）+ 价格 15×0.7（10.5，价格敏感度高、40 元不是最低价）= 86.5，唯一推荐。",
-             [ev("raw", f"{A}[2].ticket_price", "40.0"), rule("REC-四维评分", "客群 40 + 痛点 30 + 库存 15 + 价格 15")]),
-        step(5, "构思话术", f"价格锚点取列表价 40 元；入园方式、售票时间、退改只取产品描述原文；描述没写「直通车」含交通，不承诺接驳；结尾一句行动召唤，共 {pitch_n(pitch)} 字。",
-             [ev("raw", f"{A}[2].product_desc", "无需换票，凭购票二维码及本人身份证"), ev("raw", f"{A}[2].product_desc", "未消费随时可退，下单后不支持改期"),
-              rule("REC-话术", "价格锚点与列表一致；权益只来自描述；禁绝对化、禁虚构稀缺；80~150 字，结尾行动召唤")])],
-        "summary": "游客44岁独自出行、价格敏感度高、兴趣含山水风光。遍历4个产品：团队成人票和童话森林团体票是团队票，玩儿转幽岚山是一大一小亲子套票，都按客群不符一票否决；只剩红叶节直通车成人票，适配成人、库存3200，四维评分86.5，唯一推荐。话术价格取列表价40元，规则只引产品描述，不承诺接驳，结尾行动召唤。"}
-    x["output"] = {
-        "no_recommend": False,
-        "recommend": {"product_id": 289464, "ticket_id": 1137004, "title": "坡峰岭红叶节 · 直通车成人票", "price": 40.0, "qty": 1},
-        "product_checks": [
-            {"product_id": 218719, "ticket_id": 1405830, "verdict": "不推", "reason_code": "客群不符", "reason": "团队成人票，适配朋友结伴；本单 1 人独自出行"},
-            {"product_id": 266357, "ticket_id": 988595, "verdict": "不推", "reason_code": "客群不符", "reason": "团体票，适配朋友结伴；1 人出行不适用"},
-            {"product_id": 289464, "ticket_id": 1137004, "verdict": "推", "reason_code": "推荐", "reason": "适配成人，红叶节对口山水风光，库存 3200"},
-            {"product_id": 366389, "ticket_id": 4257008, "verdict": "不推", "reason_code": "客群不符", "reason": "一大一小亲子套票（标为情侣夫妻），1 人用不上"}],
-        "scores": [{"product_id": 289464, "crowd": 40, "pain": 21, "stock": 15, "price": 10.5, "total": 86.5, "note": "唯一通过一票否决的产品"}],
-        "pitch": pitch, "pitch_char_count": pitch_n(pitch)}
-    x["meta"] = meta("REC", "5a97da24f924f00a642e32fb0b5e3c4e|1", x["raw"]["request_id"], "真实", 0.85, "中", ["独自出行", "多数客群不符"],
-                     notes="raw 取自客户语料；客户语料没有已购订单，purchased_orders 不出现。玩儿转幽岚山的产品名、票名、描述三者不一致，已按描述判定。")
-    return finish(x, [{"rule": "唯一推荐，且在列表内、库存 > 0", "pass": True}, {"rule": "每个产品一行结论 + 归因，至少排除 2 个", "pass": True},
-                      {"rule": "价格锚点与列表一致、权益只来自描述", "pass": True}, {"rule": "话术 80~150 字，结尾行动召唤", "pass": True,
-                                                                         "note": f"{pitch_n(pitch)} 字"}])
+        step(1, "分析用户画像", "本次是一位 44 岁北京男性成人单独出行，对价格敏感。兴趣标签里的「亲子研学」与无儿童同行冲突，以本次同行结构为准。痛点：一个人出行，不想为团队票、亲子套票多付钱，希望花费可控地看一次山水。",
+             [ev("raw", up + "visitor_group_name", "独自旅行"), ev("raw", up + "companion_adult_num", "1"), ev("raw", up + "companion_child_num", "0"),
+              ev("raw", up + "companion_elder_num", "0"), ev("raw", up + "price_sensitivity", "高"), ev("raw", up + "interest_tags_top3", "主题游乐、亲子研学、山水风光"),
+              ev("raw", up + "prefer_scenic_type_top3", "主题乐园、乐游山水"), ev("raw", "trigger_event", "预定")]),
+        s2,
+        step(3, "排除项归因", "客群不符：1405830、988595、4257008。重复消费：无（没有已购订单）。售罄：无。数据矛盾上报：4257008。", [REC_RULE_VETO]),
+        s4,
+        step(5, "构思话术", "价格锚点取列表价 40 元；权益只用说明原文：凭购票二维码及身份证扫码入园、开放时间 8:00～17:00、售票至 16:00、未消费随时可退、下单后不支持改期。"
+             "痛点落在「一个人不用凑团」和「花费可控看山水」。说明没写「直通车」包含什么，话术不解释。结尾一句行动召唤。",
+             [ev("raw", sel(1137004, "ticket_price"), "40.0"), REC_RULE_PITCH])],
+        "summary": "44岁北京男性独自出行、价格敏感度高，兴趣含山水风光。遍历4个产品：团队成人票、童话森林团体票适配朋友结伴，玩儿转幽岚山适配情侣夫妻且说明与票名矛盾，均按客群不符一票否决；"
+                   "红叶节直通车成人票适配成人、余3200，四维评分95.5，无次优，唯一推荐。话术价格取列表价40元，权益只引说明原文，结尾行动召唤。"}
+    x["output"] = {"decision": "推荐", "recommend": {"product_id": 289464, "ticket_id": 1137004, "product_name": "坡峰岭红叶节", "ticket_name": "直通车成人票",
+                                                     "price_anchor": 40.0, "score": 95.5},
+                   "runner_up": None, "pitch": pitch}
+    x["meta"] = meta("REC", "5a97da24f924f00a642e32fb0b5e3c4e|1", x["raw"]["request_id"], "真实", 0.85, "中", ["独自出行", "多数客群不符", "数据矛盾上报"],
+                     notes="raw 取自客户语料（原样，含 &nbsp;）；交付 / 训练时按 CoT 协议 v1.2 清洗成 input（去 HTML 实体、补 purchased_products 等）。"
+                           "与协议原例 REC_000001 同一条；话术去掉了原例里输入没有依据的「趁秋天」。")
+    x["meta"].update(annotator_id="样例", reviewer_id="样例", review_status="approved", data_flags=[
+        {"code": "数据矛盾", "target_id": "4257008", "note": "产品名、票名、适配客群与说明（童话森林亲子票+卡丁车）互相矛盾"},
+        {"code": "说明截断", "target_id": "1137004", "note": "免票政策在「1.」处截断"},
+        {"code": "字段缺失", "target_id": None, "note": "purchased_products 原始数据未提供，暂填空数组"},
+        {"code": "字段缺失", "target_id": None, "note": "travel_date 未提供"}])
+    return finish(x, REC_CHECKS)
 
 
 def rec_demo():
-    """产品文档示例：6 个可选产品里只推 P102 亲子研学套票。"""
+    """产品文档示例：6 个可选产品里只推 P102 亲子研学套票（示例只有产品没有票，按 product_id 认产品）。"""
     x = base("REC", "recl_demo_V90010101_P102_v1")
     prod = lambda pid, name, price, stock, desc, fee, grp: {"product_id": pid, "product_name": name, "product_desc": desc, "ticket_id": None,  # noqa: E731
                                                            "ticket_name": None, "ticket_price": price, "ticket_stock": stock,
@@ -679,39 +711,44 @@ def rec_demo():
         "purchased_orders": [{"order_id": "DD20261126000101", "product_id": "P101", "product_name": "故宫博物院成人大门票", "ticket_qty": 2,
                               "paid_amount": 120, "visit_date": "2026-12-05", "order_status": "已支付"}]}
     A = "available_products"
+    sel = lambda pid, k: f"{A}[product_id={pid}].{k}"  # noqa: E731
+    grp = lambda pid, g: [ev("raw", sel(pid, "applicable_tourist_group_name"), g)]  # noqa: E731
     pitch = ("带 7 岁孩子逛故宫，最怕他看两眼就喊无聊，家长还得硬着头皮当讲解员。亲子研学套票含门票、专属儿童讲解和 2 小时导师带做的手工，"
              "把历史变成能动手的体验，孩子坐得住，家长也能歇口气。加购价 150 元，点击加入行程，让这趟故宫变成孩子的研学课。")
+    up = "user_profile."
+    s2 = step(2, "遍历可用库存", "6 个产品逐个判定完毕，1 个推、5 个不推。", [])
+    s2["items"] = [
+        item("P101", "故宫博物院成人大门票", "¥60 / 余4200", "不推", "已购订单里已有 P101（2 张）", [ev("raw", "purchased_orders[0].product_id", "P101")], "重复消费"),
+        item("P102", "亲子研学套票（含手工体验+儿童讲解）", "¥150 / 余86", "推", "适配客群「亲子家庭」与 2 大 1 小一致；说明限 6-12 岁，7 岁命中；费用含儿童讲解 + 手工材料，命中「亲子研学」「手工体验」",
+             grp("P102", "亲子家庭") + [ev("raw", sel("P102", "fee_include"), "门票+儿童讲解+手工材料")]),
+        item("P103", "全景深度游联票", "¥100 / 余3100", "不推", "适配客群「成人」，本次带 7 岁孩子；说明写明无讲解", grp("P103", "成人"), "客群不符"),
+        item("P104", "夕阳红长者优惠票", "¥30 / 余900", "不推", "适配客群「银发游」，同行无长者", grp("P104", "银发游"), "客群不符"),
+        item("P105", "夜场灯光秀专场票", "¥180 / 余12", "不推", "适配客群「情侣/朋友」，本次亲子家庭", grp("P105", "情侣/朋友"), "客群不符"),
+        item("P106", "电子讲解器租赁", "¥20 / 余0", "不推", "库存为 0", [ev("raw", sel("P106", "ticket_stock"), "0")], "售罄")]
+    s4 = step(4, "确定推荐项（四维评分）", "推荐 P102，95.5 分。其余 5 个均被一票否决，无次优（产品示例把已否决的 P103 按客群 0.6 记 69 分作次优；协议暂定次优不含已否决产品，待客户确认）。",
+              [REC_RULE_SCORE])
+    s4["calc"] = score4("P102", (1.0, 1.0, 0.7, 1.0), ("适配客群「亲子家庭」与同行结构完全一致", "同时命中「孩子看不懂、家长讲解累」与兴趣标签「亲子研学」「手工体验」",
+                                                       "余86，1~99", "价格敏感度低"), NO_RUNNER)
     x["reasoning"] = {"steps": [
-        step(1, "分析用户画像", "深圳 33 岁妈妈带 7 岁孩子（2 大 1 小），兴趣亲子研学 + 手工体验，价格敏感度低、会员 V3、高价值。痛点不是钱，而是古建看不懂、家长自己讲太累、孩子逛半小时就想走。",
-             [ev("raw", "user_profile.companion_desc", "2大1小"), ev("raw", "user_profile.companion_child_age[0]", "7"),
-              ev("raw", "user_profile.interest_tags_top3[1]", "手工体验"), ev("raw", "user_profile.price_sensitivity", "低")]),
-        step(2, "遍历可用库存", "P101 已购 2 张；P102 限 6-12 岁（7 岁命中），费用含门票 + 儿童讲解 + 手工材料，两个兴趣标签双命中；P103 适配成人、无讲解；P104 适配银发游；P105 适配情侣 / 朋友且 19:30 入场；P106 库存 0。",
-             [ev("raw", "purchased_orders[0].product_id", "P101"), ev("raw", f"{A}[1].product_desc", "专为6-12岁儿童设计"),
-              ev("raw", f"{A}[1].fee_include", "门票+儿童讲解+手工材料"), ev("raw", f"{A}[2].product_desc", "无讲解"), ev("raw", f"{A}[5].ticket_stock", "0")]),
-        step(3, "排除项归因", "重复消费：P101。客群不符：P103（成人）、P104（银发游）、P105（情侣 / 朋友）。售罄：P106。",
-             [rule("REC-一票否决", "重复消费、客群不符、库存 = 0、年龄超限，占一条就不推"), ev("raw", f"{A}[3].applicable_tourist_group_name", "银发游"),
-              ev("raw", f"{A}[4].applicable_tourist_group_name", "情侣/朋友")]),
-        step(4, "确定推荐项（四维评分）", "P102 = 客群 40×1.0（40）+ 痛点 30×1.0（30）+ 库存 15×0.7（10.5，余 86）+ 价格 15×1.0（15）= 95.5；次优 P103 = 24 + 15 + 15 + 15 = 69，差距 26.5 分，不构成接近，正常。",
-             [ev("raw", f"{A}[1].ticket_stock", "86"), rule("REC-四维评分", "客群 40 + 痛点 30 + 库存 15 + 价格 15")]),
-        step(5, "构思话术", f"价格锚点取列表价 150 元；权益只用说明（2 小时导师带领的手工制作）与费用包含（门票 + 儿童讲解 + 手工材料）；痛点点孩子觉得枯燥、家长讲解累；结尾行动召唤，共 {pitch_n(pitch)} 字。",
-             [ev("raw", f"{A}[1].ticket_price", "150"), ev("raw", f"{A}[1].product_desc", "含2小时导师带领的手工制作"),
-              rule("REC-话术", "价格锚点与列表一致；权益只来自描述；禁绝对化、禁虚构稀缺；80~150 字，结尾行动召唤")])],
-        "summary": "深圳妈妈带7岁孩子，价格不敏感，痛点是孩子看不懂古建、家长讲解累。遍历6个产品：P101已购重复消费，P103、P104、P105客群不符，P106售罄；P102限6到12岁、含儿童讲解和手工，两个兴趣标签双命中，四维评分95.5，比次优高26.5分，唯一推荐。话术取列表价150元，权益只引说明和费用包含，结尾行动召唤。"}
-    ck = lambda pid, v, code, why: {"product_id": pid, "ticket_id": None, "verdict": v, "reason_code": code, "reason": why}  # noqa: E731
-    x["output"] = {
-        "no_recommend": False,
-        "recommend": {"product_id": "P102", "ticket_id": None, "title": "亲子研学套票（含手工体验+儿童讲解）", "price": 150, "qty": 1},
-        "product_checks": [ck("P101", "不推", "重复消费", "已购 2 张"), ck("P102", "推", "推荐", "限 6-12 岁（7 岁命中），含儿童讲解 + 手工，兴趣双命中"),
-                           ck("P103", "不推", "客群不符", "适配成人，说明写明无讲解，家长讲解负担未解"), ck("P104", "不推", "客群不符", "适配银发游，同行无长者"),
-                           ck("P105", "不推", "客群不符", "适配情侣 / 朋友，且 19:30 入场与白天行程冲突"), ck("P106", "不推", "售罄", "库存 = 0")],
-        "scores": [{"product_id": "P102", "crowd": 40, "pain": 30, "stock": 10.5, "price": 15, "total": 95.5},
-                   {"product_id": "P103", "crowd": 24, "pain": 15, "stock": 15, "price": 15, "total": 69, "note": "次优对照（已按客群不符排除），差距 26.5 分，不构成接近"}],
-        "pitch": pitch, "pitch_char_count": pitch_n(pitch)}
-    x["meta"] = meta("REC", "rec_demo_V90010101|1", x["raw"]["request_id"], "构造", 0.9, "中", ["产品文档示例", "已购去重", "售罄"],
-                     notes="照产品文档《AI 模型标注用例 v2.0》REC 示例整理；request_id 为构造值。fee_include、income_level、customer_value_tier、purchased_orders 是示例里有、客户语料暂无的字段，英文名暂定。")
-    return finish(x, [{"rule": "唯一推荐，且在列表内、库存 > 0", "pass": True}, {"rule": "每个产品一行结论 + 归因，至少排除 2 个", "pass": True},
-                      {"rule": "价格锚点与列表一致、权益只来自描述", "pass": True}, {"rule": "话术 80~150 字，结尾行动召唤", "pass": True,
-                                                                         "note": f"{pitch_n(pitch)} 字"}])
+        step(1, "分析用户画像", "深圳 33 岁妈妈带 7 岁孩子（2 大 1 小），兴趣亲子研学 + 手工体验，价格敏感度低。痛点不是钱，而是古建看不懂、家长自己讲太累、孩子逛半小时就想走。",
+             [ev("raw", up + "visitor_group_name", "亲子家庭"), ev("raw", up + "companion_desc", "2大1小"), ev("raw", up + "companion_child_age", "7"),
+              ev("raw", up + "price_sensitivity", "低"), ev("raw", up + "interest_tags_top3", "亲子研学、手工体验"), ev("raw", "trigger_event", "已购")]),
+        s2,
+        step(3, "排除项归因", "重复消费：P101。客群不符：P103、P104、P105。售罄：P106。", [REC_RULE_VETO, ev("raw", "purchased_orders[0].product_id", "P101")]),
+        s4,
+        step(5, "构思话术", "价格锚点取列表价 150 元；权益只用说明（2 小时导师带领的手工制作）与费用包含（门票 + 儿童讲解 + 手工材料）；痛点点孩子觉得枯燥、家长讲解累；结尾一句行动召唤。",
+             [ev("raw", sel("P102", "ticket_price"), "150"), ev("raw", sel("P102", "fee_include"), "门票+儿童讲解+手工材料"), REC_RULE_PITCH])],
+        "summary": "深圳妈妈带7岁孩子，价格不敏感，痛点是孩子看不懂古建、家长讲解累。遍历6个产品：P101已购重复消费，P103、P104、P105客群不符，P106售罄；"
+                   "P102适配亲子家庭、限6到12岁、含儿童讲解和手工，两个兴趣标签双命中，四维评分95.5，无次优，唯一推荐。话术取列表价150元，权益只引说明和费用包含，结尾行动召唤。"}
+    x["output"] = {"decision": "推荐", "recommend": {"product_id": "P102", "ticket_id": None, "product_name": "亲子研学套票（含手工体验+儿童讲解）", "ticket_name": None,
+                                                     "price_anchor": 150, "score": 95.5},
+                   "runner_up": None, "pitch": pitch}
+    x["meta"] = meta("REC", "rec_demo_V90010101|1", x["raw"]["request_id"], "构造", 0.9, "中", ["产品文档示例", "已购去重", "售罄", "无票 ID 按产品认"],
+                     notes="照产品文档《AI 模型标注用例 v2.0》REC 示例整理；request_id 为构造值。fee_include、income_level、customer_value_tier、purchased_orders 是示例里有、客户语料暂无的字段，英文名暂定。"
+                           "示例只有产品没有票，逐项判定、推荐品按 product_id 认。")
+    x["meta"].update(annotator_id="样例", reviewer_id="样例", review_status="approved", data_flags=[
+        {"code": "字段缺失", "target_id": None, "note": "travel_date 未提供"}])
+    return finish(x, REC_CHECKS)
 
 
 # ================================================================ PRI 票务动态定价
@@ -863,6 +900,25 @@ def img_pipeline(samples):
             f.write(json.dumps(x["sft"], ensure_ascii=False) + "\n")
 
 
+def rec_cot(samples):
+    """REC 按《CoT 标注协议 v1.2》交付：标准 JSON → 协议标注样本（三层质检）→ 训练样本 inline / field 两种。"""
+    from workbench.services.labeling import cot
+    out = OUT / "cot"
+    out.mkdir(exist_ok=True)
+    anns = [cot.from_standard(x) for x in samples if x["task"] in cot.ADOPTED]
+    for a in anns:
+        errs, _ = cot.check(a)
+        if errs:
+            print(a["sample_id"], *errs, sep="\n  ")
+            raise SystemExit(1)
+    (out / "REC_标注样本.json").write_text(json.dumps(anns, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for mode in ("inline", "field"):
+        rows = cot.render_all(anns, mode, log=lambda *_: None)
+        assert len(rows) == len(anns)
+        (out / f"REC_训练样本.{mode}.jsonl").write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in rows), encoding="utf-8")
+    return len(anns)
+
+
 def main():
     samples = [img_match(), img_closeup(), cs_card(), cs_image_voice(), ge_audio(), nar_text(), sen_show(), sen_rating(), sen_review(), sen_text(),
                sen_image(), rec_corpus(), rec_demo(), pri_demo(), pri_corpus()]
@@ -880,7 +936,8 @@ def main():
         for x in samples:
             f.write(json.dumps(S.to_swift(x, "think"), ensure_ascii=False) + "\n")
     img_pipeline(samples)
-    print(f"{len(samples)} 条样例全部通过校验；景点图像识别流程样例已重新生成")
+    n = rec_cot(samples)
+    print(f"{len(samples)} 条样例全部通过校验；景点图像识别流程样例已重新生成；REC 协议样本 {n} 条（docs/样例/cot/）")
 
 
 if __name__ == "__main__":

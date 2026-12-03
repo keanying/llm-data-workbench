@@ -134,7 +134,37 @@
         "stage": {"enum": ["观察", "提取", "对照", "排除", "结论"]},
         "title": {"type": "string", "minLength": 1},
         "content": {"type": "string", "minLength": 8},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "items": {"type": "array", "description": "逐项判定（CoT 协议 v1.2 构件）：候选对象（产品、候选景区、意图、知识点……）逐个表态；REC 第 2 步必须覆盖全部可售产品", "items": {"$ref": "#/$defs/item"}},
+        "calc": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/calc"}], "description": "计算与自检（CoT 协议 v1.2 构件）：REC 四维评分、PRI 建议价与 C1~C4"}
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["target_id", "verdict", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "target_id": {"type": "string", "description": "对象编号（REC：ticket_id，没有票 ID 的用 product_id）"},
+        "target_name": {"type": "string", "description": "对象名称（REC：产品名·票名）"},
+        "facts": {"type": "string", "description": "关键事实摘要，如 ¥40 / 余3200"},
+        "verdict": {"type": "string", "description": "结论，取值由任务模板限定（REC：推 / 不推）"},
+        "reason_code": {"type": "string", "description": "否定结论的归因码（REC：重复消费 / 已含权益 / 客群不符 / 售罄 / 年龄不符 / 价格过高 / 评分较低）"},
+        "reason": {"type": "string", "minLength": 1, "description": "一句理由，落到字段"},
         "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+      }
+    },
+    "calc": {
+      "type": "object",
+      "required": ["terms", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "target_id": {"type": "string", "description": "计算对象编号"},
+        "expr": {"type": "string", "description": "公式文字，如 120 × 1.4 = 168"},
+        "terms": {"type": "array", "items": {"type": "object", "required": ["name", "value"], "additionalProperties": false, "properties": {"name": {"type": "string"}, "weight": {"type": "number"}, "coef": {"type": "number"}, "value": {"type": "number"}, "basis": {"type": "string"}}}, "description": "分项：维度名、权重、系数、得分（= 权重 × 系数）、依据"},
+        "result": {"type": ["number", "string"], "description": "结果（REC：总分 = 各分项之和）"},
+        "unit": {"type": "string"},
+        "checks": {"type": "array", "items": {"type": "object", "required": ["id", "expr", "pass"], "additionalProperties": false, "properties": {"id": {"type": "string"}, "expr": {"type": "string"}, "pass": {"type": "boolean"}}}, "description": "自检，如 C1：168 ≤ 200"},
+        "compare": {"type": "object", "required": ["status"], "additionalProperties": false, "properties": {"runner_up_id": {"type": ["string", "null"]}, "runner_up_score": {"type": ["number", "null"]}, "gap": {"type": ["number", "null"]}, "status": {"enum": ["正常", "接近", "无次优"]}}, "description": "次优对比：次优只在未被否决的产品里选；分差 < 10 为接近（送人工复核）"}
       }
     },
     "reasoning": {
@@ -171,7 +201,11 @@
         "origin": {"enum": ["真实", "构造"], "description": "真实 = raw 取自交付 / 采集数据；构造 = 为覆盖难例按数据字典构造的输入"},
         "difficulty": {"enum": ["易", "中", "难"]},
         "tags": {"type": "array", "items": {"type": "string"}, "description": "难例 / 边界标签：局部特写、逆光、图文互证、ASR 错字、指代跨轮……"},
-        "notes": {"type": "string", "description": "样本说明（如哪些 raw 字段手头没有原值）"}
+        "notes": {"type": "string", "description": "样本说明（如哪些 raw 字段手头没有原值）"},
+        "annotator_id": {"type": "string", "description": "标注员（CoT 协议 v1.2）"},
+        "reviewer_id": {"type": ["string", "null"], "description": "审核员"},
+        "review_status": {"enum": ["draft", "submitted", "approved", "rejected"], "description": "审核状态：只有 approved 会渲染成训练样本（CoT 协议 v1.2）"},
+        "data_flags": {"type": "array", "description": "数据问题上报：字段矛盾照常判定，同时在这里上报，不悄悄选一边", "items": {"type": "object", "required": ["code", "note"], "additionalProperties": false, "properties": {"code": {"enum": ["数据矛盾", "说明截断", "字段缺失", "串图错配", "资源失效", "其他"]}, "target_id": {"type": ["string", "null"]}, "note": {"type": "string"}}}}
       }
     },
     "raw_img": {
@@ -398,15 +432,14 @@
     },
     "out_rec": {
       "type": "object",
-      "required": ["no_recommend", "recommend", "product_checks", "scores", "pitch", "pitch_char_count"],
+      "description": "与 CoT 协议 v1.2 REC 的答案（content）完全一致：遍历和评分只留在思维链（reasoning.steps[].items / calc），答案不重复",
+      "required": ["decision", "recommend", "runner_up", "pitch"],
       "additionalProperties": false,
       "properties": {
-        "no_recommend": {"type": "boolean", "description": "全售罄或全不匹配时为 true，recommend 为 null，话术改为引导基础票或下次再来"},
-        "recommend": {"type": ["object", "null"], "description": "唯一推荐品（只能是 available_products 里库存 > 0 的一个）", "additionalProperties": false, "required": ["product_id", "ticket_id", "title", "price", "qty"], "properties": {"product_id": {"type": ["integer", "string"]}, "ticket_id": {"type": ["integer", "string", "null"]}, "title": {"type": "string"}, "price": {"type": "number", "description": "价格锚点，必须与列表价一致"}, "qty": {"type": "integer", "minimum": 1}}},
-        "product_checks": {"type": "array", "description": "遍历库存留痕：每个产品一行（推 / 不推 + 归因）", "items": {"type": "object", "required": ["product_id", "ticket_id", "verdict", "reason_code", "reason"], "additionalProperties": false, "properties": {"product_id": {"type": ["integer", "string"]}, "ticket_id": {"type": ["integer", "string", "null"]}, "verdict": {"enum": ["推", "不推"]}, "reason_code": {"enum": ["推荐", "重复消费", "客群不符", "售罄", "年龄不符", "已含权益", "价格过高", "非最优"], "description": "一票否决：重复消费 / 客群不符 / 售罄（库存 = 0）/ 年龄不符；其余：已含权益 / 价格过高 / 非最优"}, "reason": {"type": "string"}}}},
-        "scores": {"type": "array", "description": "四维评分：客群 40 + 痛点 30 + 库存 15 + 价格 15；推荐品之外可附次优作对照（差距小于 5 分视为接近，需复核）", "items": {"type": "object", "required": ["product_id", "crowd", "pain", "stock", "price", "total"], "additionalProperties": false, "properties": {"product_id": {"type": ["integer", "string"]}, "crowd": {"type": "number", "maximum": 40}, "pain": {"type": "number", "maximum": 30}, "stock": {"type": "number", "maximum": 15}, "price": {"type": "number", "maximum": 15}, "total": {"type": "number", "maximum": 100}, "note": {"type": "string"}}}},
-        "pitch": {"type": "string", "description": "推荐话术 80~150 字：价格锚点与列表一致、权益只取产品描述、禁绝对化与虚构稀缺、结尾一句行动召唤"},
-        "pitch_char_count": {"type": "integer"}
+        "decision": {"enum": ["推荐", "没有推荐"], "description": "没有推荐 = 全售罄或全不匹配：recommend 为 null，话术引导买基础票或下次再来"},
+        "recommend": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["product_id", "ticket_id", "product_name", "ticket_name", "price_anchor", "score"], "additionalProperties": false, "properties": {"product_id": {"type": ["integer", "string"]}, "ticket_id": {"type": ["integer", "null"]}, "product_name": {"type": "string", "minLength": 1}, "ticket_name": {"type": ["string", "null"]}, "price_anchor": {"type": "number", "minimum": 0, "description": "价格锚点，必须与列表价一致"}, "score": {"type": "number", "minimum": 0, "maximum": 100, "description": "等于第 4 步四维总分"}}}], "description": "唯一推荐品（只能是 available_products 里库存 > 0 的一个）"},
+        "runner_up": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["ticket_id", "score", "gap"], "additionalProperties": false, "properties": {"product_id": {"type": ["integer", "string"]}, "ticket_id": {"type": ["integer", "null"]}, "score": {"type": "number"}, "gap": {"type": "number", "minimum": 0}}}], "description": "次优（未被否决的产品里第二高分）；没有为 null，与第 4 步 compare 一致"},
+        "pitch": {"type": "string", "minLength": 80, "maxLength": 150, "description": "推荐话术 80~150 字：价格锚点与列表一致、权益只取产品说明 / 费用包含、禁绝对化与虚构稀缺、不暴露画像字段、最后一句行动召唤"}
       }
     },
     "raw_pri": {

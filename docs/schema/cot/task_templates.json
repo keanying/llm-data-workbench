@@ -1,0 +1,115 @@
+{
+  "registry_version": "1.2",
+  "note": "每个任务的思维链步骤模板。status=confirmed 表示与客户规范逐项对齐，可直接开标；status=draft 表示步骤来自客户材料或为建议稿，开标前需客户确认。 工作台补充：REC 增加 input_schema（清洗后 input 的字段校验）；CS 答案增加一级 / 二级意图分类（draft）。 REC：逐项覆盖按 ticket_id 认产品，没有票 ID 的按 product_id（item_id）；产品 ID 允许字符串；field 模式用 system_prompt_field（不提 <think> / <answer> 标签）。",
+  "tasks": {
+    "REC": {
+      "status": "confirmed",
+      "task_name": "票务组合推荐",
+      "template_id": "REC-5step-v1",
+      "source": "客户《文旅标注核心任务与 AI 模型标注用例》第 24~27 页",
+      "system_prompt": "你是景区票务组合推荐助手。根据用户画像、已购订单和实时库存，先在<think>中按【① 分析用户画像】【② 遍历可用库存】【③ 排除项归因】【④ 确定推荐项（四维评分）】【⑤ 构思话术】五步推理，再在<answer>中输出唯一推荐品（或没有推荐）及 80~150 字推荐话术的 JSON。",
+      "steps": [
+        {"no": 1, "key": "profile", "name": "分析用户画像", "require": ["evidence", "conclusion"], "min_evidence": 3},
+        {"no": 2, "key": "traverse", "name": "遍历可用库存", "require": ["items"], "items_cover": "available_products[*]", "verdicts": ["推", "不推"], "negative_verdict": "不推", "item_evidence_required": true, "item_id": ["ticket_id", "product_id"]},
+        {"no": 3, "key": "exclusion", "name": "排除项归因", "require": ["conclusion"]},
+        {"no": 4, "key": "score", "name": "确定推荐项（四维评分）", "require": ["calc"], "calc_terms": [{"name": "客群", "weight": 40}, {"name": "痛点", "weight": 30}, {"name": "库存", "weight": 15}, {"name": "价格", "weight": 15}]},
+        {"no": 5, "key": "pitch_plan", "name": "构思话术", "require": ["conclusion"]}
+      ],
+      "reason_codes": {"veto": ["重复消费", "已含权益", "客群不符", "售罄", "年龄不符"], "soft": ["价格过高", "评分较低"]},
+      "input_schema": {"description": "REC 清洗后的 input（协议 5.1）：客户语料原样字段 + 清洗补充的 trigger_product、travel_date、purchased_products、desc_truncated", "type": "object", "required": ["request_id", "request_time", "trigger_event", "trigger_product", "travel_date", "scenic", "user_profile", "available_products", "purchased_products"], "additionalProperties": false, "properties": {"request_id": {"type": "string"}, "request_time": {"type": ["string", "null"]}, "trigger_event": {"type": ["string", "null"], "description": "触发事件：预定 / 已购 / 浏览……"}, "scenic": {"type": "object", "required": ["scenic_id", "scenic_name"], "additionalProperties": false, "properties": {"scenic_id": {"type": "string"}, "scenic_name": {"type": "string"}, "scenic_province": {"type": ["string", "null"]}, "scenic_city": {"type": ["string", "null"]}}}, "user_profile": {"type": "object", "required": ["visitor_id", "visitor_group_name", "companion_adult_num", "companion_child_num"], "additionalProperties": false, "properties": {"visitor_id": {"type": "string"}, "visitor_sex": {"type": ["string", "null"]}, "visitor_age": {"type": ["integer", "null"]}, "visitor_age_group": {"type": ["string", "null"]}, "visitor_province": {"type": ["string", "null"]}, "visitor_city": {"type": ["string", "null"]}, "visitor_city_tier": {"type": ["string", "null"]}, "visitor_group_code": {"type": ["string", "null"]}, "visitor_group_name": {"type": "string"}, "companion_desc": {"type": ["string", "null"]}, "companion_adult_num": {"type": ["integer", "null"]}, "companion_child_num": {"type": ["integer", "null"]}, "companion_elder_num": {"type": ["integer", "null"]}, "companion_child_age": {"type": "array", "items": {"type": "integer"}}, "price_sensitivity": {"type": ["string", "null"]}, "member_level": {"type": ["string", "null"]}, "prefer_sales_channel": {"type": ["string", "null"]}, "prefer_pre_booking_habit": {"type": ["string", "null"]}, "prefer_scenic_type_top3": {"type": "array", "items": {"type": "string"}}, "interest_tags_top3": {"type": "array", "items": {"type": "string"}}, "income_level": {"type": ["string", "null"], "description": "收入水平（产品示例有；字段名暂定）"}, "customer_value_tier": {"type": ["string", "null"], "description": "客户价值分层（产品示例有；字段名暂定）"}}}, "available_products": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["product_id", "product_name", "product_desc", "desc_truncated", "ticket_id", "ticket_name", "ticket_price", "ticket_stock", "applicable_tourist_group_name"], "additionalProperties": false, "properties": {"product_id": {"type": ["integer", "string"], "description": "客户语料为整数；产品示例为 P101 这样的字符串"}, "product_name": {"type": "string"}, "product_desc": {"type": ["string", "null"]}, "ticket_id": {"type": ["integer", "null"], "description": "票 ID；产品示例只有产品没有票时为 null，此时用 product_id 认产品"}, "ticket_name": {"type": ["string", "null"]}, "ticket_price": {"type": "number"}, "ticket_stock": {"type": "integer"}, "applicable_tourist_group_name": {"type": ["string", "null"]}, "fee_include": {"type": ["string", "null"], "description": "费用包含（产品示例有，客户语料暂无；字段名暂定）"}, "desc_truncated": {"type": "boolean", "description": "产品说明被截断：截断部分不得推断，并上报说明截断"}}}}, "trigger_product": {"type": ["object", "string", "integer", "null"], "description": "触发产品（购了哪张基础票）；没有填 null"}, "travel_date": {"type": ["string", "null"], "description": "游玩日期；没有填 null 并上报字段缺失"}, "purchased_products": {"type": "array", "description": "已购订单（必填）；缺失时填 [] 并上报字段缺失", "items": {"type": "object", "additionalProperties": false, "required": ["order_id", "product_id", "ticket_id", "product_name", "ticket_qty", "paid_amount", "visit_date", "order_status"], "properties": {"order_id": {"type": "string"}, "product_id": {"type": ["integer", "string"], "description": "客户语料为整数；产品示例为 P101 这样的字符串"}, "ticket_id": {"type": ["integer", "null"]}, "product_name": {"type": "string"}, "ticket_name": {"type": ["string", "null"]}, "ticket_qty": {"type": "integer"}, "paid_amount": {"type": "number"}, "visit_date": {"type": ["string", "null"]}, "order_status": {"type": "string"}}}}}},
+      "answer_schema": {"type": "object", "additionalProperties": false, "required": ["decision", "recommend", "runner_up", "pitch"], "properties": {"decision": {"enum": ["推荐", "没有推荐"]}, "recommend": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["product_id", "ticket_id", "product_name", "ticket_name", "price_anchor", "score"], "properties": {"product_id": {"type": ["integer", "string"], "description": "客户语料为整数；产品示例为 P101 这样的字符串"}, "ticket_id": {"type": ["integer", "null"], "description": "票 ID；产品示例只有产品没有票时为 null，此时用 product_id 认产品"}, "product_name": {"type": "string", "minLength": 1}, "ticket_name": {"type": ["string", "null"], "description": "票名；没有票的产品为 null"}, "price_anchor": {"type": "number", "minimum": 0}, "score": {"type": "number", "minimum": 0, "maximum": 100}}}]}, "runner_up": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["ticket_id", "score", "gap"], "properties": {"product_id": {"type": ["integer", "string"], "description": "客户语料为整数；产品示例为 P101 这样的字符串"}, "ticket_id": {"type": ["integer", "null"], "description": "票 ID；产品示例只有产品没有票时为 null，此时用 product_id 认产品"}, "score": {"type": "number"}, "gap": {"type": "number", "minimum": 0}}}]}, "pitch": {"type": "string", "minLength": 80, "maxLength": 150}}},
+      "system_prompt_field": "你是景区票务组合推荐助手。根据用户画像、已购订单和实时库存，先按【① 分析用户画像】【② 遍历可用库存】【③ 排除项归因】【④ 确定推荐项（四维评分）】【⑤ 构思话术】五步推理，再输出唯一推荐品（或没有推荐）及 80~150 字推荐话术的 JSON。"
+    },
+    "IMG": {
+      "status": "draft",
+      "task_name": "景点图像识别",
+      "template_id": "IMG-5step-v1",
+      "source": "客户 T1 规则「推理描述固定顺序」+ PPT 第 2~5 页",
+      "system_prompt": "你是景点图像识别助手。先在<think>中按【① 主体形态】【② 材质结构】【③ 环境光线】【④ 逐一排除】【⑤ 结论】推理，再在<answer>中输出识别结果 JSON。",
+      "steps": [
+        {"no": 1, "key": "shape", "name": "主体形态", "require": ["conclusion"]},
+        {"no": 2, "key": "material", "name": "材质结构", "require": ["conclusion"]},
+        {"no": 3, "key": "lighting", "name": "环境光线", "require": ["conclusion"]},
+        {"no": 4, "key": "exclusion", "name": "逐一排除", "require": ["items"], "verdicts": ["保留", "排除"], "negative_verdict": "排除"},
+        {"no": 5, "key": "conclusion", "name": "结论", "require": ["conclusion"]}
+      ],
+      "reason_codes": {"veto": [], "soft": []},
+      "answer_schema": {"type": "object", "required": ["scenic_name", "status"], "properties": {"scenic_name": {"type": ["string", "null"]}, "status": {"enum": ["正常", "无法判断", "错配", "无效"]}}}
+    },
+    "CS": {
+      "status": "draft",
+      "task_name": "智能客服对话",
+      "template_id": "CS-3step-v1",
+      "source": "客户 T2 规则；客户未规定思维链步骤，本模板为建议稿；意图一级 / 二级分类按工作台 cs_intents 分类表（12 个一级 / 51 个二级）",
+      "system_prompt": "你是景区智能客服。先在<think>中按【① 意图拆分】【② 槽位提取】【③ 回复生成】推理，再在<answer>中输出意图（含一级 / 二级分类）、槽位与回复 JSON。",
+      "steps": [
+        {"no": 1, "key": "intent_split", "name": "意图拆分", "require": ["items"], "verdicts": ["拆出", "不拆"], "negative_verdict": "不拆"},
+        {"no": 2, "key": "slots", "name": "槽位提取", "require": ["conclusion"]},
+        {"no": 3, "key": "reply", "name": "回复生成", "require": ["conclusion"]}
+      ],
+      "reason_codes": {"veto": [], "soft": []},
+      "answer_schema": {"type": "object", "required": ["intents", "intent_class", "no_business_intent"], "properties": {"intents": {"type": "array", "maxItems": 3, "items": {"type": "object", "required": ["category", "subcategory", "intent", "slots", "reply"], "properties": {"category": {"enum": ["票务政策", "票务办理", "价格咨询", "园内交通", "设施项目", "设施状态", "导览路径", "服务设施", "游玩咨询", "投诉建议"]}, "subcategory": {"type": "string"}, "intent": {"enum": ["政策", "状态", "收费", "导览", "办理", "未覆盖"]}, "slots": {"type": "object"}, "reply": {"type": "string"}}}}, "intent_class": {"type": "object", "required": ["level1", "level2"], "properties": {"level1": {"enum": ["票务政策", "票务办理", "价格咨询", "园内交通", "设施项目", "设施状态", "导览路径", "服务设施", "游玩咨询", "多意图复合", "投诉建议", "无业务意图"]}, "level2": {"type": "string"}}}, "no_business_intent": {"type": "boolean"}, "over_limit": {"type": "boolean"}}}
+    },
+    "GE": {
+      "status": "draft",
+      "task_name": "讲解内容评价",
+      "template_id": "GE-4step-v1",
+      "source": "客户 T3 规则「三维度固定顺序」+ PPT 第 11~15 页",
+      "system_prompt": "你是讲解内容评价助手。先在<think>中按【① 事实准确性】【② 逻辑连贯性】【③ 服务合规性】【④ 综合评分】推理，再在<answer>中输出三维度结论与综合评分 JSON。",
+      "steps": [
+        {"no": 1, "key": "fact", "name": "事实准确性", "require": ["conclusion"]},
+        {"no": 2, "key": "logic", "name": "逻辑连贯性", "require": ["conclusion"]},
+        {"no": 3, "key": "compliance", "name": "服务合规性", "require": ["conclusion"]},
+        {"no": 4, "key": "score", "name": "综合评分", "require": ["conclusion"]}
+      ],
+      "reason_codes": {"veto": [], "soft": []},
+      "answer_schema": {"type": "object", "required": ["fact", "logic", "compliance", "score", "comment"], "properties": {"fact": {"enum": ["正确", "错误", "无法判断"]}, "logic": {"enum": ["连贯", "不连贯", "无法判断"]}, "compliance": {"enum": ["合规", "有风险", "违规", "无法判断"]}, "score": {"type": ["integer", "null"], "minimum": 1, "maximum": 5}, "comment": {"type": "string"}}}
+    },
+    "NAR": {
+      "status": "draft",
+      "task_name": "智能叙事与个性化讲解",
+      "template_id": "NAR-3step-v1",
+      "source": "客户 PPT 第 16~18 页示例「思考链①②③」",
+      "system_prompt": "你是景区个性化讲解助手。先在<think>中按【① 画像分析】【② 知识点筛选】【③ 风格与字数规划】推理，再在<answer>中输出讲解风格与讲解正文 JSON。",
+      "steps": [
+        {"no": 1, "key": "profile", "name": "画像分析", "require": ["evidence", "conclusion"]},
+        {"no": 2, "key": "knowledge", "name": "知识点筛选", "require": ["items"], "verdicts": ["选", "舍"], "negative_verdict": "舍"},
+        {"no": 3, "key": "style", "name": "风格与字数规划", "require": ["conclusion"]}
+      ],
+      "reason_codes": {"veto": [], "soft": []},
+      "answer_schema": {"type": "object", "required": ["style", "narration"], "properties": {"style": {"type": "string"}, "narration": {"type": "string"}}}
+    },
+    "SEN": {
+      "status": "draft",
+      "task_name": "游客反馈情感分析",
+      "template_id": "SEN-4step-v1",
+      "source": "客户 T4 规则；客户未规定思维链步骤，本模板为建议稿",
+      "system_prompt": "你是游客评论分析助手。先在<think>中按【① 剔除判断】【② 实体识别】【③ 情感判定】【④ 核心观点】推理，再在<answer>中输出情感反馈 JSON。",
+      "steps": [
+        {"no": 1, "key": "filter", "name": "剔除判断", "require": ["conclusion"]},
+        {"no": 2, "key": "entity", "name": "实体识别", "require": ["items"], "verdicts": ["保留", "丢弃"], "negative_verdict": "丢弃"},
+        {"no": 3, "key": "polarity", "name": "情感判定", "require": ["conclusion"]},
+        {"no": 4, "key": "viewpoint", "name": "核心观点", "require": ["conclusion"]}
+      ],
+      "reason_codes": {"veto": [], "soft": []},
+      "answer_schema": {"type": "object", "required": ["filter", "feedbacks"], "properties": {"filter": {"enum": ["正常标注", "广告/竞品引流", "与景区无关", "纯情绪无实体", "评论已删除", "只有评分无文字"]}, "feedbacks": {"type": "array", "maxItems": 5}}}
+    },
+    "PRI": {
+      "status": "draft",
+      "task_name": "票务动态定价",
+      "template_id": "PRI-6step-v1",
+      "source": "客户 PPT 第 28~32 页示例；③④ 步名称在材料中缺失，为暂定名",
+      "system_prompt": "你是景区票务动态定价助手。先在<think>中按六步推理并完成合规自检，再在<answer>中输出调价动作、建议价、置信度、理由与规则 ID 的 JSON。",
+      "steps": [
+        {"no": 1, "key": "context", "name": "读取外部时空特征", "require": ["evidence", "conclusion"]},
+        {"no": 2, "key": "demand", "name": "评估预订数据与预测客流", "require": ["evidence", "conclusion"]},
+        {"no": 3, "key": "rule", "name": "命中定价规则（暂定名）", "require": ["conclusion"]},
+        {"no": 4, "key": "price", "name": "计算建议价（暂定名）", "require": ["calc"]},
+        {"no": 5, "key": "compliance", "name": "合规性自检", "require": ["calc"]},
+        {"no": 6, "key": "decision", "name": "确定最终建议", "require": ["conclusion"]}
+      ],
+      "reason_codes": {"veto": [], "soft": []},
+      "answer_schema": {"type": "object", "required": ["action", "suggested_price", "confidence", "reason", "rule_id"], "properties": {"action": {"type": "string"}, "suggested_price": {"type": "integer"}, "confidence": {"type": "number", "minimum": 0, "maximum": 1}, "reason": {"type": "string"}, "rule_id": {"type": "string"}}}
+    }
+  }
+}

@@ -67,7 +67,8 @@ COMMON = {
     "perception[]": "一条感知：某个媒体上的一处客观观察",
     "perception[].id": "感知编号 p1、p2…，推理证据里用它引用",
     "perception[].region": "定位：bbox / char / time / whole 至少写一种",
-    "reasoning": "推理层：五步固定顺序「观察 → 提取 → 对照 → 排除 → 结论」，七个数据集同一形状；每个数据集在这五个阶段下有自己的步骤名（title）",
+    "reasoning": "推理层：五步固定顺序「观察 → 提取 → 对照 → 排除 → 结论」，七个数据集同一形状；每个数据集在这五个阶段下有自己的步骤名（title）。"
+                 "步骤可带 CoT 协议 v1.2 的构件：items 逐项判定、calc 计算与自检（REC 必带）",
     "reasoning.steps": "5 步，顺序与阶段名固定",
     "reasoning.steps[]": "一步推理",
     "reasoning.steps[].no": "步序 1~5",
@@ -76,6 +77,23 @@ COMMON = {
     "reasoning.steps[].content": "这一步的推理内容；有媒体的样本，第 1、2 步必须引用感知（MM5）",
     "reasoning.steps[].evidence": "这一步的依据；每条都能回查（MM4）",
     "reasoning.steps[].evidence[]": "一条依据",
+    "reasoning.steps[].items[]": "一个候选对象的判定（REC：一个产品一行，「推」只能有 1 个）",
+    "reasoning.steps[].items[].evidence[]": "这个判定的依据（字段引用）",
+    "reasoning.steps[].calc.terms[]": "一个评分维度",
+    "reasoning.steps[].items[].evidence": "判定依据：否定结论必须带字段引用（REC 第 2 步）",
+    "reasoning.steps[].calc.terms[].name": "维度名（REC 固定：客群 / 痛点 / 库存 / 价格）",
+    "reasoning.steps[].calc.terms[].weight": "权重（REC 固定 40 / 30 / 15 / 15）",
+    "reasoning.steps[].calc.terms[].coef": "系数，按分档取：客群 1.0 / 0.6；痛点 1.0 / 0.5 / 0；库存 ≥500 → 1.0、100~499 → 0.85、1~99 → 0.7；价格按敏感度和在售最低 / 中位价",
+    "reasoning.steps[].calc.terms[].value": "得分 = 权重 × 系数",
+    "reasoning.steps[].calc.terms[].basis": "系数依据（一句话，落到字段）",
+    "reasoning.steps[].calc.compare.runner_up_id": "次优对象编号；无次优为 null",
+    "reasoning.steps[].calc.compare.runner_up_score": "次优总分",
+    "reasoning.steps[].calc.compare.gap": "分差 = 推荐分 − 次优分",
+    "reasoning.steps[].calc.compare.status": "正常（分差 ≥ 10）/ 接近（< 10，送人工复核）/ 无次优",
+    "meta.data_flags[]": "一条数据问题上报",
+    "meta.data_flags[].code": "问题类型：数据矛盾 / 说明截断 / 字段缺失 / 串图错配 / 资源失效 / 其他",
+    "meta.data_flags[].target_id": "涉及的对象编号（REC：ticket_id / product_id）；整条数据的问题为 null",
+    "meta.data_flags[].note": "问题说明",
     "quality": "质检：规则检查 + 多模态规则 MM1~MM7 的结果；不进微调样本",
     "quality.needs_review": "true = 转人工复核，不进微调导出",
     "quality.checks": "逐条检查结果",
@@ -210,7 +228,7 @@ RAW = {
             "member_level": "会员等级", "prefer_sales_channel": "首选购票渠道", "prefer_pre_booking_habit": "提前预订习惯",
             "prefer_scenic_type_top3": "偏好景区类别（前 3）", "prefer_scenic_type_top3[]": "一个类别",
             "interest_tags_top3": "兴趣标签（前 3）—— 决定「痛点」维度得分", "interest_tags_top3[]": "一个兴趣标签"}.items()},
-        "raw.available_products": "可售产品（实时库存快照）—— 只能从这里选，每个都要在 product_checks 里留一行结论",
+        "raw.available_products": "可售产品（实时库存快照）—— 只能从这里选，每个都要在第 2 步 items 里留一行结论",
         "raw.available_products[]": "一个可售产品", "raw.available_products[].product_id": "产品 ID", "raw.available_products[].product_name": "产品名称",
         "raw.available_products[].product_desc": "产品说明 —— 话术里的权益、规则只能取这里的原文", "raw.available_products[].ticket_id": "票 ID",
         "raw.available_products[].ticket_name": "票名", "raw.available_products[].ticket_price": "列表价 —— 话术里的价格锚点必须与它一致",
@@ -218,13 +236,10 @@ RAW = {
         "raw.purchased_orders[]": "一张已购订单", "raw.purchased_orders[].order_id": "订单号", "raw.purchased_orders[].product_id": "已购产品 ID —— 再推它就是重复消费",
         "raw.purchased_orders[].product_name": "已购产品名称", "raw.purchased_orders[].ticket_qty": "票数", "raw.purchased_orders[].paid_amount": "实付金额",
         "raw.purchased_orders[].visit_date": "游玩日期", "raw.purchased_orders[].order_status": "订单状态",
-        "output.recommend.product_id": "推荐产品 ID", "output.recommend.ticket_id": "推荐票 ID", "output.recommend.title": "推荐品名称（产品名 · 票名）",
-        "output.recommend.qty": "建议数量（按同行结构）", "output.product_checks[]": "一个产品的结论", "output.product_checks[].product_id": "产品 ID",
-        "output.product_checks[].ticket_id": "票 ID", "output.product_checks[].verdict": "推 / 不推（「推」只能有 1 个）",
-        "output.product_checks[].reason": "一句归因，落到字段（客群、库存、已购……）", "output.scores[]": "一个产品的四维评分",
-        "output.scores[].product_id": "产品 ID", "output.scores[].crowd": "客群匹配（满分 40）", "output.scores[].pain": "痛点匹配（满分 30）",
-        "output.scores[].stock": "库存充足度（满分 15）", "output.scores[].price": "价格接受度（满分 15）", "output.scores[].total": "总分 = 四维之和",
-        "output.scores[].note": "备注（如 次优对照、差距多少分）", "output.pitch_char_count": "话术字数（去空白）",
+        "output.recommend.product_id": "推荐产品 ID", "output.recommend.ticket_id": "推荐票 ID（产品示例没有票时为 null）",
+        "output.recommend.product_name": "产品名称，与列表一致", "output.recommend.ticket_name": "票名，与列表一致（没有票时为 null）",
+        "output.runner_up.product_id": "次优产品 ID", "output.runner_up.ticket_id": "次优票 ID", "output.runner_up.score": "次优总分",
+        "output.runner_up.gap": "与推荐品的分差（< 10 为接近，送人工复核）",
     },
     "PRI": {
         "raw.pricing_task_id": "定价任务 ID", "raw.product": "定价对象（票）", "raw.product.ticket_id": "票 / 产品 ID", "raw.product.ticket_name": "票名",
@@ -305,6 +320,10 @@ def collect(task):
 
     def walk(n, path, req):
         n = _resolve(n)
+        if "oneOf" in n:  # null | 对象：按对象分支展开字段，类型记成「object | null」
+            obj = next((b for b in map(_resolve, n["oneOf"]) if b.get("properties")), None)
+            if obj:
+                n = {**obj, "type": "object | null", "description": n.get("description") or obj.get("description", "")}
         info = {}
         if "enum" in n:
             info["t"], info["e"] = "枚举", n["enum"]
@@ -414,10 +433,15 @@ def links(x):
             if c and m.get("text_path"):
                 add(f"perception[{j}].region.char", _cpath("raw", m["text_path"]), "span",
                     f"字符区间 [{c[0]}, {c[1]}) 落在 raw.{m['text_path']}，quote 必须与原文这一段逐字一致（MM3）")
+    from workbench.services.labeling import cot
     for s, st in enumerate((x.get("reasoning") or {}).get("steps") or []):
-        for e, ev in enumerate(st.get("evidence") or []):
-            src = f"reasoning.steps[{s}].evidence[{e}]"
+        evs = [(f"reasoning.steps[{s}].evidence[{e}]", ev) for e, ev in enumerate(st.get("evidence") or [])]
+        evs += [(f"reasoning.steps[{s}].items[{i}].evidence[{e}]", ev) for i, it in enumerate(st.get("items") or [])
+                for e, ev in enumerate(it.get("evidence") or [])]
+        for src, ev in evs:
             t, ref = ev.get("type"), ev.get("ref")
+            if t in ("raw", "knowledge") and ref and "=" in ref:
+                ref = cot.concrete(raw, ref) or ref
             if t == "perception" and ref in by_perc:
                 add(src, f"perception[{by_perc[ref]}]", "ev_p", f"第 {st['no']} 步（{st['stage']}）引用感知 {ref}：推理只能从看到的出发（MM4 / MM5）")
             elif t in ("raw", "knowledge"):
@@ -472,22 +496,26 @@ def _output_links(x, raw):
             if d.get("attr") in facts:
                 add(f"output.dropped_facts[{i}]", f"raw.sub_poi_knowledge.facts[{facts[d['attr']]}]", f"舍弃知识点「{d['attr']}」：{d.get('why')}")
     elif task == "REC":
-        prods = {str(p.get("product_id")): k for k, p in enumerate(raw.get("available_products") or [])}
+        from workbench.services.labeling import cot
+        prods = {cot.item_key(p): k for k, p in enumerate(raw.get("available_products") or [])}
         rec = o.get("recommend") or {}
-        if str(rec.get("product_id")) in prods:
-            k = prods[str(rec["product_id"])]
-            add("output.recommend", f"raw.available_products[{k}]", "唯一推荐品：必须在可售列表里且库存 > 0")
-            add("output.recommend.price", f"raw.available_products[{k}].ticket_price", "价格锚点必须与列表价一致")
-        for i, c in enumerate(o.get("product_checks") or []):
-            if str(c.get("product_id")) in prods:
-                add(f"output.product_checks[{i}]", f"raw.available_products[{prods[str(c['product_id'])]}]", f"遍历留痕：{c.get('verdict')}（{c.get('reason_code')}）")
-        for i, sc in enumerate(o.get("scores") or []):
-            if str(sc.get("product_id")) in prods:
-                add(f"output.scores[{i}]", f"raw.available_products[{prods[str(sc['product_id'])]}]", f"四维评分 {sc.get('total')}")
-        po = {str(p.get("product_id")): k for k, p in enumerate(raw.get("purchased_orders") or [])}
-        for i, c in enumerate(o.get("product_checks") or []):
-            if c.get("reason_code") == "重复消费" and str(c.get("product_id")) in po:
-                add(f"output.product_checks[{i}].reason_code", f"raw.purchased_orders[{po[str(c['product_id'])]}]", "已购产品不再推：重复消费一票否决")
+        if rec and cot.item_key(rec) in prods:
+            k = prods[cot.item_key(rec)]
+            add("output.recommend", f"raw.available_products[{k}]", "唯一推荐品：必须在可售列表里且库存 > 0，与第 2 步唯一的「推」一致")
+            add("output.recommend.price_anchor", f"raw.available_products[{k}].ticket_price", "价格锚点必须与列表价一致")
+        ru = o.get("runner_up") or {}
+        if ru and cot.item_key(ru) in prods:
+            add("output.runner_up", f"raw.available_products[{prods[cot.item_key(ru)]}]", "次优：只在未被否决的产品里选，分数 / 分差与第 4 步一致")
+        for s, st in enumerate((x.get("reasoning") or {}).get("steps") or []):
+            for i, it in enumerate(st.get("items") or []):
+                if it.get("target_id") in prods:
+                    add(f"reasoning.steps[{s}].items[{i}].target_id", f"raw.available_products[{prods[it['target_id']]}]",
+                        f"遍历留痕：{it.get('verdict')}" + (f"（{it['reason_code']}）" if it.get("reason_code") else ""))
+            c = st.get("calc") or {}
+            if c.get("target_id") in prods:
+                add(f"reasoning.steps[{s}].calc.target_id", f"raw.available_products[{prods[c['target_id']]}]", f"四维评分对象，总分 {c.get('result')}")
+                if rec:
+                    add("output.recommend.score", f"reasoning.steps[{s}].calc.result", "推荐分 = 第 4 步四维总分")
     elif task == "PRI":
         add("output.current_price", "raw.pricing_rules.cur_price", "当前价取 pricing_rules.cur_price")
         if o.get("suggest_price") is not None:

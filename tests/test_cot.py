@@ -1,0 +1,106 @@
+"""文旅 CoT 标注协议 v1.2（REC）：协议原例原样通过、渲染逐字一致；工作台的 REC 标准 JSON 转成协议标注样本后通过三层质检；故意改坏的能拦住。
+
+    python -m pytest -q tests
+"""
+import copy
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from workbench.services.labeling import cot, standard  # noqa: E402
+
+DIR = ROOT / "docs" / "样例" / "cot"
+ORIG = json.loads((DIR / "REC_000001_协议原例.json").read_text(encoding="utf-8"))
+STD = {x["sample_id"]: x for x in json.loads((ROOT / "docs" / "样例" / "标准JSON_七个数据集.json").read_text(encoding="utf-8"))}
+CORPUS = STD["recl_5a97da24f924f00a642e32fb0b5e3c4e_v1"]
+DEMO = STD["recl_demo_V90010101_P102_v1"]
+
+
+def errs(s):
+    return " | ".join(cot.check(s)[0])
+
+
+def test_protocol_example_passes_and_renders_identically():
+    assert cot.check(ORIG) == ([], [])
+    want = json.loads((DIR / "REC_000001_协议原例.inline.jsonl").read_text(encoding="utf-8"))
+    assert cot.render_train(ORIG, "inline") == want
+    field = cot.render_train(ORIG, "field")
+    assert field["messages"][1:] != want["messages"][1:] and field["messages"][2]["content"].startswith("{")
+    # field 模式没有标签：系统提示不能再要求 <think> / <answer>
+    assert "<think>" not in field["messages"][0]["content"] and "<answer>" not in field["messages"][0]["content"]
+    assert "<think>" in want["messages"][0]["content"]
+
+
+def test_standard_converts_to_protocol_sample():
+    a = cot.from_standard(CORPUS)
+    assert cot.check(a) == ([], [])
+    # 同一条客户语料：画像、库存与协议原例一致；产品说明只做格式清洗，不补标点、不改编号
+    assert a["input"]["user_profile"] == ORIG["input"]["user_profile"]
+    keep = ("product_id", "ticket_id", "product_name", "ticket_name", "ticket_price", "ticket_stock", "applicable_tourist_group_name", "desc_truncated")
+    assert [{k: p[k] for k in keep} for p in a["input"]["available_products"]] == [{k: p[k] for k in keep} for p in ORIG["input"]["available_products"]]
+    assert list(a["input"]) == list(ORIG["input"]) and a["input"]["purchased_products"] == []
+    assert "&nbsp;" not in json.dumps(a["input"], ensure_ascii=False) and "4、提供赛车服租赁" in a["input"]["available_products"][3]["product_desc"]
+    # 推理与原例同构：步骤、逐项判定、四维评分、答案（话术去掉了无依据的「趁秋天」）
+    for x, y in zip(a["reasoning_content"]["steps"], ORIG["reasoning_content"]["steps"]):
+        assert (x["key"], x["name"]) == (y["key"], y["name"])
+        assert [(i["target_id"], i["verdict"], i.get("reason_code")) for i in x["items"]] == [(i["target_id"], i["verdict"], i.get("reason_code")) for i in y["items"]]
+        assert x["calc"] == y["calc"]
+    assert {k: v for k, v in a["content"].items() if k != "pitch"} == {k: v for k, v in ORIG["content"].items() if k != "pitch"}
+    assert "秋天" not in a["content"]["pitch"]
+    assert a["meta"]["data_flags"] == ORIG["meta"]["data_flags"]
+    # 下标路径换成协议的筛选路径
+    assert a["reasoning_content"]["steps"][1]["items"][0]["evidence"][0]["ref"] == "available_products[ticket_id=1405830].applicable_tourist_group_name"
+
+
+def test_demo_without_ticket_ids():
+    """产品示例只有产品没有票：按 product_id 认产品；已购订单改名 purchased_products；缺失字段自动上报。"""
+    a = cot.from_standard(DEMO)
+    assert cot.check(a) == ([], [])
+    assert [i["target_id"] for i in a["reasoning_content"]["steps"][1]["items"]] == ["P101", "P102", "P103", "P104", "P105", "P106"]
+    assert a["input"]["purchased_products"][0]["order_id"] == "DD20261126000101"
+    assert a["reasoning_content"]["steps"][2]["evidence"] == [{"ref": "purchased_products[order_id=DD20261126000101].product_id", "value": "P101"}]
+    assert any(f["code"] == "字段缺失" and "travel_date" in f["note"] for f in a["meta"]["data_flags"])
+
+
+def test_broken_samples_are_caught():
+    base = cot.from_standard(DEMO)
+
+    def broken(f):
+        x = copy.deepcopy(base)
+        f(x, x["reasoning_content"]["steps"], x["content"])
+        return errs(x)
+    assert "与输入" in broken(lambda x, st, c: st[0]["evidence"][3].update(value="高"))  # 画像写错，值回查
+    assert "无法回查" in broken(lambda x, st, c: st[0]["evidence"].append({"ref": "user_profile.no_such", "value": 1}))
+    assert "步骤名" in broken(lambda x, st, c: st[3].update(name="综合评分")) or "应为 no=4" in broken(lambda x, st, c: st[3].update(name="综合评分"))
+    assert "未逐项覆盖" in broken(lambda x, st, c: st[1]["items"].pop(0))
+    assert "归因码" in broken(lambda x, st, c: st[1]["items"][2].pop("reason_code"))
+    assert "库存为 0 却未排除" in broken(lambda x, st, c: st[1]["items"][5].update(verdict="推"))
+    assert "总分应为" in broken(lambda x, st, c: st[3]["calc"].update(result=99))
+    assert "结构错误" in broken(lambda x, st, c: c.update(pitch="太短了，点击下单"))
+    assert "多余" in broken(lambda x, st, c: x.update(extra=1)) or "结构错误" in broken(lambda x, st, c: x.update(extra=1))
+    # 「最晚入园」「最怕」是事实 / 叙述，不算绝对化；「最低价」算
+    assert "绝对化" not in errs(base) and "绝对化" in broken(lambda x, st, c: c.update(pitch=c["pitch"].replace("最怕", "最低价也怕")))
+
+
+def test_only_approved_samples_render():
+    a = cot.from_standard(CORPUS)
+    b = copy.deepcopy(a)
+    b["meta"]["review_status"] = "submitted"
+    c = copy.deepcopy(a)
+    c["content"]["recommend"]["price_anchor"] = 20.0
+    got = cot.render_all([a, b, c], log=lambda *_: None)
+    assert [t["sample_id"] for t in got] == [a["sample_id"]]
+    assert cot.check_train(got[0]) == []
+
+
+def test_standard_sft_uses_protocol_rendering():
+    """七个数据集的微调导出里，REC 直接用协议渲染（inline / field）；其余任务同样是 【① 步骤名】 + <answer>。"""
+    t = standard.to_sft(CORPUS, "think")
+    assert t["messages"] == cot.render_train(cot.from_standard(CORPUS), "inline")["messages"]
+    assert standard.to_sft(CORPUS, "split")["messages"] == cot.render_train(cot.from_standard(CORPUS), "field")["messages"]
+    assert standard.answer_json(t["messages"][2]["content"]) == CORPUS["output"]
+    files = {m: [json.loads(x) for x in (DIR / f"REC_训练样本.{m}.jsonl").read_text(encoding="utf-8").splitlines()] for m in ("inline", "field")}
+    assert [x["sample_id"] for x in files["inline"]] == [CORPUS["sample_id"], DEMO["sample_id"]]
+    assert all(cot.check_train(x) == [] for xs in files.values() for x in xs)

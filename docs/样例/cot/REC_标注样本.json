@@ -1,0 +1,722 @@
+[
+  {
+    "sample_id": "recl_5a97da24f924f00a642e32fb0b5e3c4e_v1",
+    "task_type": "REC",
+    "protocol_version": "REC/1.2",
+    "input": {
+      "request_id": "5a97da24f924f00a642e32fb0b5e3c4e",
+      "request_time": "2026-11-01 13:06:45",
+      "trigger_event": "预定",
+      "trigger_product": null,
+      "travel_date": null,
+      "scenic": {
+        "scenic_id": "PFTSCA01001610",
+        "scenic_name": "坡峰岭风景区",
+        "scenic_province": "北京市",
+        "scenic_city": "北京市"
+      },
+      "user_profile": {
+        "visitor_id": "0064b982cc976146241c6d69d4126fdc",
+        "visitor_sex": "男",
+        "visitor_age": 44,
+        "visitor_age_group": "36-45",
+        "visitor_province": "北京市",
+        "visitor_city": "北京市",
+        "visitor_city_tier": "一线",
+        "visitor_group_code": "G05",
+        "visitor_group_name": "独自旅行",
+        "companion_desc": "1人",
+        "companion_adult_num": 1,
+        "companion_child_num": 0,
+        "companion_elder_num": 0,
+        "companion_child_age": [],
+        "price_sensitivity": "高",
+        "member_level": "V2",
+        "prefer_sales_channel": "OTA",
+        "prefer_pre_booking_habit": "提前1-3天",
+        "prefer_scenic_type_top3": [
+          "主题乐园",
+          "乐游山水"
+        ],
+        "interest_tags_top3": [
+          "主题游乐",
+          "亲子研学",
+          "山水风光"
+        ]
+      },
+      "available_products": [
+        {
+          "product_id": 218719,
+          "product_name": "坡峰岭景区门票",
+          "product_desc": "【开放时间】周一至周五：8:00～17:00；周六，日及法定节假日：7:30～17:30 每天最晚入园时间为16：30 【售票时间】8:00～16:30 【入园凭证】无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。【退改规则】未消费随时可退，下单后不支持改期 【其他说明】免票政策：残疾人持证者、离休人员持证者免票 优惠政策 老年人（60岁以上，包括60岁，凭老年证或身份证）、学生（凭学生证，不含成人教育）、现役军人（凭军人证）半价15元/人；儿童：1.2米以下儿童免票（随监护人参观）【温馨提示】禁止携带宠物入园",
+          "desc_truncated": false,
+          "ticket_id": 1405830,
+          "ticket_name": "团队成人票",
+          "ticket_price": 20.0,
+          "ticket_stock": 1500,
+          "applicable_tourist_group_name": "朋友结伴"
+        },
+        {
+          "product_id": 266357,
+          "product_name": "童话森林景区",
+          "product_desc": "【开放时间】8:30～17:30 【售票时间】8:30～17:30 【入园凭证】无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。【订购须知】1、身高80厘米以下儿童免票，身高80厘米以上人群，大小同价 2、同一订单内所有出行人须同时入园，不可分开出游，如不同时间 入园，请提供不同证件号分批下单。3、多人订单在验票时，任意一人验票成功后，订单内所有观众均视为已验票（已验票则无法申请退款），但其他人仍须出示证件进行二次验票。",
+          "desc_truncated": false,
+          "ticket_id": 988595,
+          "ticket_name": "团体票",
+          "ticket_price": 40.0,
+          "ticket_stock": 400,
+          "applicable_tourist_group_name": "朋友结伴"
+        },
+        {
+          "product_id": 289464,
+          "product_name": "坡峰岭红叶节",
+          "product_desc": "【开放时间】8:00～17:00 【售票时间】8:00～16:00 【购票须知】1、无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。2、同一订单内所有出行人须同时入园，不可分开出游，如不同时间 入园，请提供不同证件号分批下单。3、多人订单在验票时，任意一人验票成功后，订单内所有观众均视为已验票（已验票则无法申请退款），但其他人仍须出示证件进行二次验票。【退改规则】未消费随时可退，下单后不支持改期 【其他说明】1、免票政策：残疾人持证者、离休人员持证者、1.",
+          "desc_truncated": true,
+          "ticket_id": 1137004,
+          "ticket_name": "直通车成人票",
+          "ticket_price": 40.0,
+          "ticket_stock": 3200,
+          "applicable_tourist_group_name": "成人"
+        },
+        {
+          "product_id": 366389,
+          "product_name": "玩儿转幽岚山",
+          "product_desc": "票务说明：（特别说明：卡丁车体验票需与童话森林景区门票同天使用）1、套票包含：童话森林门票2张（限一大一小亲子使用），双座卡丁车 1节（7分钟）2、童话森林门票不含园区内自费项目，身高80厘米以下儿童免费；3、仅限双座卡丁车使用，驾驶时间7分钟/节，车型270CC，单圈赛道长度500米；4、此套票下单后一小时后方可使用，不分工作日、节假日，全时段均可使用；5、未使用可随时退，不支持部分退款；6、卡丁车俱乐部免费提供头盔、护颈、护肋等安全护具，免费提供储物柜；4、提供赛车服租赁，30元/次。7、卡丁车如因包场活动、天气等不可抗力因素影响使用，可免费改期；8、无需预约，如遇消费高峰时段您可能需要排队等候；",
+          "desc_truncated": false,
+          "ticket_id": 4257008,
+          "ticket_name": "红叶节双人门票",
+          "ticket_price": 78.0,
+          "ticket_stock": 2800,
+          "applicable_tourist_group_name": "情侣夫妻"
+        }
+      ],
+      "purchased_products": []
+    },
+    "reasoning_content": {
+      "cot_version": "1.0",
+      "template_id": "REC-5step-v1",
+      "steps": [
+        {
+          "no": 1,
+          "key": "profile",
+          "name": "分析用户画像",
+          "evidence": [
+            {
+              "ref": "user_profile.visitor_group_name",
+              "value": "独自旅行"
+            },
+            {
+              "ref": "user_profile.companion_adult_num",
+              "value": 1
+            },
+            {
+              "ref": "user_profile.companion_child_num",
+              "value": 0
+            },
+            {
+              "ref": "user_profile.companion_elder_num",
+              "value": 0
+            },
+            {
+              "ref": "user_profile.price_sensitivity",
+              "value": "高"
+            },
+            {
+              "ref": "user_profile.interest_tags_top3",
+              "value": [
+                "主题游乐",
+                "亲子研学",
+                "山水风光"
+              ]
+            },
+            {
+              "ref": "user_profile.prefer_scenic_type_top3",
+              "value": [
+                "主题乐园",
+                "乐游山水"
+              ]
+            },
+            {
+              "ref": "trigger_event",
+              "value": "预定"
+            }
+          ],
+          "items": [],
+          "calc": null,
+          "conclusion": "本次是一位 44 岁北京男性成人单独出行，对价格敏感。兴趣标签里的「亲子研学」与无儿童同行冲突，以本次同行结构为准。痛点：一个人出行，不想为团队票、亲子套票多付钱，希望花费可控地看一次山水。"
+        },
+        {
+          "no": 2,
+          "key": "traverse",
+          "name": "遍历可用库存",
+          "evidence": [],
+          "items": [
+            {
+              "target_id": "1405830",
+              "target_name": "坡峰岭景区门票·团队成人票",
+              "facts": "¥20 / 余1500",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「朋友结伴」，本次独自旅行",
+              "evidence": [
+                {
+                  "ref": "available_products[ticket_id=1405830].applicable_tourist_group_name",
+                  "value": "朋友结伴"
+                }
+              ]
+            },
+            {
+              "target_id": "988595",
+              "target_name": "童话森林景区·团体票",
+              "facts": "¥40 / 余400",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「朋友结伴」，本次独自旅行",
+              "evidence": [
+                {
+                  "ref": "available_products[ticket_id=988595].applicable_tourist_group_name",
+                  "value": "朋友结伴"
+                }
+              ]
+            },
+            {
+              "target_id": "1137004",
+              "target_name": "坡峰岭红叶节·直通车成人票",
+              "facts": "¥40 / 余3200",
+              "verdict": "推",
+              "reason": "适配客群「成人」与 1 名成人一致；红叶节命中「山水风光」「乐游山水」；说明在免票政策处截断，截断部分不做推断",
+              "evidence": [
+                {
+                  "ref": "available_products[ticket_id=1137004].applicable_tourist_group_name",
+                  "value": "成人"
+                },
+                {
+                  "ref": "available_products[ticket_id=1137004].ticket_stock",
+                  "value": 3200
+                }
+              ]
+            },
+            {
+              "target_id": "4257008",
+              "target_name": "玩儿转幽岚山·红叶节双人门票",
+              "facts": "¥78 / 余2800",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「情侣夫妻」；另外说明写的是童话森林亲子门票 2 张 + 卡丁车，与票名矛盾，已上报数据侧",
+              "evidence": [
+                {
+                  "ref": "available_products[ticket_id=4257008].applicable_tourist_group_name",
+                  "value": "情侣夫妻"
+                },
+                {
+                  "ref": "available_products[ticket_id=4257008].ticket_name",
+                  "value": "红叶节双人门票"
+                }
+              ]
+            }
+          ],
+          "calc": null,
+          "conclusion": "4 个产品逐个判定完毕，1 个推、3 个不推。"
+        },
+        {
+          "no": 3,
+          "key": "exclusion",
+          "name": "排除项归因",
+          "evidence": [],
+          "items": [],
+          "calc": null,
+          "conclusion": "客群不符：1405830、988595、4257008。重复消费：无（没有已购订单）。售罄：无。数据矛盾上报：4257008。"
+        },
+        {
+          "no": 4,
+          "key": "score",
+          "name": "确定推荐项（四维评分）",
+          "evidence": [],
+          "items": [],
+          "calc": {
+            "target_id": "1137004",
+            "terms": [
+              {
+                "name": "客群",
+                "weight": 40,
+                "coef": 1.0,
+                "value": 40.0,
+                "basis": "适配客群「成人」与同行结构完全一致"
+              },
+              {
+                "name": "痛点",
+                "weight": 30,
+                "coef": 1.0,
+                "value": 30.0,
+                "basis": "同时命中「花费可控看山水」与兴趣标签「山水风光」"
+              },
+              {
+                "name": "库存",
+                "weight": 15,
+                "coef": 1.0,
+                "value": 15.0,
+                "basis": "余3200，≥500"
+              },
+              {
+                "name": "价格",
+                "weight": 15,
+                "coef": 0.7,
+                "value": 10.5,
+                "basis": "价格敏感度高；¥40 不是在售最低价 ¥20，但不高于中位价 ¥40"
+              }
+            ],
+            "result": 95.5,
+            "compare": {
+              "runner_up_id": null,
+              "runner_up_score": null,
+              "gap": null,
+              "status": "无次优"
+            }
+          },
+          "conclusion": "推荐 1137004，95.5 分。其余 3 个均被一票否决，无次优。"
+        },
+        {
+          "no": 5,
+          "key": "pitch_plan",
+          "name": "构思话术",
+          "evidence": [
+            {
+              "ref": "available_products[ticket_id=1137004].ticket_price",
+              "value": 40.0
+            }
+          ],
+          "items": [],
+          "calc": null,
+          "conclusion": "价格锚点取列表价 40 元；权益只用说明原文：凭购票二维码及身份证扫码入园、开放时间 8:00～17:00、售票至 16:00、未消费随时可退、下单后不支持改期。痛点落在「一个人不用凑团」和「花费可控看山水」。说明没写「直通车」包含什么，话术不解释。结尾一句行动召唤。"
+        }
+      ]
+    },
+    "content": {
+      "decision": "推荐",
+      "recommend": {
+        "product_id": 289464,
+        "ticket_id": 1137004,
+        "product_name": "坡峰岭红叶节",
+        "ticket_name": "直通车成人票",
+        "price_anchor": 40.0,
+        "score": 95.5
+      },
+      "runner_up": null,
+      "pitch": "一个人想看看山水，坡峰岭红叶节很合适，不用凑团也能玩。红叶节直通车成人票40元一张，凭购票二维码和身份证扫码入园，开放时间8:00～17:00，16:00停止售票。未消费随时可退，但下单后不支持改期，建议定好日期再下单。现在就把红叶节加入行程吧。"
+    },
+    "meta": {
+      "annotator_id": "样例",
+      "reviewer_id": "样例",
+      "review_status": "approved",
+      "data_flags": [
+        {
+          "code": "数据矛盾",
+          "target_id": "4257008",
+          "note": "产品名、票名、适配客群与说明（童话森林亲子票+卡丁车）互相矛盾"
+        },
+        {
+          "code": "说明截断",
+          "target_id": "1137004",
+          "note": "免票政策在「1.」处截断"
+        },
+        {
+          "code": "字段缺失",
+          "target_id": null,
+          "note": "purchased_products 原始数据未提供，暂填空数组"
+        },
+        {
+          "code": "字段缺失",
+          "target_id": null,
+          "note": "travel_date 未提供"
+        }
+      ],
+      "annotated_at": "2026-12-03 10:00:00"
+    }
+  },
+  {
+    "sample_id": "recl_demo_V90010101_P102_v1",
+    "task_type": "REC",
+    "protocol_version": "REC/1.2",
+    "input": {
+      "request_id": "rec_demo_V90010101",
+      "request_time": null,
+      "trigger_event": "已购",
+      "trigger_product": null,
+      "travel_date": null,
+      "scenic": {
+        "scenic_id": "PFTSCB01001668",
+        "scenic_name": "故宫博物院",
+        "scenic_province": "北京市",
+        "scenic_city": "北京市"
+      },
+      "user_profile": {
+        "visitor_id": "V90010101",
+        "visitor_sex": "女",
+        "visitor_age": 33,
+        "visitor_age_group": "31-40",
+        "visitor_province": "广东省",
+        "visitor_city": "深圳市",
+        "visitor_city_tier": "一线",
+        "visitor_group_code": "G01",
+        "visitor_group_name": "亲子家庭",
+        "companion_desc": "2大1小",
+        "companion_adult_num": 2,
+        "companion_child_num": 1,
+        "companion_elder_num": 0,
+        "companion_child_age": [
+          7
+        ],
+        "price_sensitivity": "低",
+        "member_level": "V3",
+        "prefer_sales_channel": "小程序",
+        "prefer_pre_booking_habit": "提前1-3天",
+        "prefer_scenic_type_top3": [
+          "人文景观",
+          "博物馆",
+          "自然风光"
+        ],
+        "interest_tags_top3": [
+          "亲子研学",
+          "手工体验"
+        ],
+        "income_level": "高",
+        "customer_value_tier": "高价值"
+      },
+      "available_products": [
+        {
+          "product_id": "P101",
+          "product_name": "故宫博物院成人大门票",
+          "product_desc": "仅含基础入园",
+          "desc_truncated": false,
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 60,
+          "ticket_stock": 4200,
+          "applicable_tourist_group_name": "全客群",
+          "fee_include": "首道门票"
+        },
+        {
+          "product_id": "P102",
+          "product_name": "亲子研学套票（含手工体验+儿童讲解）",
+          "product_desc": "专为6-12岁儿童设计，含2小时导师带领的手工制作",
+          "desc_truncated": false,
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 150,
+          "ticket_stock": 86,
+          "applicable_tourist_group_name": "亲子家庭",
+          "fee_include": "门票+儿童讲解+手工材料"
+        },
+        {
+          "product_id": "P103",
+          "product_name": "全景深度游联票",
+          "product_desc": "含所有展馆，无讲解",
+          "desc_truncated": false,
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 100,
+          "ticket_stock": 3100,
+          "applicable_tourist_group_name": "成人",
+          "fee_include": "全馆通票"
+        },
+        {
+          "product_id": "P104",
+          "product_name": "夕阳红长者优惠票",
+          "product_desc": "限60岁以上，需持身份证",
+          "desc_truncated": false,
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 30,
+          "ticket_stock": 900,
+          "applicable_tourist_group_name": "银发游",
+          "fee_include": "首道门票"
+        },
+        {
+          "product_id": "P105",
+          "product_name": "夜场灯光秀专场票",
+          "product_desc": "19:30入场，含灯光秀观演位",
+          "desc_truncated": false,
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 180,
+          "ticket_stock": 12,
+          "applicable_tourist_group_name": "情侣/朋友",
+          "fee_include": "夜场入场+观演"
+        },
+        {
+          "product_id": "P106",
+          "product_name": "电子讲解器租赁",
+          "product_desc": "押金100元，需归还",
+          "desc_truncated": false,
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 20,
+          "ticket_stock": 0,
+          "applicable_tourist_group_name": "全客群",
+          "fee_include": "讲解器1台"
+        }
+      ],
+      "purchased_products": [
+        {
+          "order_id": "DD20261126000101",
+          "product_id": "P101",
+          "ticket_id": null,
+          "product_name": "故宫博物院成人大门票",
+          "ticket_name": null,
+          "ticket_qty": 2,
+          "paid_amount": 120,
+          "visit_date": "2026-12-05",
+          "order_status": "已支付"
+        }
+      ]
+    },
+    "reasoning_content": {
+      "cot_version": "1.0",
+      "template_id": "REC-5step-v1",
+      "steps": [
+        {
+          "no": 1,
+          "key": "profile",
+          "name": "分析用户画像",
+          "evidence": [
+            {
+              "ref": "user_profile.visitor_group_name",
+              "value": "亲子家庭"
+            },
+            {
+              "ref": "user_profile.companion_desc",
+              "value": "2大1小"
+            },
+            {
+              "ref": "user_profile.companion_child_age",
+              "value": [
+                7
+              ]
+            },
+            {
+              "ref": "user_profile.price_sensitivity",
+              "value": "低"
+            },
+            {
+              "ref": "user_profile.interest_tags_top3",
+              "value": [
+                "亲子研学",
+                "手工体验"
+              ]
+            },
+            {
+              "ref": "trigger_event",
+              "value": "已购"
+            }
+          ],
+          "items": [],
+          "calc": null,
+          "conclusion": "深圳 33 岁妈妈带 7 岁孩子（2 大 1 小），兴趣亲子研学 + 手工体验，价格敏感度低。痛点不是钱，而是古建看不懂、家长自己讲太累、孩子逛半小时就想走。"
+        },
+        {
+          "no": 2,
+          "key": "traverse",
+          "name": "遍历可用库存",
+          "evidence": [],
+          "items": [
+            {
+              "target_id": "P101",
+              "target_name": "故宫博物院成人大门票",
+              "facts": "¥60 / 余4200",
+              "verdict": "不推",
+              "reason_code": "重复消费",
+              "reason": "已购订单里已有 P101（2 张）",
+              "evidence": [
+                {
+                  "ref": "purchased_products[order_id=DD20261126000101].product_id",
+                  "value": "P101"
+                }
+              ]
+            },
+            {
+              "target_id": "P102",
+              "target_name": "亲子研学套票（含手工体验+儿童讲解）",
+              "facts": "¥150 / 余86",
+              "verdict": "推",
+              "reason": "适配客群「亲子家庭」与 2 大 1 小一致；说明限 6-12 岁，7 岁命中；费用含儿童讲解 + 手工材料，命中「亲子研学」「手工体验」",
+              "evidence": [
+                {
+                  "ref": "available_products[product_id=P102].applicable_tourist_group_name",
+                  "value": "亲子家庭"
+                },
+                {
+                  "ref": "available_products[product_id=P102].fee_include",
+                  "value": "门票+儿童讲解+手工材料"
+                }
+              ]
+            },
+            {
+              "target_id": "P103",
+              "target_name": "全景深度游联票",
+              "facts": "¥100 / 余3100",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「成人」，本次带 7 岁孩子；说明写明无讲解",
+              "evidence": [
+                {
+                  "ref": "available_products[product_id=P103].applicable_tourist_group_name",
+                  "value": "成人"
+                }
+              ]
+            },
+            {
+              "target_id": "P104",
+              "target_name": "夕阳红长者优惠票",
+              "facts": "¥30 / 余900",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「银发游」，同行无长者",
+              "evidence": [
+                {
+                  "ref": "available_products[product_id=P104].applicable_tourist_group_name",
+                  "value": "银发游"
+                }
+              ]
+            },
+            {
+              "target_id": "P105",
+              "target_name": "夜场灯光秀专场票",
+              "facts": "¥180 / 余12",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「情侣/朋友」，本次亲子家庭",
+              "evidence": [
+                {
+                  "ref": "available_products[product_id=P105].applicable_tourist_group_name",
+                  "value": "情侣/朋友"
+                }
+              ]
+            },
+            {
+              "target_id": "P106",
+              "target_name": "电子讲解器租赁",
+              "facts": "¥20 / 余0",
+              "verdict": "不推",
+              "reason_code": "售罄",
+              "reason": "库存为 0",
+              "evidence": [
+                {
+                  "ref": "available_products[product_id=P106].ticket_stock",
+                  "value": 0
+                }
+              ]
+            }
+          ],
+          "calc": null,
+          "conclusion": "6 个产品逐个判定完毕，1 个推、5 个不推。"
+        },
+        {
+          "no": 3,
+          "key": "exclusion",
+          "name": "排除项归因",
+          "evidence": [
+            {
+              "ref": "purchased_products[order_id=DD20261126000101].product_id",
+              "value": "P101"
+            }
+          ],
+          "items": [],
+          "calc": null,
+          "conclusion": "重复消费：P101。客群不符：P103、P104、P105。售罄：P106。"
+        },
+        {
+          "no": 4,
+          "key": "score",
+          "name": "确定推荐项（四维评分）",
+          "evidence": [],
+          "items": [],
+          "calc": {
+            "target_id": "P102",
+            "terms": [
+              {
+                "name": "客群",
+                "weight": 40,
+                "coef": 1.0,
+                "value": 40.0,
+                "basis": "适配客群「亲子家庭」与同行结构完全一致"
+              },
+              {
+                "name": "痛点",
+                "weight": 30,
+                "coef": 1.0,
+                "value": 30.0,
+                "basis": "同时命中「孩子看不懂、家长讲解累」与兴趣标签「亲子研学」「手工体验」"
+              },
+              {
+                "name": "库存",
+                "weight": 15,
+                "coef": 0.7,
+                "value": 10.5,
+                "basis": "余86，1~99"
+              },
+              {
+                "name": "价格",
+                "weight": 15,
+                "coef": 1.0,
+                "value": 15.0,
+                "basis": "价格敏感度低"
+              }
+            ],
+            "result": 95.5,
+            "compare": {
+              "runner_up_id": null,
+              "runner_up_score": null,
+              "gap": null,
+              "status": "无次优"
+            }
+          },
+          "conclusion": "推荐 P102，95.5 分。其余 5 个均被一票否决，无次优（产品示例把已否决的 P103 按客群 0.6 记 69 分作次优；协议暂定次优不含已否决产品，待客户确认）。"
+        },
+        {
+          "no": 5,
+          "key": "pitch_plan",
+          "name": "构思话术",
+          "evidence": [
+            {
+              "ref": "available_products[product_id=P102].ticket_price",
+              "value": 150
+            },
+            {
+              "ref": "available_products[product_id=P102].fee_include",
+              "value": "门票+儿童讲解+手工材料"
+            }
+          ],
+          "items": [],
+          "calc": null,
+          "conclusion": "价格锚点取列表价 150 元；权益只用说明（2 小时导师带领的手工制作）与费用包含（门票 + 儿童讲解 + 手工材料）；痛点点孩子觉得枯燥、家长讲解累；结尾一句行动召唤。"
+        }
+      ]
+    },
+    "content": {
+      "decision": "推荐",
+      "recommend": {
+        "product_id": "P102",
+        "ticket_id": null,
+        "product_name": "亲子研学套票（含手工体验+儿童讲解）",
+        "ticket_name": null,
+        "price_anchor": 150,
+        "score": 95.5
+      },
+      "runner_up": null,
+      "pitch": "带 7 岁孩子逛故宫，最怕他看两眼就喊无聊，家长还得硬着头皮当讲解员。亲子研学套票含门票、专属儿童讲解和 2 小时导师带做的手工，把历史变成能动手的体验，孩子坐得住，家长也能歇口气。加购价 150 元，点击加入行程，让这趟故宫变成孩子的研学课。"
+    },
+    "meta": {
+      "annotator_id": "样例",
+      "reviewer_id": "样例",
+      "review_status": "approved",
+      "data_flags": [
+        {
+          "code": "字段缺失",
+          "target_id": null,
+          "note": "travel_date 未提供"
+        }
+      ],
+      "annotated_at": "2026-12-03 10:00:00"
+    }
+  }
+]

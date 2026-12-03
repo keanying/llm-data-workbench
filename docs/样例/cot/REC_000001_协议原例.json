@@ -1,0 +1,339 @@
+{
+  "sample_id": "REC_000001",
+  "task_type": "REC",
+  "protocol_version": "REC/1.2",
+  "input": {
+    "request_id": "5a97da24f924f00a642e32fb0b5e3c4e",
+    "request_time": "2026-11-01 13:06:45",
+    "trigger_event": "预定",
+    "trigger_product": null,
+    "travel_date": null,
+    "scenic": {
+      "scenic_id": "PFTSCA01001610",
+      "scenic_name": "坡峰岭风景区",
+      "scenic_province": "北京市",
+      "scenic_city": "北京市"
+    },
+    "user_profile": {
+      "visitor_id": "0064b982cc976146241c6d69d4126fdc",
+      "visitor_sex": "男",
+      "visitor_age": 44,
+      "visitor_age_group": "36-45",
+      "visitor_province": "北京市",
+      "visitor_city": "北京市",
+      "visitor_city_tier": "一线",
+      "visitor_group_code": "G05",
+      "visitor_group_name": "独自旅行",
+      "companion_desc": "1人",
+      "companion_adult_num": 1,
+      "companion_child_num": 0,
+      "companion_elder_num": 0,
+      "companion_child_age": [],
+      "price_sensitivity": "高",
+      "member_level": "V2",
+      "prefer_sales_channel": "OTA",
+      "prefer_pre_booking_habit": "提前1-3天",
+      "prefer_scenic_type_top3": [
+        "主题乐园",
+        "乐游山水"
+      ],
+      "interest_tags_top3": [
+        "主题游乐",
+        "亲子研学",
+        "山水风光"
+      ]
+    },
+    "available_products": [
+      {
+        "product_id": 218719,
+        "product_name": "坡峰岭景区门票",
+        "product_desc": "【开放时间】周一至周五：8:00～17:00；周六，日及法定节假日：7:30～17:30，每天最晚入园时间为16:30 【售票时间】8:00～16:30 【入园凭证】无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。【退改规则】未消费随时可退，下单后不支持改期 【其他说明】免票政策：残疾人持证者、离休人员持证者免票；优惠政策：老年人（60岁以上，包括60岁，凭老年证或身份证）、学生（凭学生证，不含成人教育）、现役军人（凭军人证）半价15元/人；儿童：1.2米以下儿童免票（随监护人参观）【温馨提示】禁止携带宠物入园",
+        "desc_truncated": false,
+        "ticket_id": 1405830,
+        "ticket_name": "团队成人票",
+        "ticket_price": 20.0,
+        "ticket_stock": 1500,
+        "applicable_tourist_group_name": "朋友结伴"
+      },
+      {
+        "product_id": 266357,
+        "product_name": "童话森林景区",
+        "product_desc": "【开放时间】8:30～17:30 【售票时间】8:30～17:30 【入园凭证】无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。【订购须知】1、身高80厘米以下儿童免票，身高80厘米以上人群，大小同价 2、同一订单内所有出行人须同时入园，不可分开出游，如不同时间入园，请提供不同证件号分批下单。3、多人订单在验票时，任意一人验票成功后，订单内所有观众均视为已验票（已验票则无法申请退款），但其他人仍须出示证件进行二次验票。",
+        "desc_truncated": false,
+        "ticket_id": 988595,
+        "ticket_name": "团体票",
+        "ticket_price": 40.0,
+        "ticket_stock": 400,
+        "applicable_tourist_group_name": "朋友结伴"
+      },
+      {
+        "product_id": 289464,
+        "product_name": "坡峰岭红叶节",
+        "product_desc": "【开放时间】8:00～17:00 【售票时间】8:00～16:00 【购票须知】1、无需换票，凭购票二维码及本人身份证（外籍游客持护照），扫码入园。2、同一订单内所有出行人须同时入园，不可分开出游，如不同时间入园，请提供不同证件号分批下单。3、多人订单在验票时，任意一人验票成功后，订单内所有观众均视为已验票（已验票则无法申请退款），但其他人仍须出示证件进行二次验票。【退改规则】未消费随时可退，下单后不支持改期 【其他说明】1、免票政策：残疾人持证者、离休人员持证者、1.",
+        "desc_truncated": true,
+        "ticket_id": 1137004,
+        "ticket_name": "直通车成人票",
+        "ticket_price": 40.0,
+        "ticket_stock": 3200,
+        "applicable_tourist_group_name": "成人"
+      },
+      {
+        "product_id": 366389,
+        "product_name": "玩儿转幽岚山",
+        "product_desc": "票务说明：（特别说明：卡丁车体验票需与童话森林景区门票同天使用）1、套票包含：童话森林门票2张（限一大一小亲子使用），双座卡丁车1节（7分钟）2、童话森林门票不含园区内自费项目，身高80厘米以下儿童免费；3、仅限双座卡丁车使用，驾驶时间7分钟/节，车型270CC，单圈赛道长度500米；4、此套票下单后一小时后方可使用，不分工作日、节假日，全时段均可使用；5、未使用可随时退，不支持部分退款；6、卡丁车俱乐部免费提供头盔、护颈、护肋等安全护具，免费提供储物柜；7、提供赛车服租赁，30元/次。8、卡丁车如因包场活动、天气等不可抗力因素影响使用，可免费改期；9、无需预约，如遇消费高峰时段您可能需要排队等候；",
+        "desc_truncated": false,
+        "ticket_id": 4257008,
+        "ticket_name": "红叶节双人门票",
+        "ticket_price": 78.0,
+        "ticket_stock": 2800,
+        "applicable_tourist_group_name": "情侣夫妻"
+      }
+    ],
+    "purchased_products": []
+  },
+  "reasoning_content": {
+    "cot_version": "1.0",
+    "template_id": "REC-5step-v1",
+    "steps": [
+      {
+        "no": 1,
+        "key": "profile",
+        "name": "分析用户画像",
+        "evidence": [
+          {
+            "ref": "user_profile.visitor_group_name",
+            "value": "独自旅行"
+          },
+          {
+            "ref": "user_profile.companion_adult_num",
+            "value": 1
+          },
+          {
+            "ref": "user_profile.companion_child_num",
+            "value": 0
+          },
+          {
+            "ref": "user_profile.companion_elder_num",
+            "value": 0
+          },
+          {
+            "ref": "user_profile.price_sensitivity",
+            "value": "高"
+          },
+          {
+            "ref": "user_profile.interest_tags_top3",
+            "value": [
+              "主题游乐",
+              "亲子研学",
+              "山水风光"
+            ]
+          },
+          {
+            "ref": "user_profile.prefer_scenic_type_top3",
+            "value": [
+              "主题乐园",
+              "乐游山水"
+            ]
+          },
+          {
+            "ref": "trigger_event",
+            "value": "预定"
+          }
+        ],
+        "items": [],
+        "calc": null,
+        "conclusion": "本次是一位 44 岁北京男性成人单独出行，对价格敏感。兴趣标签里的「亲子研学」与无儿童同行冲突，以本次同行结构为准。痛点：一个人出行，不想为团队票、亲子套票多付钱，希望花费可控地看一次山水。"
+      },
+      {
+        "no": 2,
+        "key": "traverse",
+        "name": "遍历可用库存",
+        "evidence": [],
+        "calc": null,
+        "items": [
+          {
+            "target_id": "1405830",
+            "target_name": "坡峰岭景区门票·团队成人票",
+            "facts": "¥20 / 余1500",
+            "verdict": "不推",
+            "reason_code": "客群不符",
+            "reason": "适配客群「朋友结伴」，本次独自旅行",
+            "evidence": [
+              {
+                "ref": "available_products[ticket_id=1405830].applicable_tourist_group_name",
+                "value": "朋友结伴"
+              }
+            ]
+          },
+          {
+            "target_id": "988595",
+            "target_name": "童话森林景区·团体票",
+            "facts": "¥40 / 余400",
+            "verdict": "不推",
+            "reason_code": "客群不符",
+            "reason": "适配客群「朋友结伴」，本次独自旅行",
+            "evidence": [
+              {
+                "ref": "available_products[ticket_id=988595].applicable_tourist_group_name",
+                "value": "朋友结伴"
+              }
+            ]
+          },
+          {
+            "target_id": "1137004",
+            "target_name": "坡峰岭红叶节·直通车成人票",
+            "facts": "¥40 / 余3200",
+            "verdict": "推",
+            "reason": "适配客群「成人」与 1 名成人一致；红叶节命中「山水风光」「乐游山水」；说明在免票政策处截断，截断部分不做推断",
+            "evidence": [
+              {
+                "ref": "available_products[ticket_id=1137004].applicable_tourist_group_name",
+                "value": "成人"
+              },
+              {
+                "ref": "available_products[ticket_id=1137004].ticket_stock",
+                "value": 3200
+              }
+            ]
+          },
+          {
+            "target_id": "4257008",
+            "target_name": "玩儿转幽岚山·红叶节双人门票",
+            "facts": "¥78 / 余2800",
+            "verdict": "不推",
+            "reason_code": "客群不符",
+            "reason": "适配客群「情侣夫妻」；另外说明写的是童话森林亲子门票 2 张 + 卡丁车，与票名矛盾，已上报数据侧",
+            "evidence": [
+              {
+                "ref": "available_products[ticket_id=4257008].applicable_tourist_group_name",
+                "value": "情侣夫妻"
+              },
+              {
+                "ref": "available_products[ticket_id=4257008].ticket_name",
+                "value": "红叶节双人门票"
+              }
+            ]
+          }
+        ],
+        "conclusion": "4 个产品逐个判定完毕，1 个推、3 个不推。"
+      },
+      {
+        "no": 3,
+        "key": "exclusion",
+        "name": "排除项归因",
+        "evidence": [
+          {
+            "ref": "purchased_products",
+            "value": []
+          }
+        ],
+        "items": [],
+        "calc": null,
+        "conclusion": "客群不符：1405830、988595、4257008。重复消费：无。售罄：无。数据矛盾上报：4257008。"
+      },
+      {
+        "no": 4,
+        "key": "score",
+        "name": "确定推荐项（四维评分）",
+        "evidence": [],
+        "items": [],
+        "calc": {
+          "target_id": "1137004",
+          "terms": [
+            {
+              "name": "客群",
+              "weight": 40,
+              "coef": 1.0,
+              "value": 40,
+              "basis": "适配客群「成人」与同行结构完全一致"
+            },
+            {
+              "name": "痛点",
+              "weight": 30,
+              "coef": 1.0,
+              "value": 30,
+              "basis": "同时命中「花费可控看山水」与兴趣标签「山水风光」"
+            },
+            {
+              "name": "库存",
+              "weight": 15,
+              "coef": 1.0,
+              "value": 15,
+              "basis": "余3200，≥500"
+            },
+            {
+              "name": "价格",
+              "weight": 15,
+              "coef": 0.7,
+              "value": 10.5,
+              "basis": "价格敏感度高；¥40 不是在售最低价 ¥20，但不高于中位价 ¥40"
+            }
+          ],
+          "result": 95.5,
+          "compare": {
+            "runner_up_id": null,
+            "runner_up_score": null,
+            "gap": null,
+            "status": "无次优"
+          }
+        },
+        "conclusion": "推荐 1137004，95.5 分。其余 3 个均被一票否决，无次优。"
+      },
+      {
+        "no": 5,
+        "key": "pitch_plan",
+        "name": "构思话术",
+        "evidence": [
+          {
+            "ref": "available_products[ticket_id=1137004].ticket_price",
+            "value": 40.0
+          }
+        ],
+        "items": [],
+        "calc": null,
+        "conclusion": "价格锚点取列表价 40 元；权益只用说明原文：凭购票二维码及身份证扫码入园、开放时间 8:00～17:00、售票至 16:00、未消费随时可退、下单后不支持改期。痛点落在「一个人不用凑团」和「花费可控看山水」。说明没写「直通车」包含什么，话术不解释。结尾一句行动召唤。"
+      }
+    ]
+  },
+  "content": {
+    "decision": "推荐",
+    "recommend": {
+      "product_id": 289464,
+      "ticket_id": 1137004,
+      "product_name": "坡峰岭红叶节",
+      "ticket_name": "直通车成人票",
+      "price_anchor": 40.0,
+      "score": 95.5
+    },
+    "runner_up": null,
+    "pitch": "一个人想趁秋天看看山水，坡峰岭红叶节很合适，不用凑团也能玩。红叶节直通车成人票40元一张，凭购票二维码和身份证扫码入园，开放时间8:00～17:00，16:00停止售票。未消费随时可退，但下单后不支持改期，建议定好日期再下单。现在就把红叶节加入行程吧。"
+  },
+  "meta": {
+    "annotator_id": "A001",
+    "reviewer_id": "R001",
+    "review_status": "approved",
+    "annotated_at": "2026-12-03T08:00:00+08:00",
+    "data_flags": [
+      {
+        "code": "数据矛盾",
+        "target_id": "4257008",
+        "note": "产品名、票名、适配客群与说明（童话森林亲子票+卡丁车）互相矛盾"
+      },
+      {
+        "code": "说明截断",
+        "target_id": "1137004",
+        "note": "免票政策在「1.」处截断"
+      },
+      {
+        "code": "字段缺失",
+        "target_id": null,
+        "note": "purchased_products 原始数据未提供，暂填空数组"
+      },
+      {
+        "code": "字段缺失",
+        "target_id": null,
+        "note": "travel_date 未提供"
+      }
+    ]
+  }
+}

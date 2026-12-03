@@ -48,9 +48,8 @@ STAGE_HINT = {
     "REC": ["分析用户画像", "遍历可用库存", "排除项归因（一票否决）", "四维评分定唯一推荐", "构思话术"],
     "PRI": ["读取外部时空特征", "评估预订与预测客流（一致性校验）", "决策树命中即停", "套用公式：取整、夹紧、限幅", "合规自检 C1~C4，给出建议"],
 }
-REC_VETO = {"重复消费", "客群不符", "售罄", "年龄不符"}
-REC_PITCH = (80, 150)
-ABSOLUTE_RE = re.compile(r"最便宜|最低价|全网最|第一|史上|仅剩|最后\d*张|马上售罄|错过再等")
+# REC 按《文旅 CoT 标注协议 v1.2》（docs/CoT标注协议v1.2.md）：校验、渲染都走 labeling/cot.py，这里不另写一套规则
+COT_TASKS = {"REC"}
 
 MEDIA_TYPES = ["image", "video", "audio", "card"]
 MODALITY_ORDER = MEDIA_TYPES + ["text"]
@@ -78,11 +77,12 @@ SFT_SYSTEM_HEAD = (
     "你是文旅多模态数据标注助手。输入是一条原始记录（JSON，字段保持业务系统原样）和其中的媒体（[img1]、[aud1]、[card1] 等）。先感知、再推理：\n"
     "1. 感知：逐个媒体写客观观察，编号 p1、p2…；图片写 bbox [x1,y1,x2,y2]（按宽高归一化到 0~1000），转写 / 卡片写字符区间并原样引用；"
     "只写看到 / 听到的，不认名字、不下结论；看不清、听不清如实写。\n"
-    "2. 推理：按「观察 → 提取 → 对照 → 排除 → 结论」五步，每步注明依据（感知编号、原始记录字段路径、知识条目、规则）；"
+    "2. 推理：按本任务的五步（【① 步骤名】…【⑤ 步骤名】，对应 观察 → 提取 → 对照 → 排除 → 结论）逐步写，每步先写依据（感知编号、原始记录字段路径=原文、知识条目、规则），"
+    "候选对象逐个表态，有计算的写出算式；"
     "不使用输入以外的知识，不做无依据断言，信息不足时如实说明。\n")
 SFT_SYSTEM_TAIL = {
-    "think": "先在 <think></think> 里写【感知】和【推理】，再输出标注结果 JSON。",
-    "split": "思考过程写【感知】和【推理】；最终回答只输出标注结果 JSON。",
+    "think": "先在 <think></think> 里写【感知】和五步推理，再在 <answer></answer> 里输出标注结果 JSON。",
+    "split": "思考过程写【感知】和五步推理；最终回答只输出标注结果 JSON。",
     "json": "只输出一个 JSON 对象，包含 perception、reasoning、output 三部分。",
 }
 SFT_SYSTEM_TASK = {
@@ -91,7 +91,7 @@ SFT_SYSTEM_TASK = {
     "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；判错的点按严重度（高 / 中 / 低）记，评分按口径：5 无问题、4 只有低级、3 有中级、2 有 1 处高级、1 有 ≥2 处高级或违规；评语固定三段。",
     "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；实体按通用实体标签表（8 大类 / 29 子类）归一，一个实体的一个评价点一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
     "NAR": "任务：个性化讲解。风格由画像推出（出游客群优先），只用知识库里的内容，宁可讲得薄、不可讲得假；不超过字数上限。",
-    "REC": "任务：票务组合推荐。先读画像，再逐个遍历可售产品：重复消费、客群不符、库存为 0、年龄不符一票否决，其余按客群 40 + 痛点 30 + 库存 15 + 价格 15 打分，只推 1 个；全部不合适就不推。话术 80~150 字，价格与列表一致，权益只取产品描述，不用绝对化用语、不虚构稀缺，结尾一句行动召唤。",
+    "REC": "任务：票务组合推荐（按 CoT 协议 v1.2，导出时用协议模板的系统提示）。先读画像，再逐个遍历可售产品：重复消费、已含权益、客群不符、售罄、年龄不符一票否决，其余按客群 40 + 痛点 30 + 库存 15 + 价格 15 打分，只推 1 个，写出次优与分差；全部不合适就不推。话术 80~150 字，价格与列表一致，权益只取产品说明，不用绝对化用语、不虚构稀缺、不暴露画像字段，最后一句行动召唤。",
     "PRI": "任务：票务动态定价。先读时空特征，再核对预订数据（剩余库存 = 总库存 − 已售，差异 ≤5%）；按决策树自上而下命中即停；建议价 = 当前价 × 系数，向下取整为整数元，夹在保底价与封顶价之间，单次涨跌不超过限幅；C1~C4 合规自检逐条写数值。口径缺失或规则没定义时停标上报，不自行定算法。",
 }
 
@@ -116,6 +116,14 @@ _TOKEN = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
 
 def get_path(obj, path, default=_MISSING):
     """按路径取值：turns[2].text、kb_entry.facts[4].value、images[0]。取不到返回 default（不给则抛 KeyError）。"""
+    if "=" in str(path or ""):  # 协议的筛选路径：available_products[ticket_id=1137004].ticket_price
+        from workbench.services.labeling import cot
+        try:
+            return cot.resolve(obj, path)
+        except cot.RefError:
+            if default is _MISSING:
+                raise KeyError(path) from None
+            return default
     cur = obj
     for name, idx in _TOKEN.findall(str(path or "")):
         try:
@@ -249,7 +257,7 @@ def validate(std):
     if not 80 <= n <= 200:
         problems.append(f"推理描述 {n} 字，要求 80~200 字")
     for s in steps[1:4]:
-        if not s.get("evidence"):
+        if not s.get("evidence") and not any(it.get("evidence") for it in s.get("items") or []):
             problems.append(f"第 {s.get('no')} 步（{s.get('stage')}）没有写证据")
     task = std.get("task")
     if task in RAW_ID and str(raw.get(RAW_ID[task])) != str((std.get("meta") or {}).get("source_record_id")):
@@ -298,7 +306,7 @@ def validate(std):
     # MM4 证据可追溯 / MM5 推理落地
     used = set()
     for s in steps:
-        for e in s.get("evidence") or []:
+        for e in list(s.get("evidence") or []) + [e for it in s.get("items") or [] for e in it.get("evidence") or []]:
             t, ref = e.get("type"), e.get("ref")
             if t == "perception":
                 if ref not in by_perc:
@@ -349,66 +357,21 @@ def validate(std):
     if task == "CS":
         problems += _cs_problems(out)
     if task == "REC":
-        problems += _rec_problems(raw, out)
+        problems += _cot_problems(std)
     if task == "PRI":
         problems += _pri_problems(raw, out)
     return problems
 
 
-def _rec_problems(raw, out):
-    ps = []
-    prods = {(str(p.get("product_id")), str(p.get("ticket_id"))): p for p in raw.get("available_products") or []}
-    checks = out.get("product_checks") or []
-    seen = {(str(c.get("product_id")), str(c.get("ticket_id"))) for c in checks}
-    for k in prods:
-        if k not in seen:
-            ps.append(f"REC product_checks 漏了产品 {k[0]} / 票 {k[1]}：要逐个遍历库存")
-    rec = out.get("recommend")
-    picked = [c for c in checks if c.get("verdict") == "推"]
-    if out.get("no_recommend"):
-        if rec is not None or picked:
-            ps.append("REC no_recommend 为 true 时 recommend 应为 null、不能有「推」")
-    else:
-        if not rec:
-            ps.append("REC 没有推荐品：全部不合适时 no_recommend 写 true")
-        elif len(picked) != 1:
-            ps.append(f"REC 只能推 1 个，product_checks 里「推」有 {len(picked)} 个")
-        else:
-            key = (str(rec.get("product_id")), str(rec.get("ticket_id")))
-            p = prods.get(key)
-            if p is None:
-                ps.append(f"REC 推荐品 {key} 不在 available_products 里")
-            else:
-                if (p.get("ticket_stock") or 0) <= 0:
-                    ps.append("REC 推荐品库存为 0")
-                if rec.get("price") != p.get("ticket_price"):
-                    ps.append(f"REC 价格锚点 {rec.get('price')} 与列表价 {p.get('ticket_price')} 不一致")
-                if key != (str(picked[0].get("product_id")), str(picked[0].get("ticket_id"))):
-                    ps.append("REC recommend 与 product_checks 里的「推」不是同一个")
-    for c in checks:
-        if c.get("verdict") == "推" and c.get("reason_code") != "推荐":
-            ps.append(f"REC 产品 {c.get('product_id')} 判「推」，reason_code 应为「推荐」")
-        if c.get("verdict") == "不推" and c.get("reason_code") == "推荐":
-            ps.append(f"REC 产品 {c.get('product_id')} 判「不推」要写排除归因")
-    for sc in out.get("scores") or []:
-        if sc.get("total") != sum(sc.get(k) or 0 for k in ("crowd", "pain", "stock", "price")):
-            ps.append(f"REC 产品 {sc.get('product_id')} 四维分之和不等于 total")
-    if rec and out.get("scores"):
-        best = max(out["scores"], key=lambda x: x.get("total") or 0)
-        if str(best.get("product_id")) != str(rec.get("product_id")):
-            ps.append("REC 推荐品不是评分最高的")
-    pitch = out.get("pitch") or ""
-    n = _chars(pitch)
-    if out.get("pitch_char_count") != n:
-        ps.append(f"REC pitch_char_count 应为 {n}")
-    if not out.get("no_recommend") and not REC_PITCH[0] <= n <= REC_PITCH[1]:
-        ps.append(f"REC 话术 {n} 字，要求 {REC_PITCH[0]}~{REC_PITCH[1]} 字")
-    hit = ABSOLUTE_RE.search(pitch)
-    if hit:
-        ps.append(f"REC 话术出现绝对化 / 虚构稀缺用语「{hit.group(0)}」")
-    if rec and isinstance(rec.get("price"), (int, float)) and f"{rec['price']:g}" not in pitch:
-        ps.append("REC 话术里要写出与列表一致的价格")
-    return ps
+def _cot_problems(std):
+    """按 CoT 协议 v1.2 的任务（REC）：转成协议标注样本，跑协议的三层质检（结构、模板、任务规则），问题前面加任务代码。
+    warn（如说明截断没上报）不算不通过。"""
+    from workbench.services.labeling import cot
+    try:
+        errs, _ = cot.check(cot.from_standard(std))
+    except (KeyError, TypeError, ValueError) as e:
+        errs = [f"转成协议标注样本失败：{type(e).__name__}: {e}"]
+    return [f"{std['task']} {e}" for e in errs]
 
 
 def _pri_problems(raw, out):
@@ -494,8 +457,20 @@ def _region_str(p, media_by_id=None, bbox="norm"):
     return " ".join(bits) or "整体"
 
 
+def _ev_text(e):
+    t, ref, q = e.get("type"), e.get("ref"), e.get("quote")
+    if t == "perception":
+        return ref
+    if t == "rule":
+        return f"规则 {ref}"
+    ref = f"prelabel.{ref}" if t == "prelabel" else ref
+    return f"{ref}={q}" if q else ref
+
+
 def render_cot(std, bbox="norm"):
-    """感知 + 五步推理 → 一段文本（放进 <think> 或 reasoning_content）。"""
+    """感知 + 五步推理 → 一段文本（放进 <think> 或 reasoning_content）。步骤写法和《CoT 标注协议 v1.2》一致：
+    【① 步骤名】→ 依据：路径=原文；… → 逐项判定「- 编号 名称（事实）：结论——理由（归因码）」→ 计算 / 自检 → 本步结论；最后【小结】。"""
+    from workbench.services.labeling import cot
     media_by_id = {m["id"]: m for m in std.get("media") or []}
     lines = []
     if std.get("perception"):
@@ -504,10 +479,11 @@ def render_cot(std, bbox="norm"):
             q = f"「{p['quote']}」" if p.get("quote") else ""
             clar = f"（{p['clarity']}）" if p.get("clarity") and p["clarity"] != "清晰" else ""
             lines.append(f"[{p['id']}] {p['media']}·{p['aspect']} {_region_str(p, media_by_id, bbox)}{q}：{p['desc']}{clar}")
-    lines.append("【推理】")
     for s in std["reasoning"]["steps"]:
-        refs = "、".join(dict.fromkeys(e["ref"] for e in s.get("evidence") or []))
-        lines.append(f"{'①②③④⑤'[s['no'] - 1]} {s['stage']}｜{s['title']}：{s['content']}" + (f"（依据：{refs}）" if refs else ""))
+        body = cot.render_step({"no": s["no"], "name": s["title"], "evidence": [], "items": s.get("items") or [], "calc": s.get("calc"),
+                                "conclusion": s["content"]}).split("\n")
+        evs = [_ev_text(e) for e in s.get("evidence") or []]
+        lines += body[:1] + (["依据：" + "；".join(dict.fromkeys(evs))] if evs else []) + body[1:]
     lines.append("【小结】" + std["reasoning"]["summary"])
     return "\n".join(lines)
 
@@ -558,7 +534,7 @@ def _target(std, style, bbox="norm"):
     """模型要学的输出：(content, reasoning_content)。"""
     out = json.dumps(std["output"], ensure_ascii=False)
     if style == "think":
-        return f"<think>\n{render_cot(std, bbox)}\n</think>\n\n{out}", None
+        return f"<think>\n{render_cot(std, bbox)}\n</think>\n<answer>\n{out}\n</answer>", None
     if style == "split":
         return out, render_cot(std, bbox)
     if style == "json":
@@ -573,13 +549,26 @@ def _target(std, style, bbox="norm"):
     raise ValueError(f"未知 style：{style}（think / split / json）")
 
 
+def answer_json(content):
+    """训练样本 assistant.content → 标注结果 JSON：取 <answer>…</answer>；没有标签的（field / split 模式）整段就是 JSON。"""
+    m = re.search(r"<answer>\s*(.*?)\s*</answer>", content, re.S)
+    return json.loads(m.group(1) if m else content)
+
+
+def _cot_messages(std, style):
+    from workbench.services.labeling import cot
+    return cot.render_train(cot.from_standard(std), "inline" if style == "think" else "field")["messages"]
+
+
 def to_sft(std, style="think", audio=True, bbox="norm"):
     """标准 JSON → 对话微调样本（OpenAI / 方舟 messages）。五个任务转换方式一样，quality、meta 不进样本。
-    style：think（默认）= assistant 输出 <think>感知 + 五步推理</think> + 结果 JSON；
+    style：think（默认）= assistant 输出 <think>感知 + 五步推理</think><answer>结果 JSON</answer>（REC 按 CoT 协议 v1.2 的 inline 渲染）；
            split = reasoning_content 放思维链、content 只放结果 JSON（方舟 / DeepSeek 风格）；
            json  = assistant 输出 {perception, reasoning, output}（结构化思维链，适合要程序解析中间过程的场景）。
     bbox：norm = 0~1000 归一化（默认）；abs = 换算成像素坐标（需要 media 有 width / height）。"""
     task = std["task"]
+    if task in COT_TASKS and style in ("think", "split"):  # 按 CoT 协议 v1.2 渲染（任务自己的系统提示、input 原样、<think> + <answer>）
+        return {"id": std["sample_id"], "task": task, "modalities": std.get("modalities") or [], "messages": _cot_messages(std, style)}
     content, reasoning = _target(std, style, bbox)
     asst = {"role": "assistant", "content": content}
     if reasoning is not None:
@@ -594,6 +583,8 @@ def to_swift(std, style="think", audio=True, bbox="norm"):
     """标准 JSON → ms-swift / LLaMA-Factory 多模态格式：文本里用 <image> <audio> <video> 占位，媒体链接放 images / audios / videos。"""
     if style not in ("think", "json"):
         raise ValueError("to_swift 只支持 style=think / json")
+    if std["task"] in COT_TASKS and style == "think":
+        return {"id": std["sample_id"], "task": std["task"], "messages": _cot_messages(std, style)}
     lines, extra = [], {"images": [], "audios": [], "videos": []}
     for p in user_parts(std, audio=audio):
         if p["type"] == "text":
