@@ -50,20 +50,29 @@ a:hover { color: var(--semi-color-link-hover); }
 /* ---------------- 外框 ---------------- */
 .frame { position: fixed; inset: 14px; display: flex; gap: 14px; padding: 14px; box-sizing: border-box;
   background: rgba(255, 255, 255, .96); border-radius: 26px; box-shadow: 0 30px 80px rgba(60, 40, 120, .14), 0 2px 6px rgba(0, 0, 0, .04); }
-.rail { width: 64px; flex: none; background: #17171c; border-radius: 20px; display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 6px; }
-.rail .logo { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: #fff; font-size: 20px; margin-bottom: 10px;
+/* 左侧导航：深色、按流程分组、带文字；.mini 收成图标栏 */
+.side { width: 64px; flex: none; background: #17171c; border-radius: 20px; display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 4px; }
+.side .brand { padding-bottom: 10px; }
+.side .logo { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: #fff; font-size: 22px;
   background: linear-gradient(135deg, #8b6cff, #e0703a); }
-.rail a { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: #8e8e99; font-size: 20px; transition: background .15s, color .15s; }
-.rail a:hover { color: #fff; background: #26262d; }
-.rail a.on { color: #fff; background: #3a3a44; }
-.rail .semi-icon { font-size: 20px; }
-.rail .logo .semi-icon { font-size: 22px; }
-.rail .sep { width: 22px; height: 1px; background: #33333b; margin: 6px 0; }
-.rail .grow { flex: 1; }
+.side .nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; }
+.side .grp { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.side .gt { width: 22px; height: 1px; background: #33333b; margin: 8px 0; }
+.side a { position: relative; width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; color: #8e8e99; cursor: pointer;
+  transition: background .15s, color .15s; }
+.side a .semi-icon { font-size: 20px; }
+.side a:hover { color: #fff; background: #26262d; }
+.side a.on { color: #fff; background: #3a3a44; }
+.side .badge { position: absolute; top: 3px; right: 2px; min-width: 16px; height: 16px; border-radius: 8px; background: #6c4dff; color: #fff; font-size: 10px; font-weight: 600;
+  display: grid; place-items: center; padding: 0 4px; border: 2px solid #17171c; line-height: 1; }
+.side .foot { border-top: 1px solid #2c2c34; padding-top: 8px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.side .bell { position: relative; display: inline-grid; }
+.side .dot { position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: #e5484d; border: 2px solid #17171c; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.rail a.bell, .rail .me { position: relative; }
-.rail .dot { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: #e5484d; border: 2px solid #17171c; }
-.rail .me { margin-top: 6px; cursor: pointer; display: grid; place-items: center; width: 44px; height: 44px; }
+/* 页面顶部：分组 / 页面名 + 一句话说明 */
+.phead { flex: none; display: flex; align-items: center; gap: 6px; padding: 2px 4px 12px; min-width: 0; }
+.phead h2 { margin: 0; font-size: 18px; font-weight: 700; white-space: nowrap; letter-spacing: .3px; }
+.phead .help { font-size: 15px; margin-left: 2px; }
 .content { flex: 1; min-height: 0; padding: 2px 2px 0 0; overflow: hidden; }
 
 /* ---------------- 页面骨架 ---------------- */
@@ -507,3 +516,18 @@ a:hover { color: var(--semi-color-link-hover); }
 .dm-cm { border-bottom: 1px solid var(--semi-color-border); padding: 6px 0; }
 .dm-cm > summary { cursor: pointer; padding: 2px 0; }
 .dm-cm table { margin: 6px 0 4px; }
+
+/* ---------------- 设置：左侧分节目录 + 单栏内容 + 底部保存栏 ---------------- */
+.set-wrap { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 14px; min-height: 0; }
+.set-nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
+.set-nav a { padding: 8px 12px; border-radius: 10px; color: var(--ink-2); font-size: 13.5px; }
+.set-nav a:hover { background: var(--soft); color: var(--ink); }
+.set-nav a.on { background: var(--semi-color-primary-light-default); color: var(--semi-color-primary); font-weight: 600; }
+.set-nav .set-store { margin-top: 14px; padding: 0 12px; line-height: 1.6; }
+.set-body { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding-right: 4px; scroll-behavior: smooth; }
+.set-body > .card, .set-body > div { flex: none; max-width: 980px; width: 100%; }
+.set-body > div > .card { flex: none; }
+.set-save { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: 14px; background: var(--soft); border: 1px solid var(--line); }
+.set-save.dirty { background: #f4f0ff; border-color: #d9cfff; }
+.set-save.dirty > .sm:first-child { color: var(--semi-color-primary); font-weight: 600; }
+.side .logo .semi-icon { font-size: 22px; color: #fff; }

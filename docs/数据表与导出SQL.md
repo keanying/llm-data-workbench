@@ -163,7 +163,7 @@
 可执行的完整 SQL 在 `export_queries.sql`，下面说明每种导出读哪些表、按什么条件、文件里是什么。
 **所有导出都是导出那一刻从表里查的**，没有预先算好的统计；人工删除的图片、清理掉的样本都不会出现。
 
-### 1. 景点图片交付（图片预览 → 交付导出；`GET /api/images/delivery`）
+### 1. 景点图片交付（图片库 → 交付导出；`GET /api/images/delivery`）
 
 - 读 `ods_prd_poi_image_di`（不存在时读 `scenic_poi_image`），按 `scenic_id, poi_id, review_id, image_id` 排序。
 - 只要「景区 `approval=1` 且 POI 仍在这个景区的 `ctrip_poi_info` 里」的图片——景区没审核、POI 被取消的都排除（`dropped_unconfirmed`）。

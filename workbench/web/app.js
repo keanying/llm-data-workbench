@@ -125,16 +125,17 @@
     </div>`;
   }
 
-  function Help({ text }) {
-    return html`<${Tooltip} content=${html`<div style=${{ maxWidth: 340, lineHeight: 1.7 }}>${text}</div>`}>
+  function Help({ text, note }) {
+    return html`<${Tooltip} content=${html`<div style=${{ maxWidth: 360, lineHeight: 1.7 }}>${note && html`<div style=${{ marginBottom: text ? 6 : 0 }}>${note}</div>`}${text}</div>`}>
       <span className="help"><${Ic.IconInfoCircle} /></span><//>`;
   }
   function Field({ label, children }) {
     return html`<label className="f-l">${label}</label><div className="f-c">${children}</div>`;
   }
-  function Card({ title, sub, help, extra, children, className = '', bodyClass = '', style }) {
-    return html`<div className=${'card ' + className} style=${style}>
-      ${(title || extra) && html`<div className="hd"><h3>${title}</h3>${help && html`<${Help} text=${help} />`}${sub && html`<span className="sub">${sub}</span>`}<span className="grow"></span>${extra}</div>`}
+  // sub 只放简短的数字 / 状态；说明性文字放 note / help，收进标题旁的 ⓘ
+  function Card({ id, title, sub, note, help, extra, children, className = '', bodyClass = '', style }) {
+    return html`<div id=${id} className=${'card ' + className} style=${style}>
+      ${(title || extra) && html`<div className="hd"><h3>${title}</h3>${(help || note) && html`<${Help} text=${help} note=${note} />`}${sub && html`<span className="sub">${sub}</span>`}<span className="grow"></span>${extra}</div>`}
       <div className=${'bd ' + bodyClass}>${children}</div>
     </div>`;
   }
@@ -338,7 +339,7 @@
           </div>
         <//>
       </div>
-      <${Card} title="各城市进度" sub=${`${fmt(cities.length)} 个城市 · 点一行看该城市的景区`} bodyClass="flush">
+      <${Card} title="各城市进度" sub=${`${fmt(cities.length)} 个城市`} note="点一行看该城市的景区" bodyClass="flush">
         <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cityCols} dataSource=${cities} rowKey="city"
           pagination=${false} scroll=${{ y: h - 41 }} loading=${!ov} onRow=${(r) => ({ onClick: () => go('data', { city: r.city }), style: { cursor: 'pointer' } })} />`}</div>
       <//>
@@ -385,7 +386,7 @@
           <${Spin} size="small" />
           <span className="txt">正在采：<b>${a.scenic_name} / ${a.poi_name}</b> · 第 ${a.pages}/${a.max_pages} 页 · 新增 ${a.images} 张</span>
           <${Button} size="small" type="primary" theme="light" icon=${html`<${Ic.IconChevronRight} />`} iconPosition="right" onClick=${() => skipPoi('follow', refreshFollow)}>下一个 POI<//>`
-          : html`<${Text} type="tertiary" size="small">${followState(follow)[2]}<//>`}</div>
+          : followState(follow)[0] === 'orange' ? html`<${Text} type="warning" size="small">${followState(follow)[2]}<//>` : ''}</div>
       </div>
       <div className="card review-card"><div id="review-host" ref=${host}></div></div>
     </div>`;
@@ -471,7 +472,7 @@
     </div>`;
   }
 
-  // ------------------------------------------------------------ 数据预览
+  // ------------------------------------------------------------ 景区数据
   function DataPage({ query, cities }) {
     const init = () => ({ city: query.city || '', status: query.status || 'all', grade: query.grade || '', q: query.q || '' });
     const [f, setF] = useState(init);
@@ -494,7 +495,7 @@
     ];
     const setK = (k) => (v) => setF((o) => ({ ...o, [k]: v }));
     return html`<div className="page">
-      <${Card} title="景区数据" sub=${list.total != null ? `共 ${fmt(list.total)} 个景区` : ''} className="fill" bodyClass="flush"
+      <${Card} title="景区列表" sub=${list.total != null ? `共 ${fmt(list.total)} 个景区` : ''} className="fill" bodyClass="flush"
         extra=${html`<span className="toolbar">
           <${CitySelect} value=${f.city} onChange=${setK('city')} cities=${cities} />
           <${Select} value=${f.status} onChange=${setK('status')} optionList=${STATUS_OPTS} style=${{ width: 120 }} />
@@ -538,7 +539,7 @@
     <//>`;
   }
 
-  // ------------------------------------------------------------ 图片预览
+  // ------------------------------------------------------------ 图片库
   function Thumb({ x, onOpen, selecting, selected, onToggle }) {
     const [bad, setBad] = useState(false);
     return html`<div className=${'ph' + (selecting ? ' selecting' : '') + (selected ? ' selected' : '')}
@@ -865,19 +866,44 @@
     swift_jsonl: '微调样本（ms-swift / LLaMA-Factory）', sharegpt_jsonl: '微调样本（ShareGPT）', alpaca_jsonl: '微调样本（Alpaca）' };
 
   // ------------------------------------------------------------ 任务中心
-  function JobsPage({ query, cities }) {
-    const [jobs, refresh] = usePoll(() => api('/api/jobs'), 2500);
-    const [sel, setSel] = useState(query.id ? Number(query.id) : null);
+  /** 批量自动审核（任务中心「新建」）：规则判得了的直接通过，判不了的交给 AI */
+  function AutoReviewModal({ visible, cities, onClose, onSubmitted }) {
+    const [ar, setAr] = useState({ city: '', grade: '', q: '', limit: 0, spots: false, cache_only: false, dry_run: false, use_ai: true });
+    const [busy, setBusy] = useState(false);
+    if (!visible) return null;
+    const sa = (k) => (v) => setAr((o) => ({ ...o, [k]: v }));
+    const submit = async () => {
+      setBusy(true);
+      try { const j = await post('/api/jobs', { type: 'auto_review', params: ar }); Toast.success(`已提交任务 #${j.id}`); onSubmitted(j); onClose(); } catch (e) { Toast.error(e.message); }
+      setBusy(false);
+    };
+    return html`<${Modal} title="批量自动审核" visible=${true} onCancel=${onClose} width=${640}
+        footer=${html`<${Button} onClick=${onClose}>取消<//><${Button} theme="solid" icon=${html`<${Ic.IconPlay} />`} loading=${busy} onClick=${submit}>开始<//>`}>
+      <div className="muted sm" style=${{ marginBottom: 12 }}>名称一致且（地址相近 / 门牌一致 / 同省市区）的直接通过；规则判不了的交给 AI（「设置 → AI 判断」里开启并填 Key），
+        AI 有把握的也通过，备注以「AI审核：」开头，之后在核对页筛「AI 通过（待复核）」复核。通过后自动排进图片采集；拿不准的留给人工。</div>
+      <div className="form" style=${{ gridTemplateColumns: '72px minmax(0, 1fr)' }}>
+        <${Field} label="范围">
+          <${CitySelect} value=${ar.city} onChange=${sa('city')} cities=${cities} style=${{ width: 130 }} />
+          <${Input} value=${ar.grade} onChange=${sa('grade')} placeholder="等级，如 5A,4A" style=${{ width: 140 }} showClear />
+          <${Input} value=${ar.q} onChange=${sa('q')} placeholder="景区名 / ID" style=${{ width: 160 }} showClear />
+        <//>
+        <${Field} label="数量"><span className="lbl">最多</span><${InputNumber} hideButtons value=${ar.limit} onChange=${sa('limit')} min=${0} style=${{ width: 110 }} suffix="个景区" />
+          <span className="lbl">0 = 不限</span><//>
+        <${Field} label="选项">
+          <${Checkbox} checked=${ar.use_ai} onChange=${(e) => sa('use_ai')(e.target.checked)}>规则判不了的交给 AI<//>
+          <${Checkbox} checked=${ar.spots} onChange=${(e) => sa('spots')(e.target.checked)}>再搜核心景点<//>
+          <${Checkbox} checked=${ar.cache_only} onChange=${(e) => sa('cache_only')(e.target.checked)}>只用缓存<//>
+          <${Checkbox} checked=${ar.dry_run} onChange=${(e) => sa('dry_run')(e.target.checked)}>试运行（只看结果不写库）<//>
+        <//>
+      </div>
+    <//>`;
+  }
+
+  /** 采集 / 审核任务：任务表 + 选中任务的日志 */
+  function CrawlJobs({ jobs, refresh, sel, setSel }) {
     const selId = sel || (jobs && jobs[0] && jobs[0].id);
     const [detail] = usePoll(() => (selId ? api(`/api/jobs/${selId}?tail=500`) : null), 2000, [selId]);
-    const [ar, setAr] = useState({ city: '', grade: '', q: '', limit: 0, spots: false, cache_only: false, dry_run: false, use_ai: true });
-    const [im, setIm] = useState({ city: '', grade: '', q: '', max_pages: 20, max_images: 300, empty_pages: 10, refresh: false });
-    const submit = async (type, params) => {
-      try { const j = await post('/api/jobs', { type, params }); Toast.success(`已提交任务 #${j.id}`); setSel(j.id); refresh(); } catch (e) { Toast.error(e.message); }
-    };
     const cancel = async (id) => { try { await post(`/api/jobs/${id}/cancel`); refresh(); } catch (e) { Toast.error(e.message); } };
-    const sa = (k) => (v) => setAr((o) => ({ ...o, [k]: v }));
-    const si = (k) => (v) => setIm((o) => ({ ...o, [k]: v }));
     const cols = [
       { title: '#', dataIndex: 'id', width: 50 },
       { title: '类型', dataIndex: 'type_name', width: 110, render: (v) => html`<span className="nw">${v}</span>` },
@@ -886,68 +912,56 @@
           <${Progress} percent=${r.total ? pct(v, r.total) : r.status === 'done' ? 100 : 0} showInfo=${false} size="small" style=${{ flex: 1, margin: 0 }} />
           <span className="nw muted">${v}/${r.total || '?'}</span></div>` },
       { title: '开始', dataIndex: 'started', width: 110, render: (v, r) => html`<span className="nw">${(v || r.created || '').slice(5, 16)}</span>` },
-      { title: '最新', dataIndex: 'last', render: (v) => html`<${Text} type="tertiary" size="small" ellipsis=${{ showTooltip: true }} style=${{ width: 300 }}>${(v || '').slice(9)}<//>` },
+      { title: '最新', dataIndex: 'last', render: (v) => html`<div className="ell muted sm" title=${v || ''}>${(v || '').slice(9)}</div>` },
       { title: '', dataIndex: 'op', width: 70, render: (v, r) => (['queued', 'running'].includes(r.status)
         ? html`<${Button} size="small" type="danger" theme="borderless" onClick=${(e) => { e.stopPropagation(); cancel(r.id); }}>取消<//>` : null) },
     ];
     const box = useRef(null); const h = useHeight(box);
+    return html`<div className="row2 fill" style=${{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
+      <${Card} title="采集 / 审核任务" sub=${jobs ? `共 ${jobs.length} 个` : ''} note="按提交顺序逐个执行" bodyClass="flush"
+          help="批量自动审核、批量采集图片都在后台按提交顺序逐个执行；遇到携程登录 / 验证会停在「需要人工」，处理后继续。">
+        <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${jobs || []} rowKey="id" pagination=${false}
+          scroll=${{ y: h - 41 }} loading=${!jobs} empty=${html`<${Empty} description="还没有任务：右上角「批量自动审核」，或到「图片采集」页批量采集" />`}
+          onRow=${(r) => ({ onClick: () => setSel(r.id), style: { cursor: 'pointer', background: r.id === selId ? 'var(--semi-color-primary-light-default)' : undefined } })} />`}</div>
+      <//>
+      <${Card} title=${detail ? `日志 · #${detail.id} ${detail.type_name}` : '日志'} extra=${detail && jobTag(detail.status)} bodyClass="flush">
+        <div style=${{ flex: 1, minHeight: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          ${detail && detail.type === 'images' && detail.status === 'running' && html`<${CrawlNowForJob} jobId=${detail.id} />`}
+          <${LogBox} lines=${detail && detail.log} style=${{ flex: 1, minHeight: 0 }} />
+        </div>
+      <//>
+    </div>`;
+  }
+
+  /** 任务中心：所有后台任务集中看——采集 / 审核、AI 标注、迁移 / 补表 */
+  function JobsPage({ query, cities }) {
+    const tab = ['label', 'dm'].includes(query.tab) ? query.tab : 'crawl';
+    const [jobs, refresh] = usePoll(() => api('/api/jobs'), 2500);
+    const [lt] = usePoll(() => api('/api/lt/tasks?limit=200'), 4000);
+    const [dmj] = usePoll(() => api('/api/dm/migrations'), 4000);
+    const [sel, setSel] = useState(query.id ? Number(query.id) : null);
+    const [ar, setAr] = useState(false);
+    const live = (xs, k = 'status') => (xs || []).filter((x) => ['running', 'queued'].includes(x[k])).length;
+    const count = (n, run) => html` <span className="muted num">${n}</span>${run ? html`<span className="run-dot" title=${`${run} 个进行中`}></span>` : ''}`;
+    const ltItems = (lt && lt.items) || [];
+    const dmItems = (dmj && dmj.items) || [];
     return html`<div className="page">
-      <div className="row2 even" style=${{ flex: 'none' }}>
-        <${Card} title="自动审核" help="名称一致且（地址相近 / 门牌一致 / 同省市区）的直接通过；规则判不了的交给 AI（在「设置」里开启并填 Key），AI 有把握的也通过，备注以「AI审核：」开头，最后在核对页筛「AI 通过（待复核）」复核。通过后自动排进图片采集；拿不准的留给人工。试运行只看结果不写库。">
-          <div className="form">
-            <${Field} label="范围">
-              <${CitySelect} value=${ar.city} onChange=${sa('city')} cities=${cities} style=${{ width: 130 }} />
-              <${Input} value=${ar.grade} onChange=${sa('grade')} placeholder="等级，如 5A,4A" style=${{ width: 140 }} showClear />
-              <${Input} value=${ar.q} onChange=${sa('q')} placeholder="景区名 / ID" style=${{ width: 160 }} showClear />
-            <//>
-            <${Field} label="数量">
-              <span className="lbl">最多</span><${InputNumber} hideButtons value=${ar.limit} onChange=${sa('limit')} min=${0} style=${{ width: 110 }} suffix="个景区" />
-              <span className="lbl">0 = 不限</span>
-            <//>
-            <${Field} label="选项">
-              <${Checkbox} checked=${ar.spots} onChange=${(e) => sa('spots')(e.target.checked)}>再搜核心景点<//>
-              <${Checkbox} checked=${ar.cache_only} onChange=${(e) => sa('cache_only')(e.target.checked)}>只用缓存<//>
-              <${Checkbox} checked=${ar.dry_run} onChange=${(e) => sa('dry_run')(e.target.checked)}>试运行<//>
-              <${Checkbox} checked=${ar.use_ai} onChange=${(e) => sa('use_ai')(e.target.checked)}>规则判不了的交给 AI<//>
-              <span style=${{ flex: 1 }}></span>
-              <${Button} theme="solid" icon=${html`<${Ic.IconPlay} />`} onClick=${() => submit('auto_review', ar)}>开始<//>
-            <//>
-          </div>
+      <div className="td-bar" style=${{ flex: 'none' }}>
+        <${RadioGroup} type="button" value=${tab} onChange=${(e) => go('jobs', e.target.value === 'crawl' ? {} : { tab: e.target.value })}>
+          <${Radio} value="crawl">采集 / 审核${count((jobs || []).length, live(jobs))}<//>
+          <${Radio} value="label">AI 标注${count(lt ? lt.total : 0, live(ltItems))}<//>
+          <${Radio} value="dm">迁移 / 补表${count(dmItems.length, live(dmItems))}<//>
         <//>
-        <${Card} title="采集点评图片" help="已审核景区保留的 POI；采过的自动跳过，没有图片的记为「无图」立即换下一个。数字填 0 表示不限。">
-          <div className="form">
-            <${Field} label="范围">
-              <${CitySelect} value=${im.city} onChange=${si('city')} cities=${cities} style=${{ width: 130 }} />
-              <${Input} value=${im.grade} onChange=${si('grade')} placeholder="等级" style=${{ width: 110 }} showClear />
-              <${Input} value=${im.q} onChange=${si('q')} placeholder="景区名 / ID" style=${{ width: 160 }} showClear />
-            <//>
-            <${Field} label="每个 POI">
-              <span className="lbl">最多</span><${InputNumber} hideButtons value=${im.max_pages} onChange=${si('max_pages')} min=${1} style=${{ width: 96 }} suffix="页" />
-              <${InputNumber} hideButtons value=${im.max_images} onChange=${si('max_images')} min=${0} style=${{ width: 106 }} suffix="张" />
-              <span className="lbl">连续</span><${InputNumber} hideButtons value=${im.empty_pages} onChange=${si('empty_pages')} min=${0} style=${{ width: 96 }} suffix="页" />
-              <span className="lbl">无新图换下一个</span>
-            <//>
-            <${Field} label="选项">
-              <${Checkbox} checked=${im.refresh} onChange=${(e) => si('refresh')(e.target.checked)}>已采过的也重采<//>
-              <span style=${{ flex: 1 }}></span>
-              <${Button} theme="solid" icon=${html`<${Ic.IconPlay} />`} onClick=${() => submit('images', im)}>开始<//>
-            <//>
-          </div>
-        <//>
+        <span className="grow" style=${{ flex: 1 }}></span>
+        ${tab === 'crawl' && html`<${Button} icon=${html`<${Ic.IconTickCircle} />`} onClick=${() => setAr(true)}>批量自动审核<//>
+          <${Button} icon=${html`<${Ic.IconCamera} />`} onClick=${() => go('images')}>批量采集图片…<//>`}
+        ${tab === 'label' && html`<${Button} icon=${html`<${Ic.IconPlus} />`} onClick=${() => go('label')}>到「AI 标注」新建<//>`}
+        ${tab === 'dm' && html`<${Button} icon=${html`<${Ic.IconServer} />`} onClick=${() => go('dmap')}>到「数据地图」迁移 / 补表<//>`}
       </div>
-      <div className="row2 even fill">
-        <${Card} title="任务" sub=${jobs ? `共 ${jobs.length} 个` : ''} bodyClass="flush">
-          <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${jobs || []} rowKey="id" pagination=${false}
-            scroll=${{ y: h - 41 }} loading=${!jobs} empty=${html`<${Empty} description="还没有任务" />`}
-            onRow=${(r) => ({ onClick: () => setSel(r.id), style: { cursor: 'pointer', background: r.id === selId ? 'var(--semi-color-primary-light-default)' : undefined } })} />`}</div>
-        <//>
-        <${Card} title=${detail ? `日志 #${detail.id} ${detail.type_name}` : '日志'} extra=${detail && jobTag(detail.status)} bodyClass="flush">
-          <div style=${{ flex: 1, minHeight: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            ${detail && detail.type === 'images' && detail.status === 'running' && html`<${CrawlNowForJob} jobId=${detail.id} />`}
-            <${LogBox} lines=${detail && detail.log} style=${{ flex: 1, minHeight: 0 }} />
-          </div>
-        <//>
-      </div>
+      ${tab === 'crawl' ? html`<${CrawlJobs} jobs=${jobs} refresh=${refresh} sel=${sel} setSel=${setSel} />`
+        : tab === 'label' ? html`<${LtTaskList} ds="" onOpen=${(id, r) => go('label', { ds: r.dataset, task: id })} />`
+          : html`<${MigrationsCard} empty="还没有迁移 / 补表任务：到「数据地图」勾选表点「迁移选中」，或点「补齐缺的表」" />`}
+      <${AutoReviewModal} visible=${ar} cities=${cities} onClose=${() => setAr(false)} onSubmitted=${(j) => { setSel(j.id); refresh(); }} />
     </div>`;
   }
 
@@ -1003,7 +1017,7 @@
       </div>`}
       <div className="form" style=${{ gridTemplateColumns: '96px minmax(0, 1fr)', marginTop: 10 }}>
         <${Field} label="自动重建"><span className="lbl">每</span><${InputNumber} hideButtons value=${st.browser_restart_min} onChange=${set('browser_restart_min')} min=${0} style=${{ width: 100 }} suffix="分钟" />
-          <span className="lbl">重建一次（0 = 不自动），改完点下面的「保存」</span><//>
+          <span className="lbl">重建一次（0 = 不自动），改完点底部「保存」</span><//>
       </div>
     <//>`;
   }
@@ -1013,9 +1027,20 @@
     const [key, setKey] = useState('');
     const [busy, setBusy] = useState(false);
     const [test, setTest] = useState(null);
-    const load = async () => { try { setSt(await api('/api/settings')); } catch (e) { Toast.error(e.message); } };
+    const [orig, setOrig] = useState(null);
+    const [cur, setCur] = useState('ai');
+    const bodyRef = useRef(null);
+    const load = async () => { try { const r = await api('/api/settings'); setSt(r); setOrig(r); } catch (e) { Toast.error(e.message); } };
     useEffect(() => { load(); }, []);
     if (!st) return html`<div className="page"><${Spin} /></div>`;
+    const SECTIONS = [['ai', 'AI 判断'], ['review', '核对'], ['collect', '图片采集'], ['browser', '浏览器'], ['ds', '数据源'], ['ailog', 'AI 调用记录']];
+    const jump = (k) => { const el = document.getElementById('set-' + k); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); setCur(k); };
+    const onScroll = (e) => {
+      const top = e.currentTarget.getBoundingClientRect().top + 60;
+      let k = SECTIONS[0][0];
+      for (const [x] of SECTIONS) { const el = document.getElementById('set-' + x); if (el && el.getBoundingClientRect().top <= top) k = x; }
+      if (k !== cur) setCur(k);
+    };
     const set = (k) => (v) => setSt((o) => ({ ...o, [k]: v }));
     const sw = (k) => html`<${Switch} checked=${!!st[k]} onChange=${set(k)} />`;
     const AI_FIELDS = ['ai_enabled', 'ai_base_url', 'ai_model', 'ai_web_search', 'ai_max_keyword', 'ai_min_confidence', 'ai_auto_approve', 'ai_timeout_s', 'ai_thinking', 'ai_mode'];
@@ -1028,7 +1053,7 @@
           'collect_empty_pages', 'collect_limit_streak', 'collect_cooldown_min', 'collect_daily_poi_cap', 'browser_restart_min']) body[k] = st[k];
         if (key.trim()) body.ai_api_key = key.trim();
         const r = await post('/api/settings', body);
-        setSt(r); setKey('');
+        setSt(r); setOrig(r); setKey('');
         window.dispatchEvent(new CustomEvent('hq:prefs', { detail: r })); // 核对面板立即用上新设置
         Toast.success('已保存'); refreshHealth && refreshHealth();
       } catch (e) { Toast.error(e.message); }
@@ -1044,11 +1069,15 @@
       try { setTest(await post('/api/ai/test', body)); } catch (e) { setTest({ ok: false, error: e.message }); }
     };
     const keyHint = st.ai_key_set ? `已设置（${st.ai_api_key || 'config.yaml'}，来自${st.ai_key_source || '设置页'}）；留空表示不修改` : '填写火山方舟 API Key（也可写进 config.local.yaml 的 llm.api_key，或环境变量 ARK_API_KEY）';
+    const dirty = orig && (key.trim() || Object.keys(st).some((k) => JSON.stringify(st[k]) !== JSON.stringify(orig[k])));
     return html`<div className="page">
-      <div className="row2" style=${{ gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)', flex: 1 }}>
-        <div className="page" style=${{ gap: 14, overflow: 'auto', paddingRight: 2 }}>
-        <div className="muted sm" style=${{ margin: '-4px 0 -6px 4px' }}>设置保存在：${st.settings_storage || '—'}${(st.settings_storage || '').startsWith('MySQL') ? '（删除浏览器目录也不会丢）' : '（连不上数据库，暂存文件）'}</div>
-        <${Card} title="AI 判断" sub=${st.ai_enabled ? (st.ai_key_set ? '已启用' : '已启用，缺 API Key') : '未启用'} style=${{ flex: 'none' }}
+      <div className="set-wrap fill">
+        <div className="set-nav">
+          ${SECTIONS.map(([k, t]) => html`<a key=${k} className=${cur === k ? 'on' : ''} onClick=${() => jump(k)}>${t}</a>`)}
+          <div className="muted sm set-store">设置保存在：${st.settings_storage || '—'}${(st.settings_storage || '').startsWith('MySQL') ? '（删除浏览器目录也不会丢）' : '（连不上数据库，暂存文件）'}</div>
+        </div>
+        <div className="set-body" ref=${bodyRef} onScroll=${onScroll}>
+        <${Card} id="set-ai" title="AI 判断" sub=${st.ai_enabled ? (st.ai_key_set ? '已启用' : '已启用，缺 API Key') : '未启用'} style=${{ flex: 'none' }}
           help="规则判不了的景区（名称不一致、同名不同区、地址对不上…），把景区名称 / 别名 / 省市区 / 地址 / 坐标 / 核心景点和携程候选的名称 / 类型 / 城市区县 / 地址 / 距离发给大模型，判断每个 POI 是否属于这个景区。有把握（置信度达到下限）就自动保留并通过，备注以「AI审核：」开头，最后在核对页筛「AI 通过（待复核）」由人复核。结果按景区缓存，不重复调用。">
           <div className="form" style=${{ gridTemplateColumns: '96px minmax(0, 1fr)' }}>
             <${Field} label="启用">${sw('ai_enabled')}<span className="lbl">核对页搜完自动调用；任务中心的批量自动审核也会用</span><//>
@@ -1070,19 +1099,14 @@
             <${Field} label="超时"><${InputNumber} hideButtons value=${st.ai_timeout_s} onChange=${set('ai_timeout_s')} min=${10} max=${300} style=${{ width: 100 }} suffix="秒" /><//>
             <${Field} label="">
               <${Button} onClick=${runTest} loading=${test && test.loading} icon=${html`<${Ic.IconPulse} />`}>测试连接<//>
-              <${Button} theme="solid" onClick=${save} loading=${busy}>保存<//>
+              <span className="lbl">用当前填的（还没保存的也算）试一次</span>
             <//>
           </div>
           ${test && !test.loading && html`<${Banner} style=${{ marginTop: 14 }} type=${test.ok ? 'success' : 'danger'} closeIcon=${null}
             description=${test.ok ? `连通了：${test.model}（${test.thinking ? '深度思考开' : '深度思考关'}，非流式${test.web_search ? '，联网搜索' : ''}），用时 ${test.elapsed} 秒；返回：${test.text}${test.request_id ? `；request_id ${test.request_id}` : ''}${test.note ? `；${test.note}` : ''}`
               : `没连通：${test.error}${test.request_id ? `（request_id ${test.request_id}）` : ''}${test.raw ? `；原始返回：${test.raw}` : ''}`} />`}
         <//>
-        <${DataSourcesCard} />
-        <${AILog} style=${{ flex: 'none', height: 420 }} />
-        </div>
-        <div className="page" style=${{ gap: 14 }}>
-          <${BrowserCard} st=${st} set=${set} />
-          <${Card} title="核对" bodyClass="scroll" className="fill">
+          <${Card} id="set-review" title="核对" style=${{ flex: 'none' }}>
             <div className="form" style=${{ gridTemplateColumns: '96px minmax(0, 1fr)' }}>
               <${Field} label="核对人"><${Input} value=${st.reviewer} onChange=${set('reviewer')} placeholder="写入审核记录的 reviewer" style=${{ width: 220 }} /><//>
               <${Field} label="自动搜索">${sw('auto_search')}<span className="lbl">打开景区时自动搜景区名；</span>${sw('search_more')}<span className="lbl">没通过再搜别名</span>
@@ -1094,7 +1118,7 @@
               <${Field} label="补全地址">${sw('auto_address')}<span className="lbl">搜索后自动打开详情页补地址（较慢）</span><//>
             </div>
           <//>
-          <${Card} title="图片采集" bodyClass="scroll">
+          <${Card} id="set-collect" title="图片采集" style=${{ flex: 'none' }}>
             <div className="form" style=${{ gridTemplateColumns: '96px minmax(0, 1fr)' }}>
               <${Field} label="边核对边采集">${sw('auto_collect')}<span className="lbl">审核通过后自动采集图片</span><//>
               <${Field} label="每个 POI"><span className="lbl">最多</span><${InputNumber} hideButtons value=${st.collect_max_pages} onChange=${set('collect_max_pages')} min=${1} style=${{ width: 90 }} suffix="页" />
@@ -1104,9 +1128,19 @@
                 <span className="lbl">POI 疑似限流就暂停</span><${InputNumber} hideButtons value=${st.collect_cooldown_min} onChange=${set('collect_cooldown_min')} min=${1} style=${{ width: 100 }} suffix="分钟" /><span className="lbl">，到时间自动继续</span><//>
               <${Field} label="每日上限"><span className="lbl">每天最多采</span><${InputNumber} hideButtons value=${st.collect_daily_poi_cap} onChange=${set('collect_daily_poi_cap')} min=${0} style=${{ width: 110 }} suffix="个 POI" /><span className="lbl">0 = 不限；到了暂停到第二天</span><//>
             </div>
-            <div style=${{ marginTop: 14, textAlign: 'right' }}><${Button} theme="solid" onClick=${save} loading=${busy}>保存<//></div>
           <//>
+          <div id="set-browser"><${BrowserCard} st=${st} set=${set} /></div>
+          <div id="set-ds"><${DataSourcesCard} /></div>
+          <div id="set-ailog"><${AILog} style=${{ flex: 'none', height: 420 }} /></div>
+          <div style=${{ height: 40 }}></div>
         </div>
+      </div>
+      <div className=${'set-save' + (dirty ? ' dirty' : '')}>
+        <span className="sm">${dirty ? '有未保存的修改' : '所有设置已保存'}</span>
+        <span className="muted sm">AI 判断、核对、图片采集、浏览器的改动点这里保存；数据源在自己的卡片里单独保存</span>
+        <span style=${{ flex: 1 }}></span>
+        ${dirty && html`<${Button} onClick=${() => { setSt(orig); setKey(''); }}>撤销<//>`}
+        <${Button} theme="solid" onClick=${save} loading=${busy} disabled=${!dirty}>保存<//>
       </div>
     </div>`;
   }
@@ -1349,7 +1383,7 @@
     const cols = [
       { title: '#', dataIndex: 'id', width: 64, render: (v) => html`<span className="num muted">#${v}</span>` },
       { title: '任务', dataIndex: 'name', render: (v, r) => html`<div className="cell-2"><div className="t ell" title=${v}>${v}</div>
-        <div className="d ell">${LT_ACT[r.action] || r.action}${r.created_by ? ' · ' + r.created_by : ''}</div></div>` },
+        <div className="d ell">${ds ? '' : `${LT_NAME[r.dataset] || r.dataset} · `}${LT_ACT[r.action] || r.action}${r.created_by ? ' · ' + r.created_by : ''}</div></div>` },
       { title: '状态', dataIndex: 'status', width: 90, render: (v) => ltTag(v) },
       { title: '阶段 / 进度', dataIndex: 'done', width: 260, render: (v, r) => html`<div className="cell-2">
         <div className="sm ell">${r.status === 'running' ? (r.stage_name || '准备中') : r.status === 'queued' ? '等前面的任务跑完' : r.status === 'done' ? '全部完成' : (r.stage_name ? `停在：${r.stage_name}` : '—')}</div>
@@ -1361,12 +1395,12 @@
       { title: '', dataIndex: 'op', width: 140, render: (v, r) => html`<${LtOps} t=${r} onChanged=${refresh} />` },
     ];
     const box = useRef(null); const h = useHeight(box);
-    return html`<${Card} title="标注任务" className="fill" bodyClass="flush"
-        sub=${d ? `共 ${fmt(d.total)} 个 · 排队的按创建顺序依次跑，同时只跑一个 · 点一行看详情` : ''}
+    return html`<${Card} title=${ds ? '标注任务' : 'AI 标注任务（全部数据集）'} className="fill" bodyClass="flush"
+        sub=${d ? `共 ${fmt(d.total)} 个` : ''} note="排队的按创建顺序依次跑，同时只跑一个；点一行看详情"
         extra=${html`<${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${refresh}>刷新<//>`}>
       <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${(d && d.items) || []} rowKey="id" pagination=${false}
         scroll=${{ y: h - 41 }} empty=${html`<${Empty} description="还没有标注任务：点右上角「新建标注任务」" />`}
-        onRow=${(r) => ({ onClick: () => onOpen(r.id), style: { cursor: 'pointer' } })} />`}</div>
+        onRow=${(r) => ({ onClick: () => onOpen(r.id, r), style: { cursor: 'pointer' } })} />`}</div>
     <//>`;
   }
 
@@ -1450,7 +1484,7 @@
         <//>
       </div>
       <div className="row2 fill">
-        <${Card} title="处理记录" sub=${d.items_note || `最近 ${fmt(d.total_items)} 条 · 点一行看提示词和模型返回`} bodyClass="flush">
+        <${Card} title="处理记录" sub=${`最近 ${fmt(d.total_items)} 条`} note=${(d.items_note ? d.items_note + '；' : '') + '点一行看提示词和模型返回'} bodyClass="flush">
           <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${d.items || []} rowKey="n" pagination=${false}
             scroll=${{ y: h - 41 }} empty=${html`<${Empty} description=${d.items_note || '还没有处理记录'} />`} onRow=${(r) => ({ onClick: () => setCur(r.n), style: { cursor: 'pointer' } })} />`}</div>
         <//>
@@ -1838,7 +1872,7 @@
     ];
     const s = sum || {};
     return html`<${Card} title="IMG 景点图像识别 · 标注结果" className="fill" bodyClass="flush"
-        sub=${list.total != null ? `${filtered ? '符合条件' : '共'} ${fmt(list.total)} 条 · 可出微调样本 ${fmt(s.sft_n)} 条 · 点一行看图片、候选、图特征、推理链和四张表` : ''}
+        sub=${list.total != null ? `${filtered ? '符合条件' : '共'} ${fmt(list.total)} 条 · 可出微调样本 ${fmt(s.sft_n)} 条` : ''} note="点一行看图片、候选、图特征、推理链和四张表"
         extra=${html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
           <${LbExportMenu} f=${f} formats=${meta && meta.img_formats} theme="solid" disabled=${!list.total}
@@ -1940,7 +1974,7 @@
     const keys = ['q', 'scenic', 'city', ...s.enums.map((e) => 'f_' + e.col)];
     const f = Object.fromEntries(keys.map((k) => [k, query[k] || '']));
     const fkey = qs(f);
-    const setQ = (patch) => go('label', { ds, view: 'corpus', src: s.key, ...f, ...patch });
+    const setQ = (patch) => go('corpus', { ds, src: s.key, ...f, ...patch });
     const [kw, setKw] = useState(f.q);
     const [sc, setSc] = useState(f.scenic);
     const [ct, setCt] = useState(f.city);
@@ -1961,7 +1995,7 @@
           placeholder="城市，回车" style=${{ width: 120 }} />`}
         ${s.enums.map((e) => html`<${Select} key=${e.col} value=${f['f_' + e.col]} onChange=${(v) => setQ({ ['f_' + e.col]: v ?? '' })} style=${{ width: 150 }}
           optionList=${[{ value: '', label: `全部${e.title}` }, ...e.options.map((o) => ({ value: o.value, label: `${o.label}（${fmt(o.n)}）` }))]} />`)}
-        ${filtered && html`<a className="sm" onClick=${() => go('label', { ds, view: 'corpus', src: s.key })}>清空筛选</a>`}
+        ${filtered && html`<a className="sm" onClick=${() => go('corpus', { ds, src: s.key })}>清空筛选</a>`}
         <span className="grow"></span>
         <span className="muted sm">${list.total != null ? `${filtered ? '符合条件' : '共'} ${list.total >= 100000 ? '10 万+' : fmt(list.total)} 条 · 点一行看全文` : ''}</span>
       </div>
@@ -1976,13 +2010,13 @@
   function CorpusView({ ds, query }) {
     const [srcs, setSrcs] = useState(null);
     useEffect(() => { setSrcs(null); api(`/api/lt/corpus/sources?ds=${ds}`).then((r) => setSrcs(r.sources)).catch((e) => setSrcs({ error: e.message })); }, [ds]);
-    const title = `${LT_NAME[ds]} · 原始语料`;
+    const title = `${LT_NAME[ds]} 的原始语料`;
     if (!srcs) return html`<${Card} title=${title} className="fill"><div style=${{ padding: 40, textAlign: 'center' }}><${Spin} /></div><//>`;
     if (srcs.error) return html`<${Card} title=${title} className="fill"><${Banner} type="danger" closeIcon=${null} description=${`读不到语料表：${srcs.error}`} /><//>`;
     const s = srcs.find((x) => x.key === query.src) || srcs[0];
-    return html`<${Card} title=${title} className="fill" bodyClass="flush" sub=${html`<span><span className="num">${s.table}</span> · ${s.use}</span>`}>
+    return html`<${Card} title=${title} className="fill" bodyClass="flush" note=${html`<span><b className="num">${s.table}</b>：${s.use}</span>`}>
       ${srcs.length > 1 && html`<div className="td-bar" style=${{ padding: '0 18px 10px' }}>
-        <${RadioGroup} type="button" value=${s.key} onChange=${(e) => go('label', { ds, view: 'corpus', src: e.target.value })}>
+        <${RadioGroup} type="button" value=${s.key} onChange=${(e) => go('corpus', { ds, src: e.target.value })}>
           ${srcs.map((x) => html`<${Radio} key=${x.key} value=${x.key}>${x.name}${x.exists ? html` <b className="num">${x.rows >= 10000 ? `~${fmt(Math.round(x.rows / 1000) / 10)} 万` : fmt(x.rows)}</b>` : html` <span className="muted">未入库</span>`}<//>`)}
         <//></div>`}
       ${s.exists ? html`<${CorpusTable} key=${s.key} ds=${ds} s=${s} query=${query} />`
@@ -1990,9 +2024,22 @@
     <//>`;
   }
 
+  /** 原始语料（独立页）：五个数据集各自用到的原始资料，只读阅览 */
+  function CorpusPage({ query }) {
+    const ds = LT_DS.some(([k]) => k === query.ds) ? query.ds : 'img';
+    return html`<div className="page">
+      <div className="td-bar" style=${{ flex: 'none' }}>
+        <${RadioGroup} type="button" value=${ds} onChange=${(e) => go('corpus', { ds: e.target.value })}>
+          ${LT_DS.map(([k, n]) => html`<${Radio} key=${k} value=${k}>${n}<//>`)}
+        <//>
+      </div>
+      <${CorpusView} key=${ds} ds=${ds} query=${query} />
+    </div>`;
+  }
+
   function LabelPage({ query, cities }) {
     const ds = LT_DS.some(([k]) => k === query.ds) ? query.ds : 'img';
-    const view = ['results', 'corpus'].includes(query.view) ? query.view : 'tasks';
+    const view = query.view === 'results' ? 'results' : 'tasks';
     const tid = Number(query.task || 0);
     const [meta, refreshMeta] = usePoll(() => api('/api/lt/meta'), 0);
     const [creating, setCreating] = useState(false);
@@ -2004,12 +2051,12 @@
       : ds === 'sen' ? [['review', '清理 AI 需复核的（flag 6）'], ['all', '清理全部 AI 标注（flag 4、6）']]
       : [['review', '清理需复核的（样本或思维链）'], ['all', '清理全部标注结果']];
     return html`<div className="page">
-      <${Card} title="AI 标注" style=${{ flex: 'none' }}
-        help="按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 直接读客户评论表，看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列（人工复核过的不动）。任务记录、进度、日志存 MySQL，服务重启后还在。「标注结果」看思维链和生成样本（交付格式也从这里导出）；「原始语料」看每个数据集用到的原始资料（客服对话包、讲解包、点评图片、评论表，以及前身项目已交付的客服会话 / 讲解评价 / 个性化讲解 / 景点图片），只读。"
-        sub=${info ? info.flow : ''}
+      <${Card} title=${LT_NAME[ds]} style=${{ flex: 'none' }}
+        help="按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 直接读客户评论表，看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列（人工复核过的不动）。任务记录、进度、日志存 MySQL，服务重启后还在。「标注结果」看思维链和生成样本（交付格式也从这里导出）。每个数据集用到的原始资料在左侧「原始语料」页。"
+        note=${info ? info.flow : ''}
         extra=${html`<span className="toolbar">
           <${RadioGroup} type="button" value=${tid ? '' : view} onChange=${(e) => go('label', { ds, view: e.target.value === 'tasks' ? '' : e.target.value })}>
-            <${Radio} value="tasks">标注任务<//><${Radio} value="results">标注结果<//><${Radio} value="corpus">原始语料<//>
+            <${Radio} value="tasks">标注任务<//><${Radio} value="results">标注结果<//>
           <//>
           <${Dropdown} trigger="click" position="bottomRight" disabled=${!ready} render=${html`<${Dropdown.Menu}>
               ${clearItems.map(([k, t]) => html`<${Dropdown.Item} key=${k} type=${k === 'all' ? 'danger' : undefined} onClick=${() => setClr(k)}>${t}<//>`)}
@@ -2028,7 +2075,6 @@
       ${!ready ? html`<${Card} title=${LT_NAME[ds]} className="fill"><${Banner} type="info" closeIcon=${null} description=${info.reason} />
 <//>`
         : tid ? html`<${LtTaskDetail} id=${tid} onBack=${() => go('label', { ds })} />`
-          : view === 'corpus' ? html`<${CorpusView} ds=${ds} query=${query} />`
           : view === 'results' ? (ds === 'img' ? html`<${ImgResults} query=${query} cities=${cities} meta=${meta} tick=${tick} />` : html`<${CotResults} ds=${ds} meta=${meta} query=${query} tick=${tick} />`)
             : html`<${LtTaskList} ds=${ds} tick=${tick} onOpen=${(id) => go('label', { ds, task: id })} />`}
       ${creating && meta && html`<${LtCreate} ds=${ds} meta=${meta} cities=${cities} onClose=${() => setCreating(false)}
@@ -2263,7 +2309,7 @@
   }
 
   /** 右侧：迁移任务列表 + 进度和日志 */
-  function MigrationsCard({ focus, onDone }) {
+  function MigrationsCard({ focus, onDone, empty = '勾选左边的表点「迁移选中」，或点「补齐缺的表」' }) {
     const [list, refresh] = usePoll(() => api('/api/dm/migrations'), 3000);
     const [cur, setCur] = useState(null);
     const [job, setJob] = useState(null);
@@ -2290,7 +2336,7 @@
     const items = (list && list.items) || [];
     return html`<${Card} title="迁移 / 补表任务" sub=${items.length ? `${items.length} 个` : ''} className="fill" bodyClass="scroll"
         help="本次服务启动以来的迁移和补表任务（服务重启后清空，写进去的数据不受影响）。停止：正在推的表写完当前这段就停，已写入的保留，之后选「断点续推」接着推；补表只往空表里写，重跑会接着补没写的表。">
-      ${!items.length && html`<${Empty} description="勾选左边的表点「迁移选中」，或点「补齐缺的表」" />`}
+      ${!items.length && html`<${Empty} description=${empty} />`}
       ${items.map((j) => html`<div key=${j.id} className=${'job-item' + (cur === j.id ? ' on' : '')} onClick=${() => setCur(cur === j.id ? null : j.id)}>
         <div style=${{ display: 'flex', gap: 8, alignItems: 'center' }}><${Tag} size="small" color=${ST[j.status][0]}>${j.stopping ? '停止中' : ST[j.status][1]}<//>
           <span className="sm ell" style=${{ flex: 1 }}>${j.kind === 'ensure' ? html`<b>补表</b> · ${j.to.name}${j.from ? `（从 ${j.from.name} 复制）` : ''}` : `${j.from.name} → ${j.to.name}`}</span><span className="num sm muted">${j.done}/${j.total}</span></div>
@@ -2415,7 +2461,7 @@
         <${Button} theme="solid" icon=${html`<${Ic.IconExport} />`} disabled=${!sel.length} onClick=${() => setMigrate(true)}>迁移选中${sel.length ? `（${sel.length}）` : ''}<//>
       </div>
       <div className="row2 fill" style=${{ gridTemplateColumns: 'minmax(0, 1fr) 380px' }}>
-        <${Card} className="fill" bodyClass="scroll flush" title="数据地图" sub=${cur ? `${cur.name} · ${cur.database}${d ? ' · ' + d.version : ''}` : ''}
+        <${Card} className="fill" bodyClass="scroll flush" title="表清单" sub=${cur ? `${cur.name} · ${cur.database}${d ? ' · ' + d.version : ''}` : ''}
           extra=${html`<${Input} size="small" value=${kw} onChange=${setKw} showClear placeholder="搜表名 / 说明" style=${{ width: 200 }} prefix=${html`<${Ic.IconSearch} style=${{ marginLeft: 6 }} />`} />
             <${Button} size="small" icon=${html`<${Ic.IconRefresh} />`} onClick=${load} title="刷新" />`}
           help="工作台用到的全部 MySQL 表：config.yaml tables 段 + import-ref 建的参考资料表，按用途分组。行数、大小是 information_schema 的估算值，点开表可精确计数。点一行看字段、DDL、数据；勾选后可迁移到别的数据源（这里没有的表也能勾：在目标库按项目建表语句建、从 data/ 补数据）。「补齐缺的表」在当前数据源上建缺的表并写入数据；「同步注释」把表 / 字段注释改成项目统一的说明。">
@@ -2622,7 +2668,7 @@
     const texts = (x.media || []).filter((m) => m.text_path);
 
     return html`<div className="page fg">
-      <${Card} title="字段手册" style=${{ flex: 'none' }}
+      <${Card} title=${window.FG_STANDALONE ? '字段手册' : '数据集与样例'} style=${{ flex: 'none' }}
         help="七个数据集的多模态思维链（ai-label/2.0）样例。中间是一条样本的完整 JSON；鼠标移到字段上看字段解释（类型、必填、取值、说明，以及它引用了谁、被谁引用），移到左侧连线上看这条引用的含义。点 ▸ 可折叠。样例由 docs/样例/build_standard_samples.py 生成并逐条校验。"
         sub=${`${d.schema} · ${Object.keys(d.samples).length} 条样例`}
         extra=${html`<${RadioGroup} type="button" value=${task} onChange=${(e) => pick({ task: e.target.value })}>
@@ -2709,59 +2755,82 @@
     </div>`;
   }
 
+  // 页面：[名称, 分组, 一句话说明]。分组决定左侧导航的归类，说明显示在页面顶部
   const PAGES = {
-    overview: ['总览', '审核与图片采集进度'],
-    review: ['核对', '快捷键 1–9 保留、Enter 审核完成、S 跳过、←/→ 翻景区'],
-    images: ['图片采集', '进已审核 POI 的携程主页翻点评，把点评图片写进 MySQL'],
-    data: ['数据预览', '客户景区表 + ctrip_poi_info + approval，点一行看详情'],
-    gallery: ['图片预览', '按城市 / 景区 / POI 筛选，点开看大图和图片信息'],
-    jobs: ['任务中心', '任务按提交顺序逐个执行；遇到登录 / 验证会停在「需要人工」'],
-    label: ['AI 标注', '每个数据集建标注任务，后台排队依次跑：CS / GE / NAR 从生成训练数据到思维链一套做完，IMG 直接标注'],
-    guide: ['字段手册', '七个数据集的多模态思维链样例：完整 JSON，鼠标移到字段或连线看解释'],
-    dmap: ['数据地图', '工作台用到的全部表：看 DDL、字段、阅览数据，选数据源迁移；数据源在 设置 → 数据源 维护'],
-    settings: ['设置', 'AI 判断、数据源、核对、图片采集的开关和参数'],
+    overview: ['总览', '', '核对、图片采集、训练数据的整体进度'],
+    review: ['核对', '景区核对', '把客户景区对到携程 POI：快捷键 1–9 保留、Enter 审核完成、S 跳过、←/→ 翻景区'],
+    data: ['景区数据', '景区核对', '客户景区表的每个景区：核对状态、保留的携程 POI、图片采集情况，点一行看详情'],
+    images: ['图片采集', '景点图片', '已审核景区保留的 POI：进携程主页翻点评，把点评图片写进 MySQL'],
+    gallery: ['图片库', '景点图片', '采到的点评图片，按城市 / 景区 / POI 筛选，点开看大图和图片信息'],
+    label: ['AI 标注', '训练数据', '五个数据集建标注任务，后台排队跑：CS / GE / NAR 从生成到思维链一套做完，IMG / SEN 直接标注'],
+    corpus: ['原始语料', '训练数据', '每个数据集生成和标注用到的原始资料（客服对话包、讲解包、点评图片、评论表、已交付数据），只读；要建表补数据去「数据地图 → 补齐缺的表」'],
+    guide: ['字段手册', '训练数据', '七个数据集的多模态思维链样例：完整 JSON，鼠标移到字段或连线看解释'],
+    jobs: ['任务中心', '系统', '所有后台任务在这里看：采集 / 审核、AI 标注、迁移 / 补表'],
+    dmap: ['数据地图', '系统', '工作台用到的全部 37 张表：字段、DDL、阅览数据；补齐缺的表、同步注释、迁移到别的数据源'],
+    settings: ['设置', '系统', 'AI 判断、核对、图片采集、浏览器、数据源'],
   };
   const NAV = [
-    ['overview', '总览', Ic.IconHome], ['review', '核对', Ic.IconCheckboxTick], ['images', '图片采集', Ic.IconCamera],
-    ['data', '数据预览', Ic.IconGridView], ['gallery', '图片预览', Ic.IconGallery], ['label', 'AI 标注', Ic.IconScan], ['guide', '字段手册', Ic.IconBookStroked], ['dmap', '数据地图', Ic.IconServer], ['jobs', '任务中心', Ic.IconList],
+    ['', [['overview', Ic.IconHome]]],
+    ['景区核对', [['review', Ic.IconCheckboxTick], ['data', Ic.IconGridView]]],
+    ['景点图片', [['images', Ic.IconCamera], ['gallery', Ic.IconGallery]]],
+    ['训练数据', [['label', Ic.IconScan], ['corpus', Ic.IconFolderOpen], ['guide', Ic.IconBookStroked]]],
+    ['系统', [['jobs', Ic.IconList], ['dmap', Ic.IconServer], ['settings', Ic.IconSetting]]],
   ];
 
-  /** 左侧深色图标栏：导航 + 搜索 / 提醒 / 核对人（不再单独占一行顶栏，页面用满高度） */
-  function Rail({ route, health, follow, onReviewer }) {
+  /** 左侧图标栏：按工作流程分组（组间细线隔开），鼠标停留显示页面名。底部：搜景区、提醒、核对人 */
+  function Sidebar({ route, health, follow, onReviewer }) {
     const [kw, setKw] = useState('');
     const alerts = [];
     if (health && health.need_human) alerts.push({ text: `${health.need_human} 个任务需要人工处理（登录 / 验证）`, to: 'jobs' });
     if (follow && follow.paused) alerts.push({ text: `边核对边采集已暂停：${follow.message || '手动暂停'}`, to: 'images' });
     if (health && health.ok === false) alerts.push({ text: `数据库异常：${health.error || ''}`, to: 'overview' });
     const reviewer = (health && health.reviewer) || '';
+    const running = health ? (health.current_job ? 1 : 0) + (health.queued || 0) : 0;
+    const badge = { jobs: running || null };
     const search = () => { if (kw.trim()) go('data', { q: kw.trim() }); };
-    return html`<nav className="rail">
-      <div className="logo" title="景区 POI 数据工作台"><${Ic.IconMapPin} /></div>
-      ${NAV.map(([k, t, I]) => html`<${Tooltip} key=${k} content=${t} position="right">
-        <a className=${route === k ? 'on' : ''} href=${'#/' + k} aria-label=${t}><${I} /></a><//>`)}
-      <span className="grow"></span>
-      <${Tooltip} content="设置（AI 判断 / 核对 / 采集）" position="right"><a className=${route === 'settings' ? 'on' : ''} href="#/settings" aria-label="设置"><${Ic.IconSetting} /></a><//>
-      <${Popover} trigger="click" position="rightBottom" content=${html`<div style=${{ padding: 12, width: 300 }}>
-          <${Input} value=${kw} onChange=${setKw} onEnterPress=${search} autoFocus showClear placeholder="景区名 / 别名 / 景区ID，回车"
-            prefix=${html`<${Ic.IconSearch} style=${{ marginLeft: 6 }} />`} /></div>`}>
-        <a aria-label="搜索景区" title="搜索景区"><${Ic.IconSearch} /></a>
-      <//>
-      <${Popover} trigger="click" position="rightBottom" content=${html`<div style=${{ width: 320, padding: '10px 14px' }}>
-          <div style=${{ fontWeight: 600, marginBottom: 4 }}>提醒</div>
-          ${alerts.length ? alerts.map((x, i) => html`<div className="alert-item" key=${i} onClick=${() => go(x.to)}>${x.text}</div>`)
-            : html`<div className="muted" style=${{ padding: '8px 0' }}>没有需要处理的事项</div>`}</div>`}>
-        <a aria-label="提醒" title="提醒" className="bell"><${Ic.IconBell} />${alerts.length > 0 && html`<i className="dot"></i>`}</a>
-      <//>
-      <${Dropdown} position="rightBottom" render=${html`<${Dropdown.Menu}>
-          <${Dropdown.Title}>${reviewer ? `核对人：${reviewer}` : '还没设置核对人'}<//>
-          <${Dropdown.Item} icon=${html`<${Ic.IconUser} />`} onClick=${onReviewer}>设置核对人<//>
-          <${Dropdown.Item} icon=${html`<${Ic.IconDownload} />`} onClick=${() => window.open('/api/export.csv')}>导出核对结果 CSV<//>
-          <${Dropdown.Item} icon=${html`<${Ic.IconFile} />`} onClick=${() => window.open('/docs')}>接口文档<//>
-        <//>`}>
-        <span className="me" title=${reviewer || '设置核对人'}><${Avatar} size="small" style=${{ background: 'linear-gradient(135deg,#8b6cff,#e0703a)' }}>
-          ${reviewer ? reviewer.slice(0, 1) : html`<${Ic.IconUser} />`}<//></span>
-      <//>
+    const item = (k, I) => {
+      const t = PAGES[k][0];
+      return html`<${Tooltip} key=${k} content=${badge[k] ? `${t}（${badge[k]} 个在跑 / 排队）` : t} position="right">
+        <a className=${route === k ? 'on' : ''} href=${'#/' + k} aria-label=${t}><${I} />${badge[k] ? html`<b className="badge">${badge[k]}</b>` : ''}</a><//>`;
+    };
+    const tool = (label, icon) => html`<a aria-label=${label} title=${label}>${icon}</a>`;
+    return html`<nav className="side">
+      <div className="brand" title="景区 POI 数据工作台"><div className="logo"><${Ic.IconMapPin} /></div></div>
+      <div className="nav">
+        ${NAV.map(([g, items]) => html`<div key=${g || 'home'} className="grp">
+          ${g ? html`<div className="gt"></div>` : ''}
+          ${items.map(([k, I]) => item(k, I))}
+        </div>`)}
+      </div>
+      <div className="foot">
+        <${Popover} trigger="click" position="rightBottom" content=${html`<div style=${{ padding: 12, width: 300 }}>
+            <${Input} value=${kw} onChange=${setKw} onEnterPress=${search} autoFocus showClear placeholder="景区名 / 别名 / 景区ID，回车"
+              prefix=${html`<${Ic.IconSearch} style=${{ marginLeft: 6 }} />`} /></div>`}>
+          ${tool('搜景区', html`<${Ic.IconSearch} />`)}
+        <//>
+        <${Popover} trigger="click" position="rightBottom" content=${html`<div style=${{ width: 320, padding: '10px 14px' }}>
+            <div style=${{ fontWeight: 600, marginBottom: 4 }}>提醒</div>
+            ${alerts.length ? alerts.map((x, i) => html`<div className="alert-item" key=${i} onClick=${() => go(x.to)}>${x.text}</div>`)
+              : html`<div className="muted" style=${{ padding: '8px 0' }}>没有需要处理的事项</div>`}</div>`}>
+          ${tool(alerts.length ? `提醒（${alerts.length}）` : '提醒', html`<span className="bell"><${Ic.IconBell} />${alerts.length > 0 && html`<i className="dot"></i>`}</span>`)}
+        <//>
+        <${Dropdown} position="rightBottom" render=${html`<${Dropdown.Menu}>
+            <${Dropdown.Title}>${reviewer ? `核对人：${reviewer}` : '还没设置核对人'}<//>
+            <${Dropdown.Item} icon=${html`<${Ic.IconUser} />`} onClick=${onReviewer}>设置核对人<//>
+            <${Dropdown.Item} icon=${html`<${Ic.IconDownload} />`} onClick=${() => window.open('/api/export.csv')}>导出核对结果 CSV<//>
+            <${Dropdown.Item} icon=${html`<${Ic.IconFile} />`} onClick=${() => window.open('/docs')}>接口文档<//>
+          <//>`}>
+          <a className="me" aria-label="核对人" title=${reviewer ? `核对人：${reviewer}` : '设置核对人'}><${Avatar} size="extra-small" style=${{ background: 'linear-gradient(135deg,#8b6cff,#e0703a)', flex: 'none' }}>
+            ${reviewer ? reviewer.slice(0, 1) : html`<${Ic.IconUser} />`}<//></a>
+        <//>
+      </div>
     </nav>`;
+  }
+
+  /** 页面顶部：所在分组 › 页面名 + 这页做什么 */
+  function PageHead({ route }) {
+    const [t, , d] = PAGES[route];
+    return html`<div className="phead"><h2>${t}</h2>${d && html`<${Help} text=${d} />`}</div>`;
   }
 
   function ReviewerModal({ visible, current, onClose, onSaved }) {
@@ -2783,7 +2852,10 @@
   function App() {
     const { path, query } = useHash();
     const TD_LT = { cs: 'cs', eval: 'ge', narr: 'nar' };
-    useEffect(() => { if (path === 'td') go('label', { ds: TD_LT[query.ds] || 'cs', view: 'results', q: query.sid || '' }); }, [path]); // eslint-disable-line
+    useEffect(() => {
+      if (path === 'td') go('label', { ds: TD_LT[query.ds] || 'cs', view: 'results', q: query.sid || '' });
+      if (path === 'label' && query.view === 'corpus') { const { view, ...rest } = query; go('corpus', rest); } // 旧链接：原始语料原来在 AI 标注里
+    }, [path, query.view]); // eslint-disable-line
     const route = PAGES[path] ? path : 'overview';
     const [health, refreshHealth] = usePoll(() => api('/api/health'), 5000);
     const [follow, refreshFollow] = usePoll(() => api('/api/follow'), 2000);
@@ -2798,13 +2870,15 @@
     else if (route === 'gallery') page = html`<${GalleryPage} ...${props} />`;
     else if (route === 'jobs') page = html`<${JobsPage} ...${props} />`;
     else if (route === 'label') page = html`<${LabelPage} ...${props} />`;
+    else if (route === 'corpus') page = html`<${CorpusPage} ...${props} />`;
     else if (route === 'guide') page = html`<${FieldGuidePage} ...${props} />`;
     else if (route === 'dmap') page = html`<${DataMapPage} ...${props} />`;
     else if (route === 'settings') page = html`<${SettingsPage} refreshHealth=${refreshHealth} />`;
     useEffect(() => { document.title = `${PAGES[route][0]} · 景区 POI 数据工作台`; }, [route]);
     return html`<div className="frame">
-      <${Rail} route=${route} health=${health} follow=${follow} onReviewer=${() => setRv(true)} />
+      <${Sidebar} route=${route} health=${health} follow=${follow} onReviewer=${() => setRv(true)} />
       <div className="main">
+        ${route !== 'overview' && html`<${PageHead} route=${route} />`}
         <div className="content">
           <${ReviewPage} visible=${route === 'review'} ...${props} />
           ${page}
