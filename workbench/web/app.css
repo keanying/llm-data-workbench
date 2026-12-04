@@ -476,3 +476,5 @@ a:hover { color: var(--semi-color-link-hover); }
 .kvt { width: 100%; border-collapse: collapse; font-size: 12px; }
 .kvt th, .kvt td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: top; }
 .kvt th { color: var(--ink-3); font-weight: 500; white-space: nowrap; }
+.cp-imgs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.cp-imgs img { height: 150px; max-width: 100%; object-fit: cover; border-radius: 8px; background: var(--soft); display: block; }

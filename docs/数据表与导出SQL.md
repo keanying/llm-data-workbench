@@ -11,7 +11,7 @@
 |---|---|---|---|
 | `pft_ai_dim_prd_scenic_base_yr_f` | `scenic_id` | 客户景区表，一行一个景区（约 1.7 万） | 读景区信息；**写两列**：`ctrip_poi_info`（`POI_INFO_COL`，核对后保留的携程 POI，JSON 数组 `[{"poiId","poiName","poiUri"}]`）、`approval`（`APPROVAL_COL`，1-已审核 0-未审核）。新环境没有这张表时 `python run.py import-scenic` 从 `data/scenic/` 建表导入 |
 | `ods_prd_poi_image_di` | `record_id` + `travel_date`（按天分区） | 景点图片交付表（客户建好） | 采到图片同步写入（坐标换成 WGS84，当天没分区自动加）；人工删除图片时同步删；**图片交付导出从这里读** |
-| `dwd_cus_cs_session_di` | `session_id` + `travel_date` | 智能客服对话：一行一通会话 | 生成时写入（同主键更新）；导出 / 数据查看读 |
+| `dwd_cus_cs_session_di` | `session_id` + `travel_date` | 智能客服对话：一行一通会话 | 生成时写入（同主键更新）；导出 / 「标注结果」读 |
 | `dwd_cus_cs_session_turn_di` | `session_id` + `turn_no` + `travel_date` | 智能客服对话：一行一句；`source` 列是这通会话的生成信息 JSON（每轮存同一份） | 同上；按生成方式 / 质检 / 生成日期筛选都看第 1 轮的 `source` |
 
 ### 2. 景区核对（工具自建，启动时自动建表）
@@ -169,7 +169,7 @@
 - 导出前的量级：`GET /api/images/delivery/stats`（SQL 见 1b）。
 - 代码里「已审核 POI」是 Python 解析 `ctrip_poi_info` 得到的，SQL 里用 `JSON_TABLE` 展开，结果相同（需要 MySQL 8.0）。
 
-### 2. 智能客服对话（训练数据 → 导出数据 → 从 MySQL 导出；数据查看；`GET /api/cs/export`）
+### 2. 智能客服对话（AI 标注 → 标注结果 → 导出 · 生成样本；`GET /api/cs/export`）
 
 - 会话表 JOIN 第 1 轮（`turn_no = 1`）拿 `source`，按条件筛选会话，再按会话取全部轮次。
 - 条件：生成方式（`source` 里 `"generate_method": "llm_rewrite" / "llm_expand"`）、质检（`"needs_review": true / false`）、城市（先查景区表这个城市的 `scenic_id`）、景区 ID / 名称、会话日期 `travel_date`、生成日期（`source.generated_at` 那天）、会话 ID。
@@ -189,7 +189,7 @@
 
 #### 客服对话按主题 / 意图统计
 
-「数据查看」里「方式 / 主题」那一列是**生成主题**：`source.topic_name`，没有时用 `source.intent_type`；「意图分类」那一列是**一级 / 二级意图**：`source.intent_class`（见下面的意图分类表）。两者都不是 T2 标注意图。L1 会话按规则不带标签，T2 意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖）要等 CS 标注时才产出。下面的 SQL 需要 MySQL 8（用到窗口函数和 JSON 函数）。`source` 每轮都带，统计会话只取第 1 轮。
+样本里的「方式 / 主题」是**生成主题**：`source.topic_name`，没有时用 `source.intent_type`；「意图分类」那一列是**一级 / 二级意图**：`source.intent_class`（见下面的意图分类表）。两者都不是 T2 标注意图。L1 会话按规则不带标签，T2 意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖）要等 CS 标注时才产出。下面的 SQL 需要 MySQL 8（用到窗口函数和 JSON 函数）。`source` 每轮都带，统计会话只取第 1 轮。
 
 ① 按生成主题统计：
 
@@ -288,7 +288,7 @@ ORDER BY 会话数 DESC;
 
 #### 客服对话意图分类（一级 / 二级 / 三级）
 
-码表在 `services/synth/cs_intents.py`（`TAXONOMY`），生成数据（`source.intent_class`）、导出 CSV（`intent_level1 / intent_level2 / intent_items`）、「数据查看」和 CS 标注（`output.intents[].category / subcategory`、`output.intent_class`）共用这一张表。新生成的会话在 `source.intent_class` 里直接带分类；之前生成的老数据没有这个字段，导出和「数据查看」按主题 / 情境 / 原始意图现推（改写模式认不出的原始意图留空，交给标注）。
+码表在 `services/synth/cs_intents.py`（`TAXONOMY`），生成数据（`source.intent_class`）、导出 CSV（`intent_level1 / intent_level2 / intent_items`）和 CS 标注（`output.intents[].category / subcategory`、`output.intent_class`）共用这一张表。新生成的会话在 `source.intent_class` 里直接带分类；之前生成的老数据没有这个字段，导出时按主题 / 情境 / 原始意图现推（改写模式认不出的原始意图留空，交给标注）。
 
 `intent_class` 的形状：`{"level1": "多意图复合", "level2": "2 个诉求", "items": [{"level1": "价格咨询", "level2": "门票价格"}, {"level1": "服务设施", "level2": "停车"}]}`；单意图时 `level1 / level2` 就是这个诉求的分类，`items` 只有一个。
 

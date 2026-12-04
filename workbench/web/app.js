@@ -774,7 +774,7 @@
       <div className=${'txt' + (t.msg_type === 'card' ? ' card' : '')}>${t.text}</div></div>`;
   }
 
-  /** 一条生成结果（客服会话 / 讲解评价 / 个性化讲解）：「处理记录」的数据交换和「数据查看」共用 */
+  /** 一条生成结果（客服会话 / 讲解评价 / 个性化讲解）：「处理记录」的数据交换和「标注结果」共用 */
   function RecordView({ rec }) {
     const src = rec.source || {};
     const flags = src.check_flags || [];
@@ -1110,7 +1110,7 @@
     </div>`;
   }
 
-  // ------------------------------------------------------------ 数据查看：MySQL 里已生成的训练数据（筛选、看完整内容、导出）
+  // ------------------------------------------------------------ 生成样本的交付格式导出（AI 标注 · 标注结果 → 导出）
   const TD_DS = [['cs', '智能客服对话'], ['eval', '讲解内容评价'], ['narr', '个性化讲解']];
   const TD_KEYS = {
     cs: ['method', 'city', 'scenic', 'review', 'gen_date', 'date_from', 'date_to', 'sid'],
@@ -1125,7 +1125,6 @@
       ['jsonl', '完整 JSONL（L1 + 答案 + source）'], ['json', '完整 JSON 数组'], ['csv', '表 CSV（含 record_json，Excel 直接打开）'],
       ...Object.entries(COT_FMT)],
   };
-  const TD_METHOD = { llm_rewrite: '改写真实对话', llm_expand: '按景区数据扩展', llm_eval: '讲解内容评价', llm_narr: '个性化讲解' };
   const parseYmd = (v) => (v && /^\d{8}$/.test(v) ? new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6)) : null);
   function tdExportUrl(ds, f, fmtKey) {
     const pick = Object.fromEntries(TD_KEYS[ds].map((k) => [k, f[k] || '']));
@@ -1134,180 +1133,9 @@
   const tdReview = (r) => html`<${Tag} size="small" color=${r.needs_review ? 'amber' : 'green'}>${r.needs_review ? '需复核' : '通过'}<//>`;
   const tdTime = (v) => html`<span className="num sm nw muted" title=${v || ''}>${(v || '').slice(5, 16) || '—'}</span>`;
 
-  function TdExportMenu({ ds, f, label, disabled, theme }) {
-    const items = TD_FMT[ds === 'cs' ? 'cs' : 'gd'];
-    return html`<${Dropdown} trigger="click" position="bottomRight" disabled=${disabled} render=${html`<${Dropdown.Menu}>
-        ${items.map(([k, t]) => html`<${Dropdown.Item} key=${k} onClick=${() => { window.location.href = tdExportUrl(ds, f, k); }}>${t}<//>`)}<//>`}>
-      <${Button} theme=${theme || 'light'} disabled=${disabled} icon=${html`<${Ic.IconDownload} />`}>${label}<//>
-    <//>`;
-  }
 
-  /** 一条样本：溯源信息 + 内容（和处理记录的「④ 生成结果」一样），可上一条 / 下一条、复制 / 下载 JSON */
-  function TdItemSheet({ ds, row, pos, onClose, onPrev, onNext }) {
-    const [rec, setRec] = useState(null);
-    const [err, setErr] = useState(null);
-    useEffect(() => {
-      setRec(null); setErr(null);
-      if (row) api(`/api/td/item?${qs({ ds, id: row.id, travel_date: row.travel_date })}`).then(setRec).catch((e) => setErr(e.message));
-    }, [ds, row && row.id, row && row.travel_date]);
-    useEffect(() => {
-      if (!row) return undefined;
-      const f = (e) => {
-        if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '')) return;
-        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); onPrev(); }
-        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); onNext(); }
-      };
-      window.addEventListener('keydown', f);
-      return () => window.removeEventListener('keydown', f);
-    });
-    const text = rec ? JSON.stringify(rec, null, 2) : '';
-    const copy = async () => { try { await navigator.clipboard.writeText(text); Toast.success('已复制'); } catch (e) { Toast.error('浏览器不让复制，用「下载 JSON」'); } };
-    const download = () => {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([text + '\n'], { type: 'application/json' }));
-      a.download = `${row.id}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    };
-    const g = (rec && rec.source) || {};
-    const kn = g.knowledge || {};
-    const basis = g.dialogue_id ? html`原始对话 <b>${g.dialogue_id}</b> · ${g.attraction_name || ''} · ${g.intent_type || ''}${g.source_url ? html` · <a href=${g.source_url} target="_blank" rel="noreferrer">原文</a>` : ''}`
-      : g.generate_method === 'llm_expand' ? html`${g.topic_name || g.topic || ''}${kn.spot ? ` · 讲解资料「${kn.spot}」（${kn.kind || ''} ${kn.unit_id || ''}）` : ''} · 景区表字段 ${(g.fact_fields || []).length} 个
-          ${(g.style_refs || []).length ? html`<div className="muted">参考问法：${g.style_refs.map((x) => x.dialogue_id + (x.dataset ? `（${x.dataset}）` : '')).join('、')}</div>` : ''}`
-        : g.kb_name ? html`${g.kb_name} · 知识单元 ${g.unit_id || '—'}${(g.fact_sources || []).length ? html`<div className="muted">出处：${g.fact_sources.map((x, i) => html`<span key=${i}>${i ? '；' : ''}${x.url
-          ? html`<a href=${x.url} target="_blank" rel="noreferrer">${x.publisher || x.title || x.url}</a>` : `${x.publisher || ''} ${x.title || ''}`}</span>`)}</div>` : ''}` : '—';
-    return html`<${SideSheet} visible=${!!row} onCancel=${onClose} closeOnEsc width=${780}
-      title=${row ? html`<span>${row.scenic_name || '—'} <span className="muted sm num" style=${{ fontWeight: 400, marginLeft: 6 }}>${row.id}</span></span>` : ''}
-      footer=${row && html`<div className="td-foot">
-        <${Button} icon=${html`<${Ic.IconChevronUp} />`} onClick=${onPrev} disabled=${!pos || pos.i <= 0}>上一条<//>
-        <${Button} icon=${html`<${Ic.IconChevronDown} />`} onClick=${onNext} disabled=${!pos || (pos.i >= pos.n - 1 && !pos.more)}>下一条<//>
-        <span className="muted sm">${pos ? `第 ${fmt(pos.i + 1)} / ${fmt(pos.total)} 条 · ↑↓ 翻页` : ''}</span>
-        <span className="grow"></span>
-        <${Button} icon=${html`<${Ic.IconCopy} />`} onClick=${copy} disabled=${!rec}>复制 JSON<//>
-        <${Button} theme="solid" icon=${html`<${Ic.IconDownload} />`} onClick=${download} disabled=${!rec}>下载这条 JSON<//>
-      </div>`}>
-      ${err ? html`<${Banner} type="danger" closeIcon=${null} description=${err} />` : !rec ? html`<div style=${{ padding: 40, textAlign: 'center' }}><${Spin} /></div>` : html`<div>
-        <div className="kv sm td-src">
-          <span>生成方式</span><div>${TD_METHOD[g.generate_method] || g.generate_method || '—'}${g.variant ? ` · 第 ${g.variant} 版` : ''}</div>
-          <span>依据</span><div>${basis}</div>
-          <span>意图分类</span><div>${csIntent(g.intent_class)}</div>
-          <span>模型</span><div>${g.model || '—'}${g.prompt_version ? html` <span className="muted">· 提示词 ${g.prompt_version}</span>` : ''}</div>
-          <span>生成时间</span><div>${g.generated_at || '—'}</div>
-        </div>
-        ${g.facts && Object.keys(g.facts).length ? html`<details className="td-facts"><summary className="muted sm">用到的景区资料（${Object.keys(g.facts).length} 项）</summary>
-          <div className="kv sm">${Object.entries(g.facts).map(([k, v]) => html`<span key=${'k' + k}>${k}</span><div key=${'v' + k}>${String(v)}</div>`)}</div></details>` : ''}
-        <${RecordView} rec=${rec} />
-      </div>`}
-    <//>`;
-  }
 
-  function TdPage({ query, cities }) {
-    const ds = TD_DS.some(([k]) => k === query.ds) ? query.ds : 'cs';
-    const f = Object.fromEntries(TD_KEYS[ds].map((k) => [k, query[k] || '']));
-    const fkey = qs({ ds, ...f });
-    // 筛选条件放在地址栏里：刷新、收藏、发链接给别人都还是这批数据
-    const setQ = (patch) => go('td', { ds, ...f, ...patch });
-    const setK = (k) => (v) => setQ({ [k]: v || '' });
-    const [kw, setKw] = useState(f.scenic);
-    const [sidKw, setSidKw] = useState(f.sid);
-    const [sel, setSel] = useState([]);
-    const [cur, setCur] = useState(-1);
-    useEffect(() => { setKw(query.scenic || ''); setSidKw(query.sid || ''); setSel([]); setCur(-1); }, [fkey]); // eslint-disable-line
-    const [sum, refreshSum] = usePoll(() => api('/api/td/summary'), 0);
-    const list = useInfinite('/api/td/list', { ds, ...f }, 50);
-    const row = cur >= 0 ? list.items[cur] : null;
-    const filtered = TD_KEYS[ds].some((k) => f[k]);
-    const scenicCol = (sub) => ({ title: '景区', dataIndex: 'scenic_name', width: 200, render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div>
-      <div className="d ell">${sub(r)}</div></div>` });
-    const preview = (title) => ({ title, dataIndex: 'preview', render: (v, r) => html`<div className="cell-2"><div className="ell sm" title=${v}>${v || '—'}</div>
-      ${r.needs_review && r.flags.length ? html`<div className="d ell" style=${{ color: '#9a5b00' }} title=${r.flags.join('；')}>${r.flags.join('；')}</div>` : ''}</div>` });
-    const cols = {
-      cs: [
-        { title: '质检', dataIndex: 'needs_review', width: 74, render: (v, r) => tdReview(r) },
-        scenicCol((r) => [shortCity(r.city), r.scenic_id].filter(Boolean).join(' · ')),
-        { title: '方式 / 主题', dataIndex: 'topic', width: 150, render: (v, r) => html`<div className="cell-2"><div className="ell">${r.method_name} · ${v || '—'}</div>
-          <div className="d">${r.variant ? `第 ${r.variant} 版 · ` : ''}${r.channel || ''}</div></div>` },
-        { title: '意图分类', dataIndex: 'intent_l1', width: 150, render: (v, r) => html`<div className="cell-2"><div className="ell">${v || '—'}${r.intent_l2 ? ` / ${r.intent_l2}` : ''}</div>
-          ${r.intent_items ? html`<div className="d ell" title=${r.intent_items}>${r.intent_items}</div>` : ''}</div>` },
-        preview('游客首句'),
-        { title: '消息', dataIndex: 'turns', width: 58, align: 'right', render: (v) => html`<span className="num">${v}</span>` },
-        { title: '结束 / 满意度', dataIndex: 'end_type', width: 132, render: (v, r) => html`<div className="cell-2"><div className="ell sm">${v || '—'}</div><div className="d">${r.satisfaction != null ? `${r.satisfaction} 分` : '未评'}</div></div>` },
-        { title: '会话时间', dataIndex: 'start_time', width: 104, render: tdTime },
-        { title: '生成时间', dataIndex: 'generated_at', width: 104, render: tdTime },
-      ],
-      eval: [
-        { title: '质检', dataIndex: 'needs_review', width: 74, render: (v, r) => tdReview(r) },
-        scenicCol((r) => r.spot && r.spot !== r.scenic_name ? r.spot : [shortCity(r.city), r.scenic_id].filter(Boolean).join(' · ')),
-        { title: '结论 / 总分', dataIndex: 'verdict', width: 116, render: (v, r) => html`<span className="nw"><${Tag} size="small" color=${{ 合格: 'green', 需改进: 'amber', 不合格: 'red' }[v] || 'grey'}>${v || '—'}<//>
-          ${r.score != null ? html` <b className="num">${r.score}</b>` : ''}</span>` },
-        { title: '放进的问题', dataIndex: 'issues', width: 86, align: 'right', render: (v) => html`<span className="num">${v ?? '—'}</span>` },
-        preview('讲解文字'),
-        { title: '知识来源', dataIndex: 'kb_kind', width: 120, render: (v) => html`<span className="ell sm">${v || '—'}</span>` },
-        { title: '生成时间', dataIndex: 'generated_at', width: 104, render: tdTime },
-      ],
-      narr: [
-        { title: '质检', dataIndex: 'needs_review', width: 74, render: (v, r) => tdReview(r) },
-        scenicCol((r) => r.spot || [shortCity(r.city), r.scenic_id].filter(Boolean).join(' · ')),
-        { title: '游客客群', dataIndex: 'visitor_group', width: 96, render: (v) => v || '—' },
-        { title: '字数', dataIndex: 'char_count', width: 86, align: 'right', render: (v, r) => html`<span className="num nw">${v ?? '—'}<span className="muted"> / ${r.char_limit ?? '—'}</span></span>` },
-        preview('参考讲解词'),
-        { title: '知识来源', dataIndex: 'kb_kind', width: 120, render: (v) => html`<span className="ell sm">${v || '—'}</span>` },
-        { title: '生成时间', dataIndex: 'generated_at', width: 104, render: tdTime },
-      ],
-    }[ds];
-    const s = sum && sum[ds];
-    const tabLabel = (k, n) => {
-      const x = sum && sum[k];
-      return html`<span>${n}${x ? (x.total == null ? html` <${Tooltip} content=${x.error}><span style=${{ color: '#c62828' }}>!</span><//>` : html` <b className="num">${fmt(x.total)}</b>`) : ''}</span>`;
-    };
-    const go2 = (i) => {
-      if (i < 0) return;
-      if (i < list.items.length) setCur(i);
-      else if (list.hasMore) { list.loadMore(); Toast.info('正在加载下一页，稍后再按一次'); }
-    };
-    return html`<div className="page">
-      <${Card} title="已生成的训练数据" style=${{ flex: 'none' }}
-        help="直接查 MySQL 里已经生成的样本：服务重启、刷新页面都还在。「AI 标注」任务详情里的「处理记录」只是最近 1000 条（内存里），这里是全部。筛选条件和导出完全一致，看到的就是导出的那一批；筛选条件保存在地址栏，刷新不丢。"
-        sub=${s && s.total != null ? `MySQL 里共 ${fmt(s.total)} 条${s.review ? `，需复核 ${fmt(s.review)}` : ''}${ds === 'cs' && s.rewrite != null ? `（改写 ${fmt(s.rewrite)} · 扩展 ${fmt(s.expand)}）` : ''}` : ''}
-        extra=${html`<span className="toolbar">
-          <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => { list.reload(); refreshSum(); }}>刷新<//>
-          <${TdExportMenu} ds=${ds} f=${f} theme="solid" label=${`导出${filtered ? '筛选结果' : '全部'}${list.total != null ? ` ${fmt(list.total)} 条` : ''}`} disabled=${!list.total} />
-        </span>`}>
-        <div className="td-bar">
-          <${RadioGroup} type="button" value=${ds} onChange=${(e) => go('td', { ds: e.target.value })}>
-            ${TD_DS.map(([k, n]) => html`<${Radio} key=${k} value=${k}>${tabLabel(k, n)}<//>`)}
-          <//>
-          ${ds === 'cs' && html`<${Select} value=${f.method} onChange=${setK('method')} style=${{ width: 140 }}
-            optionList=${[{ value: '', label: '全部生成方式' }, { value: 'llm_rewrite', label: '改写真实对话' }, { value: 'llm_expand', label: '按景区数据扩展' }]} />`}
-          <${CitySelect} value=${f.city} onChange=${setK('city')} cities=${cities} style=${{ width: 120 }} />
-          <${Input} value=${kw} onChange=${setKw} onEnterPress=${() => setK('scenic')(kw.trim())} onClear=${() => setK('scenic')('')} showClear
-            placeholder="景区ID 或名称，逗号分隔，回车" prefix=${html`<${Ic.IconSearch} />`} style=${{ width: 220 }} />
-          <${Select} value=${f.review} onChange=${setK('review')} style=${{ width: 110 }}
-            optionList=${[{ value: '', label: '全部质检' }, { value: 'ok', label: '质检通过' }, { value: 'review', label: '需复核' }]} />
-          ${ds === 'eval' && html`<${Select} value=${f.verdict} onChange=${setK('verdict')} style=${{ width: 110 }}
-            optionList=${[{ value: '', label: '全部结论' }, ...['合格', '需改进', '不合格', '拒答'].map((x) => ({ value: x, label: x }))]} />`}
-          <${DatePicker} value=${parseYmd(f.gen_date)} onChange=${(d) => setK('gen_date')(d ? ymd(d) : '')} placeholder="生成日期" style=${{ width: 140 }} density="compact" />
-          ${ds === 'cs' && html`<${DatePicker} type="dateRange" value=${f.date_from && f.date_to ? [parseYmd(f.date_from), parseYmd(f.date_to)] : null}
-            onChange=${(v) => setQ({ date_from: v && v[0] ? ymd(v[0]) : '', date_to: v && v[1] ? ymd(v[1]) : '' })}
-            placeholder=${['会话开始', '会话结束']} style=${{ width: 230 }} density="compact" />`}
-          <${Input} value=${sidKw} onChange=${setSidKw} onEnterPress=${() => setK('sid')(sidKw.trim())} onClear=${() => setK('sid')('')} showClear
-            placeholder=${ds === 'cs' ? 'session_id，回车' : ds === 'eval' ? 'eval_task_id，回车' : 'request_id，回车'} style=${{ width: 190 }} />
-          ${filtered && html`<a className="sm" onClick=${() => go('td', { ds })}>清空筛选</a>`}
-        </div>
-      <//>
-      <${Card} title=${TD_DS.find((x) => x[0] === ds)[1]} className="fill" bodyClass="flush"
-        sub=${list.total != null ? `${filtered ? '符合条件' : '共'} ${fmt(list.total)} 条${ds === 'cs' && list.turns ? ` · ${fmt(list.turns)} 条消息` : ''} · 新生成的在前 · 点一行看完整内容` : ''}
-        extra=${sel.length ? html`<span className="toolbar"><span className="muted sm">已选 ${sel.length} 条</span>
-          <${TdExportMenu} ds=${ds} f=${{ sid: sel.join(',') }} label="导出选中" />
-          <${Button} theme="borderless" onClick=${() => setSel([])}>取消选择<//></span>` : null}>
-        <${InfiniteTable} list=${list} columns=${cols} rowKey="id" unit="条"
-          onRowClick=${(r) => setCur(list.items.indexOf(r))} rowClassName=${(r) => (row && r.id === row.id ? 'td-cur' : '')}
-          rowSelection=${{ selectedRowKeys: sel, onChange: (keys) => setSel(keys) }}
-          emptyText=${filtered ? '没有符合条件的数据，换个筛选条件试试' : 'MySQL 里还没有这类数据：到「AI 标注」新建标注任务生成（工作台生成的数据只写 MySQL）'} />
-      <//>
-      <${TdItemSheet} ds=${ds} row=${row} onClose=${() => setCur(-1)}
-        pos=${row ? { i: cur, n: list.items.length, total: list.total, more: list.hasMore } : null}
-        onPrev=${() => go2(cur - 1)} onNext=${() => go2(cur + 1)} />
-    </div>`;
-  }
+
 
   /** 断点水印：这个数据集已完成多少个生成单元；停掉再开始会跳过它们接着跑 */
   function WatermarkLine({ ds, tick }) {
@@ -1607,7 +1435,6 @@
             <${LtOps} t=${t} size="default" onChanged=${(r) => { if (r && r.deleted != null) onBack(); else refresh(); }} />
             <span className="grow"></span>
             <${Button} icon=${html`<${Ic.IconArticle} />`} onClick=${toResults}>${img ? '看标注结果' : '看本任务的标注结果'}<//>
-            ${!img && !sen && html`<${Button} theme="borderless" onClick=${() => go('td', { ds: LT_TD[t.dataset] })}>看生成的样本<//>`}
           </div>
         <//>
         <${Card} title="参数" bodyClass="scroll">
@@ -1896,7 +1723,6 @@
         <${Button} icon=${html`<${Ic.IconChevronDown} />`} onClick=${onNext} disabled=${!pos || (pos.i >= pos.n - 1 && !pos.more)}>下一条<//>
         <span className="muted sm">${pos ? `第 ${fmt(pos.i + 1)} / ${fmt(pos.total)} 条 · ↑↓ 翻页` : ''}</span>
         <span className="grow"></span>
-        ${ds !== 'sen' && html`<${Button} onClick=${() => go('td', { ds: LT_TD[ds], sid: row.record_id })}>在数据查看里打开样本<//>`}
       </div>`}>
       ${!d ? html`<${Spin} />` : d.error ? html`<${Banner} type="danger" closeIcon=${null} description=${d.error} />` : html`<div>
         <div className="lb-res"><span className="muted sm">质检</span> <${Tag} size="small" color=${q.needs_review ? 'amber' : 'green'}>${q.needs_review ? '需复核' : '通过'}<//>
@@ -1951,10 +1777,13 @@
         extra=${html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
           <${Dropdown} trigger="click" position="bottomRight" render=${html`<${Dropdown.Menu}>
-              <${Dropdown.Title}>${filtered ? '按当前筛选' : '全部'}<//>
+              <${Dropdown.Title}>思维链 · ${filtered ? '按当前筛选' : '全部'}<//>
               ${Object.entries((meta && meta.cot_formats) || {}).map(([k, t]) => html`<${Dropdown.Item} key=${k}
-                onClick=${() => { window.location.href = `/api/lt/export?${qs({ ds, fmt: k, review: f.review, run_id: f.run_id })}`; }}>${t}${k !== 'std_jsonl' ? html` <span className="muted sm">只出质检通过的</span>` : ''}<//>`)}<//>`}>
-            <${Button} theme="solid" icon=${html`<${Ic.IconDownload} />`} disabled=${!list.total}>导出${list.total != null ? ` ${fmt(list.total)} 条` : ''}<//>
+                onClick=${() => { window.location.href = `/api/lt/export?${qs({ ds, fmt: k, review: f.review, run_id: f.run_id })}`; }}>${t}${k !== 'std_jsonl' ? html` <span className="muted sm">只出质检通过的</span>` : ''}<//>`)}
+              ${LT_TD[ds] && html`<${Dropdown.Divider} /><${Dropdown.Title}>生成样本 · 交付格式（全部，不受上面筛选影响）<//>
+                ${TD_FMT[ds === 'cs' ? 'cs' : 'gd'].filter(([k]) => !(k in COT_FMT)).map(([k, t]) => html`<${Dropdown.Item} key=${'td' + k}
+                  onClick=${() => { window.location.href = tdExportUrl(LT_TD[ds], {}, k); }}>${t}<//>`)}`}<//>`}>
+            <${Button} theme="solid" icon=${html`<${Ic.IconDownload} />`} disabled=${!list.total && !(LT_TD[ds] && s.samples)}>导出${list.total != null ? ` ${fmt(list.total)} 条` : ''}<//>
           <//>
         </span>`}>
       <div className="td-bar" style=${{ padding: '0 18px 10px' }}>
@@ -2043,9 +1872,121 @@
     <//>`;
   }
 
+  // ------------------------------------------------------------ 原始语料：每个数据集用到的原始资料（MySQL 表），只读阅览
+  const cpWidth = { id: 170, img: 84, imgs: 96, time: 104, num: 84 };
+  function cpCell(c, s) {
+    const en = s.enums.find((e) => e.col === c.col);
+    if (en) return (v) => { const o = en.options.find((x) => x.value === String(v ?? '')); return html`<span className="ell sm">${o ? o.label : (v ?? '—')}</span>`; };
+    if (c.kind === 'id') return (v) => html`<span className="num sm ell" title=${v}>${v ?? '—'}</span>`;
+    if (c.kind === 'long') return (v) => html`<div className="lb-2l sm" title=${v || ''}>${v || '—'}</div>`;
+    if (c.kind === 'img') return (v) => (v ? html`<img className="lb-thumb" src=${v} referrerpolicy="no-referrer" loading="lazy" alt="" />` : '—');
+    if (c.kind === 'imgs') return (v) => ((v || []).length ? html`<span className="nw"><img className="lb-thumb" style=${{ display: 'inline-block', verticalAlign: 'middle' }} src=${v[0]} referrerpolicy="no-referrer" loading="lazy" alt="" />${v.length > 1 ? html` <span className="muted sm">+${v.length - 1}</span>` : ''}</span>` : html`<span className="muted sm">无图</span>`);
+    if (c.kind === 'time') return tdTime;
+    if (c.kind === 'num') return (v) => html`<span className="num">${v ?? '—'}</span>`;
+    return (v) => html`<span className="ell sm" title=${v || ''}>${v ?? '—'}</span>`;
+  }
+
+  function CorpusSheet({ s, row, pos, onClose, onPrev, onNext }) {
+    const [d, setD] = useState(null);
+    useEffect(() => { setD(null); if (row) api(`/api/lt/corpus/item?${qs({ src: s.key, id: row._id })}`).then(setD).catch((e) => setD({ error: e.message })); }, [s.key, row && row._id]);
+    useEffect(() => {
+      if (!row) return undefined;
+      const f = (e) => {
+        if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '')) return;
+        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); onPrev(); }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); onNext(); }
+      };
+      window.addEventListener('keydown', f);
+      return () => window.removeEventListener('keydown', f);
+    });
+    const imgs = (d && d.images) || [];
+    return html`<${SideSheet} visible=${!!row} onCancel=${onClose} closeOnEsc width=${820}
+      title=${row ? html`<span>${s.name} · ${d && d.title ? d.title : ''} <span className="muted sm num" style=${{ fontWeight: 400, marginLeft: 6 }}>${row._id}</span></span>` : ''}
+      footer=${row && html`<div className="td-foot">
+        <${Button} icon=${html`<${Ic.IconChevronUp} />`} onClick=${onPrev} disabled=${!pos || pos.i <= 0}>上一条<//>
+        <${Button} icon=${html`<${Ic.IconChevronDown} />`} onClick=${onNext} disabled=${!pos || (pos.i >= pos.n - 1 && !pos.more)}>下一条<//>
+        <span className="muted sm">${pos ? `第 ${fmt(pos.i + 1)} / ${fmt(pos.total)} 条 · ↑↓ 翻页` : ''}</span>
+      </div>`}>
+      ${!d ? html`<${Spin} />` : d.error ? html`<${Banner} type="danger" closeIcon=${null} description=${d.error} />` : html`<div className="sm" style=${{ lineHeight: 1.7 }}>
+        ${imgs.length ? html`<div className="cp-imgs">${imgs.map((u, i) => html`<a key=${i} href=${u} target="_blank" rel="noreferrer"><img src=${u} referrerpolicy="no-referrer" loading="lazy" alt="" /></a>`)}</div>` : ''}
+        ${d.text ? html`<div className="gd-txt" style=${{ marginBottom: 10 }}>${d.text}</div>` : ''}
+        ${(d.turns || []).length ? html`<div className="chat" style=${{ marginBottom: 10 }}>${d.turns.map((t, i) => html`<div key=${i} className=${'bubble ' + (/游客|用户|usr|user/i.test(t.role) ? 'u' : 'a')}>
+          <div className="meta">${t.seq != null ? `#${t.seq} ` : ''}${t.role}${t.tool ? ` · 工具 ${t.tool}` : ''}</div><div className="txt">${t.text}</div></div>`)}</div>` : ''}
+        ${d.facts ? html`<h4>事实 <span className="muted sm">${d.facts.length} 条 · 只有 OTA / 旅游社区出处的生成时不用</span></h4>
+          <table className="kvt"><thead><tr><th>#</th><th>属性</th><th>值</th><th>出处</th></tr></thead><tbody>
+          ${d.facts.map((x) => html`<tr key=${x.seq}><td className="num">${x.seq}</td><td className="nw">${x.attr}</td><td>${x.value}</td>
+            <td>${x.sources.length ? x.sources.map((y, i) => html`<div key=${i}><${Tag} size="small" color=${/OTA|社区/.test(y.type) ? 'grey' : 'green'}>${y.type}<//> ${y.url ? html`<a href=${y.url} target="_blank" rel="noreferrer">${y.publisher || y.title || y.url}</a>` : (y.publisher || y.title || y.id)}</div>`) : html`<span className="muted">—</span>`}</td></tr>`)}
+          </tbody></table>` : ''}
+        ${d.passages ? d.passages.map((p, i) => html`<div key=${i} className="lb-text"><span className="muted sm">段落 ${d.passages.length > 1 ? i + 1 : ''}${p.answer ? ` · 答案：${p.answer}` : ''}</span><div>${p.passage || '—'}</div></div>`) : ''}
+        ${d.writeback ? html`<h4>AI 结果列 <${Tag} size="small" color=${/需复核/.test(d.flag) ? 'amber' : /成功/.test(d.flag) ? 'green' : 'grey'}>${d.flag}<//></h4>
+          <div className="kv sm" style=${{ gridTemplateColumns: '200px minmax(0, 1fr)' }}>${Object.entries(d.writeback).map(([k, v]) => html`<span key=${'k' + k} className="num">${k}</span>
+            <div key=${'v' + k} className="num">${v == null ? 'NULL' : typeof v === 'object' ? JSON.stringify(v) : String(v)}</div>`)}</div>
+          <div className="muted sm" style=${{ marginTop: 4 }}>评论人 ID / 昵称不展示；头像、详情链接已去掉</div>` : ''}
+        <details open=${!d.text && !(d.turns || []).length && !d.facts && !d.passages}><summary className="muted" style=${{ margin: '10px 0 6px' }}>全部字段（${d.fields.length}）</summary>
+          <div className="kv sm" style=${{ gridTemplateColumns: '210px minmax(0, 1fr)' }}>${d.fields.map((x) => html`<span key=${'k' + x.col} title=${x.label}><span className="num">${x.col}</span>${x.label ? html`<div className="muted" style=${{ fontSize: 11 }}>${x.label.slice(0, 40)}</div>` : ''}</span>
+            <div key=${'v' + x.col} style=${{ whiteSpace: 'pre-wrap' }}>${x.value == null ? html`<span className="muted">NULL</span>` : String(x.value)}</div>`)}</div>
+        </details>
+      </div>`}
+    <//>`;
+  }
+
+  function CorpusTable({ ds, s, query }) {
+    const keys = ['q', 'scenic', 'city', ...s.enums.map((e) => 'f_' + e.col)];
+    const f = Object.fromEntries(keys.map((k) => [k, query[k] || '']));
+    const fkey = qs(f);
+    const setQ = (patch) => go('label', { ds, view: 'corpus', src: s.key, ...f, ...patch });
+    const [kw, setKw] = useState(f.q);
+    const [sc, setSc] = useState(f.scenic);
+    const [ct, setCt] = useState(f.city);
+    const [cur, setCur] = useState(-1);
+    useEffect(() => { setKw(f.q); setSc(f.scenic); setCt(f.city); setCur(-1); }, [fkey]); // eslint-disable-line
+    const list = useInfinite('/api/lt/corpus/list', { src: s.key, ...f }, 50);
+    const row = cur >= 0 ? list.items[cur] : null;
+    const go2 = (i) => { if (i < 0) return; if (i < list.items.length) setCur(i); else if (list.hasMore) { list.loadMore(); Toast.info('正在加载下一页，稍后再按一次'); } };
+    const filtered = keys.some((k) => f[k]);
+    const cols = s.columns.map((c) => ({ title: c.title, dataIndex: c.col, width: c.kind === 'long' ? undefined : cpWidth[c.kind] || 130, render: cpCell(c, s) }));
+    return html`<${React.Fragment}>
+      <div className="td-bar" style=${{ padding: '0 18px 10px' }}>
+        <${Input} value=${kw} onChange=${setKw} onEnterPress=${() => setQ({ q: kw.trim() })} onClear=${() => setQ({ q: '' })} showClear
+          placeholder="ID 或关键词，回车" prefix=${html`<${Ic.IconSearch} />`} style=${{ width: 220 }} />
+        ${s.scenic && html`<${Input} value=${sc} onChange=${setSc} onEnterPress=${() => setQ({ scenic: sc.trim() })} onClear=${() => setQ({ scenic: '' })} showClear
+          placeholder="景区 / 景点 ID 或名称，逗号分隔" style=${{ width: 230 }} />`}
+        ${s.city && html`<${Input} value=${ct} onChange=${setCt} onEnterPress=${() => setQ({ city: ct.trim() })} onClear=${() => setQ({ city: '' })} showClear
+          placeholder="城市，回车" style=${{ width: 120 }} />`}
+        ${s.enums.map((e) => html`<${Select} key=${e.col} value=${f['f_' + e.col]} onChange=${(v) => setQ({ ['f_' + e.col]: v ?? '' })} style=${{ width: 150 }}
+          optionList=${[{ value: '', label: `全部${e.title}` }, ...e.options.map((o) => ({ value: o.value, label: `${o.label}（${fmt(o.n)}）` }))]} />`)}
+        ${filtered && html`<a className="sm" onClick=${() => go('label', { ds, view: 'corpus', src: s.key })}>清空筛选</a>`}
+        <span className="grow"></span>
+        <span className="muted sm">${list.total != null ? `${filtered ? '符合条件' : '共'} ${list.total >= 100000 ? '10 万+' : fmt(list.total)} 条 · 点一行看全文` : ''}</span>
+      </div>
+      <${InfiniteTable} list=${list} columns=${cols} rowKey="_id" unit="条" onRowClick=${(r) => setCur(list.items.indexOf(r))}
+        rowClassName=${(r) => (row && r._id === row._id ? 'td-cur' : '')} emptyText=${filtered ? '没有符合条件的数据' : '表里还没有数据'} />
+      <${CorpusSheet} s=${s} row=${row} onClose=${() => setCur(-1)} pos=${row ? { i: cur, n: list.items.length, total: list.total, more: list.hasMore } : null}
+        onPrev=${() => go2(cur - 1)} onNext=${() => go2(cur + 1)} />
+    <//>`;
+  }
+
+  /** 原始语料：语料切换 + 用途说明 + 列表（没入库的给出入库方法） */
+  function CorpusView({ ds, query }) {
+    const [srcs, setSrcs] = useState(null);
+    useEffect(() => { setSrcs(null); api(`/api/lt/corpus/sources?ds=${ds}`).then((r) => setSrcs(r.sources)).catch((e) => setSrcs({ error: e.message })); }, [ds]);
+    const title = `${LT_NAME[ds]} · 原始语料`;
+    if (!srcs) return html`<${Card} title=${title} className="fill"><div style=${{ padding: 40, textAlign: 'center' }}><${Spin} /></div><//>`;
+    if (srcs.error) return html`<${Card} title=${title} className="fill"><${Banner} type="danger" closeIcon=${null} description=${`读不到语料表：${srcs.error}`} /><//>`;
+    const s = srcs.find((x) => x.key === query.src) || srcs[0];
+    return html`<${Card} title=${title} className="fill" bodyClass="flush" sub=${html`<span><span className="num">${s.table}</span> · ${s.use}</span>`}>
+      ${srcs.length > 1 && html`<div className="td-bar" style=${{ padding: '0 18px 10px' }}>
+        <${RadioGroup} type="button" value=${s.key} onChange=${(e) => go('label', { ds, view: 'corpus', src: e.target.value })}>
+          ${srcs.map((x) => html`<${Radio} key=${x.key} value=${x.key}>${x.name}${x.exists ? html` <b className="num">${x.rows >= 10000 ? `~${fmt(Math.round(x.rows / 1000) / 10)} 万` : fmt(x.rows)}</b>` : html` <span className="muted">未入库</span>`}<//>`)}
+        <//></div>`}
+      ${s.exists ? html`<${CorpusTable} key=${s.key} ds=${ds} s=${s} query=${query} />`
+        : html`<div style=${{ padding: '0 18px' }}><${Banner} type="warning" closeIcon=${null} description=${html`<span>MySQL 里还没有表 <b className="num">${s.table}</b>。入库：<code>${s.hint}</code></span>`} /></div>`}
+    <//>`;
+  }
+
   function LabelPage({ query, cities }) {
     const ds = LT_DS.some(([k]) => k === query.ds) ? query.ds : 'img';
-    const view = query.view === 'results' ? 'results' : 'tasks';
+    const view = ['results', 'corpus'].includes(query.view) ? query.view : 'tasks';
     const tid = Number(query.task || 0);
     const [meta, refreshMeta] = usePoll(() => api('/api/lt/meta'), 0);
     const [creating, setCreating] = useState(false);
@@ -2058,11 +1999,11 @@
       : [['review', '清理需复核的（样本或思维链）'], ['all', '清理全部标注结果']];
     return html`<div className="page">
       <${Card} title="AI 标注" style=${{ flex: 'none' }}
-        help="按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 直接读客户评论表，看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列（人工复核过的不动）。任务记录、进度、日志存 MySQL，服务重启后还在。"
+        help="按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 直接读客户评论表，看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列（人工复核过的不动）。任务记录、进度、日志存 MySQL，服务重启后还在。「标注结果」看思维链和生成样本（交付格式也从这里导出）；「原始语料」看每个数据集用到的原始资料（客服对话包、讲解包、点评图片、评论表等），只读。"
         sub=${info ? info.flow : ''}
         extra=${html`<span className="toolbar">
-          <${RadioGroup} type="button" value=${tid ? '' : view} onChange=${(e) => go('label', { ds, view: e.target.value === 'results' ? 'results' : '' })}>
-            <${Radio} value="tasks">标注任务<//><${Radio} value="results">标注结果<//>
+          <${RadioGroup} type="button" value=${tid ? '' : view} onChange=${(e) => go('label', { ds, view: e.target.value === 'tasks' ? '' : e.target.value })}>
+            <${Radio} value="tasks">标注任务<//><${Radio} value="results">标注结果<//><${Radio} value="corpus">原始语料<//>
           <//>
           <${Dropdown} trigger="click" position="bottomRight" disabled=${!ready} render=${html`<${Dropdown.Menu}>
               ${clearItems.map(([k, t]) => html`<${Dropdown.Item} key=${k} type=${k === 'all' ? 'danger' : undefined} onClick=${() => setClr(k)}>${t}<//>`)}
@@ -2072,7 +2013,7 @@
           <${Button} theme="solid" icon=${html`<${Ic.IconPlus} />`} disabled=${!ready} onClick=${() => { refreshMeta(); setCreating(true); }}>新建标注任务<//>
         </span>`}>
         <div className="td-bar">
-          <${RadioGroup} type="button" value=${ds} onChange=${(e) => go('label', { ds: e.target.value, view: view === 'results' ? 'results' : '' })}>
+          <${RadioGroup} type="button" value=${ds} onChange=${(e) => go('label', { ds: e.target.value, view: view === 'tasks' ? '' : view })}>
             ${LT_DS.map(([k, n]) => html`<${Radio} key=${k} value=${k}>${n}${meta && meta.busy && meta.busy[k] ? html` <span className="run-dot" title="运行中"></span>` : ''}<//>`)}
           <//>
           ${meta && !meta.has_key && html`<span className="lb-bad sm">还没有 AI 的 API Key：先到「设置 → AI 判断」填写</span>`}
@@ -2081,6 +2022,7 @@
       ${!ready ? html`<${Card} title=${LT_NAME[ds]} className="fill"><${Banner} type="info" closeIcon=${null} description=${info.reason} />
 <//>`
         : tid ? html`<${LtTaskDetail} id=${tid} onBack=${() => go('label', { ds })} />`
+          : view === 'corpus' ? html`<${CorpusView} ds=${ds} query=${query} />`
           : view === 'results' ? (ds === 'img' ? html`<${ImgResults} query=${query} cities=${cities} meta=${meta} tick=${tick} />` : html`<${CotResults} ds=${ds} meta=${meta} query=${query} tick=${tick} />`)
             : html`<${LtTaskList} ds=${ds} tick=${tick} onOpen=${(id) => go('label', { ds, task: id })} />`}
       ${creating && meta && html`<${LtCreate} ds=${ds} meta=${meta} cities=${cities} onClose=${() => setCreating(false)}
@@ -2351,14 +2293,13 @@
     data: ['数据预览', '客户景区表 + ctrip_poi_info + approval，点一行看详情'],
     gallery: ['图片预览', '按城市 / 景区 / POI 筛选，点开看大图和图片信息'],
     jobs: ['任务中心', '任务按提交顺序逐个执行；遇到登录 / 验证会停在「需要人工」'],
-    td: ['数据查看', '已生成的训练数据（MySQL）：筛选、看完整内容、导出；刷新 / 重启都还在'],
     label: ['AI 标注', '每个数据集建标注任务，后台排队依次跑：CS / GE / NAR 从生成训练数据到思维链一套做完，IMG 直接标注'],
     guide: ['字段手册', '七个数据集的多模态思维链样例：完整 JSON，鼠标移到字段或连线看解释'],
     settings: ['设置', 'AI 判断、核对、图片采集的开关和参数'],
   };
   const NAV = [
     ['overview', '总览', Ic.IconHome], ['review', '核对', Ic.IconCheckboxTick], ['images', '图片采集', Ic.IconCamera],
-    ['data', '数据预览', Ic.IconGridView], ['gallery', '图片预览', Ic.IconGallery], ['td', '数据查看', Ic.IconArticle], ['label', 'AI 标注', Ic.IconScan], ['guide', '字段手册', Ic.IconBookStroked], ['jobs', '任务中心', Ic.IconList],
+    ['data', '数据预览', Ic.IconGridView], ['gallery', '图片预览', Ic.IconGallery], ['label', 'AI 标注', Ic.IconScan], ['guide', '字段手册', Ic.IconBookStroked], ['jobs', '任务中心', Ic.IconList],
   ];
 
   /** 左侧深色图标栏：导航 + 搜索 / 提醒 / 核对人（不再单独占一行顶栏，页面用满高度） */
@@ -2417,6 +2358,8 @@
   // ------------------------------------------------------------ 应用
   function App() {
     const { path, query } = useHash();
+    const TD_LT = { cs: 'cs', eval: 'ge', narr: 'nar' };
+    useEffect(() => { if (path === 'td') go('label', { ds: TD_LT[query.ds] || 'cs', view: 'results', q: query.sid || '' }); }, [path]); // eslint-disable-line
     const route = PAGES[path] ? path : 'overview';
     const [health, refreshHealth] = usePoll(() => api('/api/health'), 5000);
     const [follow, refreshFollow] = usePoll(() => api('/api/follow'), 2000);
@@ -2430,7 +2373,6 @@
     else if (route === 'data') page = html`<${DataPage} ...${props} />`;
     else if (route === 'gallery') page = html`<${GalleryPage} ...${props} />`;
     else if (route === 'jobs') page = html`<${JobsPage} ...${props} />`;
-    else if (route === 'td') page = html`<${TdPage} ...${props} />`;
     else if (route === 'label') page = html`<${LabelPage} ...${props} />`;
     else if (route === 'guide') page = html`<${FieldGuidePage} ...${props} />`;
     else if (route === 'settings') page = html`<${SettingsPage} refreshHealth=${refreshHealth} />`;

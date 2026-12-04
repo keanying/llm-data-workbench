@@ -4,7 +4,7 @@ import asyncio
 import collections
 import time
 
-from fastapi import Body, HTTPException
+from fastapi import Body, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from workbench.api.service import Job
@@ -401,6 +401,38 @@ def register(app, svc, store=None):
         return StreamingResponse(gen(), media_type="application/json; charset=utf-8", headers={"Content-Disposition": f"attachment; filename={name}"})
 
     # ---------------- 清理标注结果
+    # ---------------- 原始语料阅览（只读）
+    @app.get("/api/lt/corpus/sources")
+    def lt_corpus_sources(ds: str = "cs"):
+        """这个数据集用到的原始语料：表、是否已入库、估算行数、可筛选的列。"""
+        from workbench.services.labeling import corpus
+        try:
+            return dict(sources=corpus.sources(ds))
+        except Exception as e:  # noqa: BLE001  连不上库
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+
+    @app.get("/api/lt/corpus/list")
+    def lt_corpus_list(request: Request, src: str, q: str = "", scenic: str = "", city: str = "", offset: int = 0, limit: int = 50):
+        """分页列出（长文本截断）；枚举列筛选用 f_<列名>=值。"""
+        from workbench.services.labeling import corpus
+        enum = {k[2:]: v for k, v in request.query_params.items() if k.startswith("f_")}
+        try:
+            return corpus.list_page(src, dict(q=q, scenic=scenic, city=city, enum=enum), offset, limit)
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/lt/corpus/item")
+    def lt_corpus_item(src: str, id: str):  # noqa: A002
+        """一条的全文：字段 + 对话逐轮 / 讲解事实和出处 / 配图 / 问答段落 / 评论写回结果。"""
+        from workbench.services.labeling import corpus
+        try:
+            x = corpus.get_item(src, id)
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e)) from e
+        if not x:
+            raise HTTPException(404, f"没有这条：{id}")
+        return x
+
     @app.get("/api/lt/clear/count")
     def lt_clear_count(ds: str, scope: str = "all", methods: str = "", scenic: str = "", channel: str = "", date_from: str = "", date_to: str = ""):
         from workbench.services.fix import data_clean
