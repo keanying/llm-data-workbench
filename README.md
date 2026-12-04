@@ -53,6 +53,7 @@ cd llm-data-workbench
 | `python run.py cot-fill --ds cs\|eval\|narr` | 已生成、还没有思维链的客服 / 讲解数据补写多模态思维链（存思维链表 `dwd_ai_cot_label_di`） |
 | `python run.py fix` | 已交付数据修正（客服会话 / 个性化讲解） |
 | `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 |
+| `python run.py field-guide` | 字段手册导出成单个 HTML（`docs/字段手册.html`，离线双击可看；工作台「字段手册」页右上角也能下载） |
 | `python run.py migrate --to mysql://用户@主机:端口/库名` | 数据库迁移：把现有库的表和数据迁到另一个 MySQL 实例 / 库（自动建库建表、分批推数、核对行数、可断点续推；先加 `--dry-run` 看看） |
 | `python run.py dump-page` / `cs-sources` | 抓携程页面结构 / 提取 WOZ 景点对话 |
 
@@ -135,7 +136,7 @@ cd llm-data-workbench
 说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（15 条，七个数据集，含图片 / 语音 / 录音转写 / 卡片 / 纯文本 / 结构化）在
 `docs/样例/标准JSON_七个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。
 
-**字段手册**在工作台左侧栏「字段手册」页（`#/guide`）：七个数据集逐条样例的完整 JSON，鼠标移到字段上看解释（类型、必填、取值、说明、引用了谁 / 被谁引用），移到左侧连线上看引用含义（媒体索引、感知 → 媒体、字符区间 → 原文、推理证据 → 感知 / raw / 候选、输出 → 输入、隐藏字段）。数据来自 `GET /api/label/field-guide`（`workbench/services/labeling/field_guide.py`）。
+**字段手册**在工作台左侧栏「字段手册」页（`#/guide`）：七个数据集逐条样例的完整 JSON，鼠标移到字段上看解释（类型、必填、取值、说明、引用了谁 / 被谁引用），移到左侧连线上看引用含义（媒体索引、感知 → 媒体、字符区间 → 原文、推理证据 → 感知 / raw / 候选、输出 → 输入、隐藏字段）。数据来自 `GET /api/label/field-guide`（`workbench/services/labeling/field_guide.py`）。单页离线版：[`docs/字段手册.html`](docs/字段手册.html)（`python run.py field-guide` 重新生成；样例或字段说明改了要重新生成一次）。
 
 ## 项目结构
 

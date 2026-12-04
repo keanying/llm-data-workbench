@@ -48,6 +48,15 @@ def register(app, svc):
     def label_field_guide():
         return field_guide.build()
 
+    @app.get("/api/label/field-guide.html")
+    def label_field_guide_html():
+        """字段手册单页 HTML（离线可看），浏览器直接下载。"""
+        from urllib.parse import quote
+        from fastapi.responses import Response
+        from workbench.services.labeling import field_guide_html
+        return Response(field_guide_html.render(), media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote('字段手册.html')}"})
+
     @app.get("/api/label/field-guide/img/{name}")
     def label_field_guide_img(name: str):
         f = field_guide.image_file(name)

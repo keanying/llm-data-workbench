@@ -2208,7 +2208,7 @@
         sub=${`${d.schema} · ${Object.keys(d.samples).length} 条样例`}
         extra=${html`<${RadioGroup} type="button" value=${task} onChange=${(e) => pick({ task: e.target.value })}>
           ${d.tasks.map((t) => html`<${Radio} key=${t.task} value=${t.task}>${t.task} ${t.name}<//>`)}
-        <//>`}>
+        <//>${!window.FG_STANDALONE && html`<a className="sm" href="/api/label/field-guide.html" download title="离线也能看：样例、字段解释、连线、样例图都在一个文件里">下载单页 HTML</a>`}`}>
         <div className="fg-bar">
           <${Select} value=${sid} style=${{ width: 300 }} onChange=${(v) => pick({ task, id: v })}
             optionList=${tinfo.samples.map((s) => ({ value: s.id, label: `${s.title}（${s.origin}）` }))} />
