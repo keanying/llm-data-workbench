@@ -216,9 +216,13 @@ def pk_positions(t):
 
 # ---------------------------------------------------------------- 迁一张表
 class Migrator:
-    def __init__(self, src, dst, a, log=print):
+    def __init__(self, src, dst, a, log=print, should_stop=None):
         self.src, self.dst, self.a, self.log = src, dst, a, log
         self.stop = False
+        self.should_stop = should_stop or (lambda: False)
+
+    def stopped(self):
+        return self.stop or self.should_stop()
 
     def say(self, msg):
         with _print_lock:
@@ -245,6 +249,9 @@ class Migrator:
         """建表 + 推数 + 核对。返回 dict(name, rows, skipped, seconds, src_count, dst_count, error)。"""
         a, t0 = self.a, time.time()
         res = {"name": name, "rows": 0, "written": 0, "seconds": 0.0, "src_count": None, "dst_count": None, "error": None, "action": ""}
+        if self.stopped():
+            res["action"] = "已停止，没迁"
+            return res
         sconn = connect(self.src)
         dconn = connect(self.dst)
         try:
@@ -319,7 +326,7 @@ class Migrator:
                 with stream.cursor() as c:
                     sql, ps = select_sql(db, t)
                     c.execute(sql + (f" LIMIT {int(a.limit)}" if a.limit else ""), ps)
-                    while not self.stop:
+                    while not self.stopped():
                         rows = c.fetchmany(a.chunk)
                         if not rows:
                             break
@@ -329,7 +336,7 @@ class Migrator:
             finally:
                 stream.close()
             return done, written[0]
-        while not self.stop:
+        while not self.stopped():
             n = a.chunk if not a.limit else min(a.chunk, a.limit - done)
             if n <= 0:
                 break
@@ -458,7 +465,27 @@ def migrate(a, log=print):
         if input(f"--if-exists {a.if_exists} 会删掉目标库 {dst['database']} 里同名表的数据，输入 yes 继续：").strip().lower() != "yes":
             raise SystemExit("已取消")
 
-    m = Migrator(src, dst, a, log)
+    return 1 if not run(src, dst, a, base, infos, views, log)["ok"] else 0
+
+
+def describe(r, a):
+    """一张表的结果 → 一行日志。"""
+    if r["error"]:
+        return f"✗ {r['name']}：{r['error']}"
+    if r["action"].startswith("已停止"):
+        return f"· {r['name']}：{r['action']}"
+    if a.schema_only or r["action"].startswith(("目标已有，跳过", "无主键")):
+        return f"✓ {r['name']}：{r['action']}"
+    chk = "" if r["src_count"] is None else (f"，行数一致 {r['dst_count']:,}" if r["src_count"] == r["dst_count"]
+                                             else f"，行数不一致：源 {r['src_count']:,} / 目标 {r['dst_count']:,}")
+    new = f"（目标已有、跳过 {r['rows'] - r['written']:,}）" if a.mode == "ignore" and r["written"] < r["rows"] else ""
+    return f"✓ {r['name']}：{r['action']}，读 {r['rows']:,} 行、写入 {r['written'] if a.mode == 'ignore' else r['rows']:,}{new}，{r['seconds']}s{chk}"
+
+
+def run(src, dst, a, base, infos, views=(), log=print, should_stop=None, on_result=None):
+    """建库 → 逐表建表推数（并行，大表先开始）→ 视图 → 汇总。命令行和工作台「数据地图」共用。
+    返回 dict(ok, results, seconds, stopped)；on_result(每张表的结果) 用来给页面报进度。"""
+    m = Migrator(src, dst, a, log, should_stop)
     m.ensure_db()
     t0 = time.time()
     order = sorted(base, key=lambda n: -int(infos[n]["bytes_est"] or 0))  # 大表先开始，并行时总时长短
@@ -467,33 +494,29 @@ def migrate(a, log=print):
         try:
             for r in ex.map(m.table, order):
                 results.append(r)
-                if r["error"]:
-                    m.say(f"✗ {r['name']}：{r['error']}")
-                elif a.schema_only:
-                    m.say(f"✓ {r['name']}：{r['action']}")
-                else:
-                    chk = "" if r["src_count"] is None else (f"，行数一致 {r['dst_count']:,}" if r["src_count"] == r["dst_count"]
-                                                             else f"，行数不一致：源 {r['src_count']:,} / 目标 {r['dst_count']:,}")
-                    new = f"（目标已有、跳过 {r['rows'] - r['written']:,}）" if a.mode == "ignore" and r["written"] < r["rows"] else ""
-                    m.say(f"✓ {r['name']}：{r['action']}，读 {r['rows']:,} 行、写入 {r['written'] if a.mode == 'ignore' else r['rows']:,}{new}，{r['seconds']}s{chk}")
+                m.say(describe(r, a))
+                if on_result:
+                    on_result(r)
         except KeyboardInterrupt:
             m.stop = True  # 正在推的表在当前这段写完后停下
             ex.shutdown(wait=True, cancel_futures=True)
             m.say("已中断：已写入的保留，加 --resume 接着推")
-            return 130
-    if views:
+            return {"ok": False, "results": results, "seconds": round(time.time() - t0, 1), "stopped": True}
+    views_ok = True
+    if views and not m.stopped():
         m.say(f"重建视图 {len(views)} 个")
         views_ok = rebuild_views(src, dst, views, a.if_exists, m.say)
-    else:
-        views_ok = True
     bad = [r for r in results if r["error"]]
     diff = [r for r in results if not r["error"] and r["src_count"] is not None and r["src_count"] != r["dst_count"]]
-    m.say(f"完成：{len(results) - len(bad)} / {len(results)} 张表成功，共读 {sum(r['rows'] for r in results):,} 行，用时 {time.time() - t0:,.0f}s")
+    halted = sum(1 for r in results if r["action"].startswith("已停止"))
+    m.say(f"完成：{len(results) - len(bad) - halted} / {len(results)} 张表成功{f'，{halted} 张因停止没迁' if halted else ''}，共读 {sum(r['rows'] for r in results):,} 行，用时 {time.time() - t0:,.0f}s")
+    if m.stopped():
+        m.say("已停止：已写入的保留，之后选「断点续推」接着推")
     if diff:
-        m.say("行数不一致的表（源库迁移期间还在写入、或目标原来就有数据时正常；否则用 --resume 再跑一次）：" + "、".join(r["name"] for r in diff))
+        m.say("行数不一致的表（源库迁移期间还在写入、或目标原来就有数据时正常；否则用断点续推再跑一次）：" + "、".join(r["name"] for r in diff))
     if bad:
-        m.say("失败的表：" + "、".join(r["name"] for r in bad) + "（修好后用 --tables 只重跑这些，加 --resume 接着推）")
-    return 1 if bad or not views_ok else 0
+        m.say("失败的表：" + "、".join(r["name"] for r in bad) + "（修好后只重跑这些，选断点续推）")
+    return {"ok": not bad and views_ok and not m.stopped(), "results": results, "seconds": round(time.time() - t0, 1), "stopped": m.stopped()}
 
 
 def rebuild_views(src, dst, views, if_exists, say):

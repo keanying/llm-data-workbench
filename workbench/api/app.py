@@ -21,7 +21,7 @@ from workbench.repositories import migrations
 from workbench.repositories import schema
 from workbench.services.poi import review
 
-from workbench.api.routes import images, jobs, label, label_tasks, review as review_routes, settings as settings_routes, synth
+from workbench.api.routes import datamap as datamap_routes, images, jobs, label, label_tasks, review as review_routes, settings as settings_routes, synth
 from workbench.api.service import Service
 from workbench.config import WEB_DIR, settings
 
@@ -106,7 +106,7 @@ def create_app(args, on_ready=None):
             svc.follow["paused"] = True
         return follow_state()
 
-    for mod in (review_routes, images, jobs, synth, label, label_tasks, settings_routes):
+    for mod in (review_routes, images, jobs, synth, label, label_tasks, settings_routes, datamap_routes):
         mod.register(app, svc)
     return app
 

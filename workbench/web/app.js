@@ -959,7 +959,7 @@
 
   // ------------------------------------------------------------ 设置
   /** AI 调用记录：每次调用的结果 / 失败原因 / 用时 / request id；完整日志在 logs/ai_calls.jsonl */
-  function AILog() {
+  function AILog({ style }) {
     const [d, refresh] = usePoll(() => api('/api/ai/log?limit=200'), 5000);
     const [cur, setCur] = useState(null);
     const box = useRef(null); const h = useHeight(box);
@@ -973,7 +973,7 @@
       { title: '说明', dataIndex: 'error', render: (v, r) => html`<div className=${'ell sm ' + (r.ok ? 'muted' : '')} style=${{ color: r.ok ? undefined : '#c62828' }}
           title=${v || r.summary || ''}>${r.ok ? `${r.approve ? '可通过' : '拿不准'} · 置信度 ${Number(r.confidence || 0).toFixed(2)} · ${r.summary || r.raw || ''}` : v}</div>` },
     ];
-    return html`<${Card} title="AI 调用记录" sub=${items.length ? `最近 ${items.length} 次` : ''} className="fill" bodyClass="flush"
+    return html`<${Card} title="AI 调用记录" sub=${items.length ? `最近 ${items.length} 次` : ''} className=${style ? '' : 'fill'} style=${style} bodyClass="flush"
         help=${`每次调用 AI 的结果都会记下来（成功 / 失败原因 / 用时 / request id / 返回片段），点一行看详情。完整日志：${(d && d.file) || 'logs/ai_calls.jsonl'}`}
         extra=${html`<${Button} size="small" icon=${html`<${Ic.IconRefresh} />`} onClick=${refresh} />`}>
       <div className="fill" ref=${box} style=${{ minHeight: 160 }}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${items}
@@ -1046,9 +1046,9 @@
     const keyHint = st.ai_key_set ? `已设置（${st.ai_api_key || 'config.yaml'}，来自${st.ai_key_source || '设置页'}）；留空表示不修改` : '填写火山方舟 API Key（也可写进 config.local.yaml 的 llm.api_key，或环境变量 ARK_API_KEY）';
     return html`<div className="page">
       <div className="row2" style=${{ gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)', flex: 1 }}>
-        <div className="page" style=${{ gap: 14 }}>
+        <div className="page" style=${{ gap: 14, overflow: 'auto', paddingRight: 2 }}>
         <div className="muted sm" style=${{ margin: '-4px 0 -6px 4px' }}>设置保存在：${st.settings_storage || '—'}${(st.settings_storage || '').startsWith('MySQL') ? '（删除浏览器目录也不会丢）' : '（连不上数据库，暂存文件）'}</div>
-        <${Card} title="AI 判断" sub=${st.ai_enabled ? (st.ai_key_set ? '已启用' : '已启用，缺 API Key') : '未启用'} bodyClass="scroll" style=${{ flex: 'none', maxHeight: '62%' }}
+        <${Card} title="AI 判断" sub=${st.ai_enabled ? (st.ai_key_set ? '已启用' : '已启用，缺 API Key') : '未启用'} style=${{ flex: 'none' }}
           help="规则判不了的景区（名称不一致、同名不同区、地址对不上…），把景区名称 / 别名 / 省市区 / 地址 / 坐标 / 核心景点和携程候选的名称 / 类型 / 城市区县 / 地址 / 距离发给大模型，判断每个 POI 是否属于这个景区。有把握（置信度达到下限）就自动保留并通过，备注以「AI审核：」开头，最后在核对页筛「AI 通过（待复核）」由人复核。结果按景区缓存，不重复调用。">
           <div className="form" style=${{ gridTemplateColumns: '96px minmax(0, 1fr)' }}>
             <${Field} label="启用">${sw('ai_enabled')}<span className="lbl">核对页搜完自动调用；任务中心的批量自动审核也会用</span><//>
@@ -1077,7 +1077,8 @@
             description=${test.ok ? `连通了：${test.model}（${test.thinking ? '深度思考开' : '深度思考关'}，非流式${test.web_search ? '，联网搜索' : ''}），用时 ${test.elapsed} 秒；返回：${test.text}${test.request_id ? `；request_id ${test.request_id}` : ''}${test.note ? `；${test.note}` : ''}`
               : `没连通：${test.error}${test.request_id ? `（request_id ${test.request_id}）` : ''}${test.raw ? `；原始返回：${test.raw}` : ''}`} />`}
         <//>
-        <${AILog} />
+        <${DataSourcesCard} />
+        <${AILog} style=${{ flex: 'none', height: 420 }} />
         </div>
         <div className="page" style=${{ gap: 14 }}>
           <${BrowserCard} st=${st} set=${set} />
@@ -2036,6 +2037,345 @@
   }
 
   // ------------------------------------------------------------ 顶栏 / 侧栏
+  // ------------------------------------------------------------ 数据地图：工作台全部表（按用途分组）、DDL、阅览、迁移；数据源在设置里维护
+  const fmtBytes = (n) => (n == null ? '—' : n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB'
+    : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B');
+  const fmtTs = (t) => {
+    if (!t) return '—';
+    const d = new Date(t * 1000); const z = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
+  };
+  const dsLabel = (s) => (s ? `${s.name} · ${s.host}:${s.port}/${s.database}` : '—');
+
+  function useDataSources() {
+    const [list, setList] = useState(null);
+    const load = useCallback(async () => { try { setList((await api('/api/datasources')).items); } catch (e) { Toast.error(e.message); } }, []);
+    useEffect(() => { load(); }, []);
+    return [list, load];
+  }
+
+  /** 新建 / 编辑数据源：密码只进不出，留空 = 不改 */
+  function DsEditModal({ value, onClose, onSaved }) {
+    const [f, setF] = useState(null);
+    const [test, setTest] = useState(null);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => { setF(value ? { port: 3306, ...value, password: '' } : null); setTest(null); }, [value]);
+    if (!f) return null;
+    const set = (k) => (v) => setF((o) => ({ ...o, [k]: v }));
+    const body = () => ({ ...f, password: f.password || (f.clear ? '__clear__' : '') });
+    const runTest = async () => {
+      setTest({ loading: true });
+      try { setTest(await post('/api/datasources/test', body())); } catch (e) { setTest({ ok: false, error: e.message }); }
+    };
+    const save = async () => {
+      setBusy(true);
+      try { const r = await post('/api/datasources', body()); Toast.success('已保存'); onSaved && onSaved(r); onClose(); } catch (e) { Toast.error(e.message); }
+      setBusy(false);
+    };
+    return html`<${Modal} title=${f.id ? `编辑数据源 · ${value.name}` : '新增数据源'} visible=${true} onCancel=${onClose} width=${560}
+        footer=${html`<${Button} onClick=${runTest} loading=${test && test.loading} icon=${html`<${Ic.IconPulse} />`}>测试连接<//>
+          <${Button} theme="solid" onClick=${save} loading=${busy}>保存<//>`}>
+      <div className="form" style=${{ gridTemplateColumns: '72px minmax(0, 1fr)' }}>
+        <${Field} label="名称"><${Input} value=${f.name} onChange=${set('name')} placeholder="如：生产库、测试库、客户 A" style=${{ flex: 1 }} /><//>
+        <${Field} label="主机"><${Input} value=${f.host} onChange=${set('host')} placeholder="IP 或域名" style=${{ flex: 1 }} />
+          <${InputNumber} hideButtons value=${f.port} onChange=${set('port')} min=${1} max=${65535} style=${{ width: 100 }} prefix="端口" /><//>
+        <${Field} label="用户"><${Input} value=${f.user} onChange=${set('user')} style=${{ flex: 1 }} autoComplete="off" /><//>
+        <${Field} label="密码"><${Input} mode="password" value=${f.password} onChange=${set('password')} style=${{ flex: 1 }} autoComplete="new-password"
+            placeholder=${f.has_password && !f.clear ? '已保存；留空表示不修改' : '没有密码就留空'} />
+          ${f.has_password && html`<${Checkbox} checked=${!!f.clear} onChange=${(e) => set('clear')(e.target.checked)}>清除<//>`}<//>
+        <${Field} label="库名"><${Input} value=${f.database} onChange=${set('database')} placeholder="迁移目标的库不存在会自动建" style=${{ flex: 1 }} /><//>
+        <${Field} label="备注"><${Input} value=${f.note} onChange=${set('note')} placeholder="可选" style=${{ flex: 1 }} /><//>
+      </div>
+      ${test && !test.loading && html`<${Banner} style=${{ marginTop: 14 }} type=${test.ok ? (test.db_exists ? 'success' : 'warning') : 'danger'} closeIcon=${null}
+        description=${test.ok ? `连通了：${test.version}，用时 ${test.ms} ms；${test.db_exists ? `库 ${f.database} 里有工作台的表 ${test.tables} / ${test.total} 张` : `库 ${f.database} 还不存在（当迁移目标时会自动建）`}`
+          : `没连通：${test.error}`} />`}
+      <div className="muted sm" style=${{ marginTop: 12 }}>密码存在工作台设置里（MySQL 表 hq_app_settings），页面上不回显。</div>
+    <//>`;
+  }
+
+  /** 设置 → 数据源 */
+  function DataSourcesCard() {
+    const [list, load] = useDataSources();
+    const [edit, setEdit] = useState(null);
+    const [tests, setTests] = useState({});
+    const test = async (s) => {
+      setTests((o) => ({ ...o, [s.id]: { loading: true } }));
+      let r; try { r = await post('/api/datasources/test', { id: s.id }); } catch (e) { r = { ok: false, error: e.message }; }
+      setTests((o) => ({ ...o, [s.id]: r }));
+    };
+    const remove = (s) => Modal.confirm({
+      title: `删除数据源「${s.name}」？`, content: '只删工作台里保存的连接信息，不动数据库。',
+      onOk: async () => { try { await post('/api/datasources/delete', { id: s.id }); Toast.success('已删除'); load(); } catch (e) { Toast.error(e.message); } },
+    });
+    return html`<${Card} title="数据源" sub=${list ? `${list.length} 个` : ''} style=${{ flex: 'none' }}
+        help="数据地图切换着看、迁移时选源和目标用。第一个是工作台当前连的库（config.yaml，只读）；其余在这里加。密码只存不回显。"
+        extra=${html`<${Button} size="small" icon=${html`<${Ic.IconPlus} />`} onClick=${() => setEdit({})}>新增<//>
+          <${Button} size="small" theme="borderless" onClick=${() => go('dmap')}>去数据地图<//>`}>
+      ${!list ? html`<${Spin} />` : html`<div className="ds-list">${list.map((s) => {
+        const t = tests[s.id];
+        return html`<div className="ds-row" key=${s.id}>
+          <div className="cell-2" style=${{ flex: 1, minWidth: 0 }}>
+            <div className="t ell">${s.name}${s.builtin && html` <${Tag} size="small" color="violet">当前库<//>`}${!s.has_password && html` <${Tag} size="small">无密码<//>`}</div>
+            <div className="d ell num">${s.user}@${s.host}:${s.port}/${s.database}${s.note ? ` · ${s.note}` : ''}</div>
+            ${t && !t.loading && html`<div className="sm" style=${{ color: t.ok ? '#15803d' : '#c62828' }}>${t.ok
+              ? `连通 · ${t.version} · ${t.db_exists ? `工作台的表 ${t.tables} / ${t.total}` : '库不存在'} · ${t.ms} ms` : t.error}</div>`}
+          </div>
+          <${Button} size="small" onClick=${() => test(s)} loading=${t && t.loading}>测试<//>
+          ${!s.builtin && html`<${Button} size="small" onClick=${() => setEdit(s)}>编辑<//>
+            <${Button} size="small" type="danger" theme="borderless" onClick=${() => remove(s)}>删除<//>`}
+        </div>`;
+      })}</div>`}
+      <${DsEditModal} value=${edit} onClose=${() => setEdit(null)} onSaved=${load} />
+    <//>`;
+  }
+
+  /** 表详情：概况与字段 / DDL / 数据 */
+  function DmSheet({ ds, name, onClose }) {
+    const [d, setD] = useState(null);
+    const [err, setErr] = useState(null);
+    const [tab, setTab] = useState('cols');
+    const [cnt, setCnt] = useState(null);
+    useEffect(() => {
+      if (!name) return;
+      setD(null); setErr(null); setCnt(null);
+      api(`/api/dm/table?${qs({ ds, name })}`).then(setD).catch((e) => setErr(e.message));
+    }, [ds, name]);
+    const count = async () => { setCnt({ loading: true }); try { setCnt(await api(`/api/dm/count?${qs({ ds, name })}`)); } catch (e) { setCnt({ error: e.message }); } };
+    const copy = async () => { try { await navigator.clipboard.writeText(d.ddl); Toast.success('DDL 已复制'); } catch (e) { Toast.error('浏览器不让复制'); } };
+    const colCols = [
+      { title: '字段', dataIndex: 'name', width: 210, render: (v, r) => html`<span className="num nw">${v}</span>
+          ${d.pk.includes(v) && html` <${Tag} size="small" color="violet">主键<//>`}${r.generated && html` <${Tag} size="small" color="cyan">生成列<//>`}
+          ${r.masked && html` <${Tag} size="small" color="amber" title="阅览时打码">${r.masked}<//>`}` },
+      { title: '类型', dataIndex: 'type', width: 170, render: (v, r) => html`<span className="num sm">${v}${r.nullable ? '' : ' NOT NULL'}</span>` },
+      { title: '默认', dataIndex: 'default', width: 110, render: (v, r) => html`<span className="sm muted ell" title=${(v ?? '') + ' ' + r.extra}>${v ?? (r.nullable ? 'NULL' : '—')}${r.extra && !r.generated ? ` · ${r.extra}` : ''}</span>` },
+      { title: '说明', dataIndex: 'comment', render: (v) => html`<span className="sm">${v || html`<span className="muted">—</span>`}</span>` },
+    ];
+    return html`<${SideSheet} visible=${!!name} onCancel=${onClose} closeOnEsc width=${1080} bodyStyle=${{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
+        title=${html`<span className="num">${name}</span>${d && d.desc && html`<span className="muted sm" style=${{ marginLeft: 10, fontWeight: 400 }}>${d.group} · ${d.desc}</span>`}`}>
+      ${err ? html`<${Banner} type="danger" closeIcon=${null} description=${err} />` : !d ? html`<${Spin} />` : !d.exists
+        ? html`<${Empty} description=${`这个数据源上还没有 ${name}`} />`
+        : html`<${Tabs} activeKey=${tab} onChange=${setTab} type="button" className="dm-tabs">
+          <${TabPane} tab="概况与字段" itemKey="cols">
+            <div className="kv dm-kv">
+              <span>库</span><div className="num">${d.schema}</div>
+              <span>表注释</span><div>${d.comment || '—'}</div>
+              <span>行数</span><div>约 ${fmt(d.rows)} 行（估算）
+                ${cnt && cnt.count != null ? html` · 精确 <b className="num">${fmt(cnt.count)}</b> 行（${cnt.ms} ms）` : cnt && cnt.error ? html` · <span style=${{ color: '#c62828' }}>${cnt.error}</span>`
+                  : html` <${Button} size="small" theme="borderless" loading=${cnt && cnt.loading} onClick=${count}>精确计数<//>`}</div>
+              <span>大小</span><div>数据 ${fmtBytes(d.data_bytes)} · 索引 ${fmtBytes(d.index_bytes)}</div>
+              <span>引擎 / 排序</span><div className="num">${d.engine || '—'} · ${d.collation || '—'}</div>
+              <span>建表 / 更新</span><div className="num">${fmtTs(d.created)} · ${fmtTs(d.updated)}</div>
+              <span>索引</span><div>${d.indexes.map((i) => html`<span key=${i.name} className="dm-idx num"><b>${i.name}</b>${i.unique && i.name !== 'PRIMARY' ? ' 唯一' : ''}（${i.columns.join(', ')}）</span>`)}</div>
+            </div>
+            <${Table} size="small" columns=${colCols} dataSource=${d.columns} rowKey="name" pagination=${false} style=${{ marginTop: 12 }} />
+          <//>
+          <${TabPane} tab="DDL" itemKey="ddl">
+            <div style=${{ textAlign: 'right', marginBottom: 8 }}><${Button} size="small" icon=${html`<${Ic.IconCopy} />`} onClick=${copy}>复制<//></div>
+            <pre className="log dm-ddl">${d.ddl}</pre>
+          <//>
+          <${TabPane} tab="数据" itemKey="data">${tab === 'data' && html`<${DmPreview} ds=${ds} t=${d} />`}<//>
+        <//>`}
+    <//>`;
+  }
+
+  function DmPreview({ ds, t }) {
+    const [page, setPage] = useState(0);
+    const [p, setP] = useState(null);
+    const [err, setErr] = useState(null);
+    const [row, setRow] = useState(null);
+    const size = 50;
+    useEffect(() => {
+      if (t.blocked) return;
+      setErr(null);
+      api(`/api/dm/preview?${qs({ ds, name: t.name, offset: page * size, limit: size })}`).then(setP).catch((e) => setErr(e.message));
+    }, [ds, t.name, page]);
+    if (t.blocked) return html`<${Banner} type="warning" closeIcon=${null} description="这张表存着 AI Key 和数据源密码，不给阅览。" />`;
+    if (err) return html`<${Banner} type="danger" closeIcon=${null} description=${err} />`;
+    if (!p) return html`<${Spin} />`;
+    const show = (v) => (v == null ? html`<span className="muted">NULL</span>` : typeof v === 'string' ? v.slice(0, 120) : String(v));
+    const masked = p.columns.filter((c) => c.masked).map((c) => c.name);
+    return html`<div>
+      <div className="dm-pager">
+        <span className="muted sm">${p.order}；第 ${fmt(p.offset + 1)}–${fmt(p.offset + p.rows.length)} 行${masked.length ? `；${masked.join('、')} 打码` : ''}；点一行看完整内容</span>
+        <span className="grow"></span>
+        <${Button} size="small" disabled=${page === 0} onClick=${() => setPage(page - 1)}>上一页<//>
+        <${Button} size="small" disabled=${!p.more} onClick=${() => setPage(page + 1)}>下一页<//>
+      </div>
+      <div className="dm-grid">
+        <table><thead><tr>${p.columns.map((c) => html`<th key=${c.name} className=${c.masked ? 'masked' : ''}>${c.name}${c.pk ? ' 🔑' : ''}</th>`)}</tr></thead>
+          <tbody>${p.rows.map((r, i) => html`<tr key=${i} onClick=${() => setRow(r)}>${p.columns.map((c) => html`<td key=${c.name}>${show(r[c.name])}</td>`)}</tr>`)}</tbody></table>
+        ${!p.rows.length && html`<${Empty} description="没有数据" />`}
+      </div>
+      <${Modal} title="整行内容" visible=${!!row} onCancel=${() => setRow(null)} footer=${null} width=${820}>
+        ${row && html`<table className="kvt">${Object.entries(row).map(([k, v]) => html`<tr key=${k}><th className="num">${k}</th>
+          <td style=${{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>${v == null ? html`<span className="muted">NULL</span>` : String(v)}</td></tr>`)}</table>`}
+      <//>
+    </div>`;
+  }
+
+  const IF_EXISTS_OPT = [['keep', '保留，补没有的数据（可重跑）'], ['skip', '跳过这张表'], ['truncate', '清空后重推'], ['drop', '删表重建']];
+  const MODE_OPT = [['ignore', '主键冲突跳过'], ['replace', '覆盖'], ['insert', '冲突报错']];
+
+  /** 迁移：选源 / 目标数据源、选项，提交后在右侧看进度 */
+  function MigrateModal({ visible, sources, from, tables, settingsTable, onClose, onStarted }) {
+    const [o, setO] = useState({});
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+      if (visible) setO({ from, to: ((sources || []).find((s) => s.id !== from) || {}).id, if_exists: 'keep', mode: 'ignore', workers: 2, schema_only: false, resume: false, confirm: '', confirm_settings: false });
+    }, [visible]);
+    if (!visible) return null;
+    const set = (k) => (v) => setO((x) => ({ ...x, [k]: v && v.target ? v.target.value : v }));
+    const chk = (k) => (e) => setO((x) => ({ ...x, [k]: !!e.target.checked }));
+    const to = (sources || []).find((s) => s.id === o.to);
+    const danger = o.if_exists === 'drop' || o.if_exists === 'truncate';
+    const hasSettings = tables.includes(settingsTable);
+    const start = async () => {
+      setBusy(true);
+      try { const j = await post('/api/dm/migrate', { ...o, tables }); Toast.success('已开始迁移'); onStarted(j); onClose(); } catch (e) { Toast.error(e.message); }
+      setBusy(false);
+    };
+    const opts = (sources || []).map((s) => ({ value: s.id, label: dsLabel(s) }));
+    return html`<${Modal} title=${`迁移 ${tables.length} 张表`} visible=${true} onCancel=${onClose} width=${680}
+        footer=${html`<${Button} onClick=${onClose}>取消<//><${Button} theme="solid" type=${danger ? 'danger' : 'primary'} loading=${busy} onClick=${start}
+          disabled=${!o.to || o.to === o.from || (danger && o.confirm !== (to && to.database)) || (hasSettings && !o.confirm_settings)}>开始迁移<//>`}>
+      <div className="form" style=${{ gridTemplateColumns: '96px minmax(0, 1fr)' }}>
+        <${Field} label="源"><${Select} value=${o.from} onChange=${set('from')} optionList=${opts} style=${{ flex: 1 }} /><//>
+        <${Field} label="目标"><${Select} value=${o.to} onChange=${set('to')} optionList=${opts.filter((x) => x.value !== o.from)} style=${{ flex: 1 }}
+          placeholder="先在 设置 → 数据源 里加" emptyContent="没有别的数据源：先在 设置 → 数据源 里加" /><//>
+        <${Field} label="表"><div className="dm-tags">${tables.map((n) => html`<${Tag} key=${n} size="small">${n}<//>`)}</div><//>
+        <${Field} label="目标已有同名表"><${RadioGroup} type="button" value=${o.if_exists} onChange=${set('if_exists')}>
+          ${IF_EXISTS_OPT.map(([k, t]) => html`<${Radio} key=${k} value=${k}>${t}<//>`)}<//><//>
+        <${Field} label="写入"><${RadioGroup} type="button" value=${o.mode} onChange=${set('mode')}>${MODE_OPT.map(([k, t]) => html`<${Radio} key=${k} value=${k}>${t}<//>`)}<//><//>
+        <${Field} label="其他"><${Checkbox} checked=${o.schema_only} onChange=${chk('schema_only')}>只建表不推数<//>
+          <${Checkbox} checked=${o.resume} onChange=${chk('resume')}>断点续推（从目标已有的最大主键往后）<//>
+          <span className="lbl">并行</span><${InputNumber} hideButtons value=${o.workers} onChange=${set('workers')} min=${1} max=${8} style=${{ width: 80 }} suffix="张" /><//>
+        ${danger && html`<${Field} label="确认"><${Input} value=${o.confirm} onChange=${set('confirm')} placeholder=${`会删掉目标库同名表的数据：输入目标库名 ${to ? to.database : ''} 确认`} style=${{ flex: 1 }} /><//>`}
+        ${hasSettings && html`<${Field} label="设置表"><${Checkbox} checked=${o.confirm_settings} onChange=${chk('confirm_settings')}>
+          ${settingsTable} 存着 AI Key 和数据源密码，迁过去目标库能看到；确认要迁<//><//>`}
+      </div>
+      <div className="muted sm" style=${{ marginTop: 14 }}>目标库不存在会自动建；表按源库的 DDL 建（字符集排序按目标版本自动适配），生成列不推、目标自己算；
+        推完逐表核对行数。和命令行 <span className="num">python run.py migrate</span> 是同一套逻辑。</div>
+    <//>`;
+  }
+
+  /** 右侧：迁移任务列表 + 进度和日志 */
+  function MigrationsCard({ focus, onDone }) {
+    const [list, refresh] = usePoll(() => api('/api/dm/migrations'), 3000);
+    const [cur, setCur] = useState(null);
+    const [job, setJob] = useState(null);
+    const logRef = useRef(null);
+    useEffect(() => { if (focus) { setCur(focus.id); refresh(); } }, [focus]);
+    useEffect(() => {
+      if (!cur) { setJob(null); return undefined; }
+      let alive = true; let since = 0; let lines = [];
+      const tick = async () => {
+        try {
+          const j = await api(`/api/dm/migrations/${cur}?since=${since}`);
+          if (!alive) return;
+          lines = lines.concat(j.log); since = j.log_total;
+          setJob({ ...j, log: lines });
+          if (j.status !== 'running') { clearInterval(t); refresh(); onDone && onDone(j); }
+        } catch (e) { if (alive) setJob({ error: e.message }); clearInterval(t); }
+      };
+      const t = setInterval(tick, 1000); tick();
+      return () => { alive = false; clearInterval(t); };
+    }, [cur]);
+    useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [job && job.log && job.log.length]);
+    const ST = { running: ['blue', '进行中'], done: ['green', '完成'], failed: ['red', '有失败'], stopped: ['grey', '已停止'] };
+    const stop = async () => { try { await post(`/api/dm/migrations/${cur}/stop`); Toast.info('正在停止'); } catch (e) { Toast.error(e.message); } };
+    const items = (list && list.items) || [];
+    return html`<${Card} title="迁移任务" sub=${items.length ? `${items.length} 个` : ''} className="fill" bodyClass="scroll"
+        help="本次服务启动以来的迁移任务（服务重启后清空，迁过去的数据不受影响）。停止：正在推的表写完当前这段就停，已写入的保留，之后选「断点续推」接着推。">
+      ${!items.length && html`<${Empty} description="勾选左边的表，点「迁移选中」" />`}
+      ${items.map((j) => html`<div key=${j.id} className=${'job-item' + (cur === j.id ? ' on' : '')} onClick=${() => setCur(cur === j.id ? null : j.id)}>
+        <div style=${{ display: 'flex', gap: 8, alignItems: 'center' }}><${Tag} size="small" color=${ST[j.status][0]}>${j.stopping ? '停止中' : ST[j.status][1]}<//>
+          <span className="sm ell" style=${{ flex: 1 }}>${j.from.name} → ${j.to.name}</span><span className="num sm muted">${j.done}/${j.total}</span></div>
+        <div className="muted sm num" style=${{ marginTop: 2 }}>${fmtTs(j.started)} · ${j.total} 张表</div>
+        ${j.status === 'running' && html`<${Progress} percent=${pct(j.done, j.total)} size="small" style=${{ marginTop: 4 }} />`}
+      </div>`)}
+      ${job && !job.error && html`<div className="dm-job">
+        <div style=${{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0 6px' }}>
+          <b className="sm">日志</b><span className="grow" style=${{ flex: 1 }}></span>
+          ${job.status === 'running' && html`<${Button} size="small" type="danger" onClick=${stop} disabled=${job.stopping}>${job.stopping ? '停止中…' : '停止'}<//>`}
+        </div>
+        <pre className="log" ref=${logRef} style=${{ maxHeight: 360 }}>${job.log.map((l) => l.msg).join('\n')}</pre>
+      </div>`}
+    <//>`;
+  }
+
+  function DataMapPage({ query }) {
+    const [sources, reloadSources] = useDataSources();
+    const ds = query.ds || 'default';
+    const [d, setD] = useState(null);
+    const [err, setErr] = useState(null);
+    const [sel, setSel] = useState([]);
+    const [kw, setKw] = useState('');
+    const [migrate, setMigrate] = useState(false);
+    const [focus, setFocus] = useState(null);
+    const [edit, setEdit] = useState(null);
+    const load = useCallback(async () => {
+      setErr(null);
+      try { setD(await api(`/api/dm/tables?${qs({ ds })}`)); } catch (e) { setD(null); setErr(e.message); }
+    }, [ds]);
+    useEffect(() => { setD(null); setSel([]); load(); }, [ds]);
+    const open = (name) => go('dmap', { ...query, t: name });
+    const items = (d && d.items) || [];
+    const k = kw.trim().toLowerCase();
+    const shown = items.filter((i) => !k || i.name.toLowerCase().includes(k) || (i.desc || '').toLowerCase().includes(k) || (i.comment || '').toLowerCase().includes(k));
+    const toggle = (names, on) => setSel((s) => (on ? [...new Set([...s, ...names])] : s.filter((x) => !names.includes(x))));
+    const cur = (sources || []).find((s) => s.id === ds);
+    const settingsTable = (items.find((i) => i.key === 'settings') || {}).name;
+    const sm = d && d.summary;
+    return html`<div className="page">
+      <div className="dm-bar">
+        <${Select} value=${ds} onChange=${(v) => go('dmap', { ds: v })} style=${{ width: 300 }}
+          optionList=${(sources || []).map((s) => ({ value: s.id, label: dsLabel(s) }))} />
+        <${Button} icon=${html`<${Ic.IconPlus} />`} onClick=${() => setEdit({})}>新增数据源<//>
+        ${sm && html`<span className="chip2">工作台的表 <b>${sm.total}</b> 张</span><span className="chip2">这里有 <b>${sm.exists}</b></span>
+          ${sm.missing ? html`<span className="chip2">缺 <b>${sm.missing}</b></span>` : ''}<span className="chip2">约 <b>${fmt(sm.rows)}</b> 行</span>
+          <span className="chip2"><b>${fmtBytes(sm.bytes)}</b></span>`}
+        <span className="grow" style=${{ flex: 1 }}></span>
+        <${Button} theme="solid" icon=${html`<${Ic.IconExport} />`} disabled=${!sel.length} onClick=${() => setMigrate(true)}>迁移选中${sel.length ? `（${sel.length}）` : ''}<//>
+      </div>
+      <div className="row2 fill" style=${{ gridTemplateColumns: 'minmax(0, 1fr) 380px' }}>
+        <${Card} className="fill" bodyClass="scroll flush" title="数据地图" sub=${cur ? `${cur.name} · ${cur.database}${d ? ' · ' + d.version : ''}` : ''}
+          extra=${html`<${Input} size="small" value=${kw} onChange=${setKw} showClear placeholder="搜表名 / 说明" style=${{ width: 200 }} prefix=${html`<${Ic.IconSearch} style=${{ marginLeft: 6 }} />`} />
+            <${Button} size="small" icon=${html`<${Ic.IconRefresh} />`} onClick=${load} title="刷新" />`}
+          help="工作台用到的全部 MySQL 表：config.yaml tables 段 + import-ref 建的参考资料表，按用途分组。行数、大小是 information_schema 的估算值，点开表可精确计数。点一行看字段、DDL、数据；勾选后可迁移到别的数据源。">
+          ${err ? html`<${Banner} type="danger" closeIcon=${null} description=${`连不上这个数据源：${err}`} style=${{ margin: 16 }} />` : !d ? html`<div style=${{ padding: 24 }}><${Spin} /></div>`
+            : html`<table className="dm-t">
+              <thead><tr><th style=${{ width: 34 }}><${Checkbox} checked=${shown.filter((i) => i.exists).length > 0 && shown.filter((i) => i.exists).every((i) => sel.includes(i.name))}
+                  onChange=${(e) => toggle(shown.filter((i) => i.exists).map((i) => i.name), e.target.checked)} /></th>
+                <th>表</th><th style=${{ width: 70 }}>状态</th><th style=${{ width: 110, textAlign: 'right' }}>行数（估）</th><th style=${{ width: 90, textAlign: 'right' }}>大小</th><th style=${{ width: 130 }}>更新</th></tr></thead>
+              ${d.groups.map((g) => {
+                const rows = shown.filter((i) => i.group === g.name);
+                if (!rows.length) return null;
+                const ex = rows.filter((i) => i.exists).map((i) => i.name);
+                return html`<tbody key=${g.name}>
+                  <tr className="grp"><td><${Checkbox} disabled=${!ex.length} checked=${ex.length > 0 && ex.every((n) => sel.includes(n))} onChange=${(e) => toggle(ex, e.target.checked)} /></td>
+                    <td colSpan=${5}><b>${g.name}</b><span className="muted sm">　${rows.length} 张 · ${g.desc}</span></td></tr>
+                  ${rows.map((i) => html`<tr key=${i.name} className=${(i.exists ? '' : 'miss') + (query.t === i.name ? ' on' : '')} onClick=${() => open(i.name)}>
+                    <td onClick=${(e) => e.stopPropagation()}><${Checkbox} disabled=${!i.exists} checked=${sel.includes(i.name)} onChange=${(e) => toggle([i.name], e.target.checked)} /></td>
+                    <td><div className="cell-2"><div className="t num">${i.name}${i.blocked && html` <${Tag} size="small" color="amber">不给阅览<//>`}${i.private && html` <${Tag} size="small" color="amber">评论人打码<//>`}</div>
+                      <div className="d">${i.desc}${i.comment && i.comment !== i.desc ? ` · ${i.comment}` : ''}</div></div></td>
+                    <td>${i.exists ? html`<${Tag} size="small" color="green">有<//>` : html`<${Tag} size="small">没有<//>`}</td>
+                    <td className="num" style=${{ textAlign: 'right' }}>${i.exists ? fmt(i.rows) : '—'}</td>
+                    <td className="num" style=${{ textAlign: 'right' }}>${i.exists ? fmtBytes((i.data_bytes || 0) + (i.index_bytes || 0)) : '—'}</td>
+                    <td className="num sm muted nw">${i.exists ? fmtTs(i.updated || i.created) : ''}</td>
+                  </tr>`)}
+                </tbody>`;
+              })}
+            </table>`}
+        <//>
+        <${MigrationsCard} focus=${focus} onDone=${(j) => { if (j.to.id === ds || j.from.id === ds) load(); }} />
+      </div>
+      <${DmSheet} ds=${ds} name=${query.t} onClose=${() => go('dmap', { ...query, t: '' })} />
+      <${MigrateModal} visible=${migrate} sources=${sources} from=${ds} tables=${sel} settingsTable=${settingsTable}
+        onClose=${() => setMigrate(false)} onStarted=${(j) => setFocus(j)} />
+      <${DsEditModal} value=${edit} onClose=${() => setEdit(null)} onSaved=${reloadSources} />
+    </div>`;
+  }
+
   // ------------------------------------------------------------ 字段手册：七个数据集的多模态思维链样例（完整 JSON，鼠标移到字段或连线看解释）
   const FG_COLORS = { media: '#0891b2', see: '#0d9488', span: '#65a30d', ev_p: '#7c3aed', ev_raw: '#2563eb', ev_pre: '#c026d3', out: '#ea580c', hidden: '#dc2626', id: '#71717a' };
   const FG_LAYER = {
@@ -2299,11 +2639,12 @@
     jobs: ['任务中心', '任务按提交顺序逐个执行；遇到登录 / 验证会停在「需要人工」'],
     label: ['AI 标注', '每个数据集建标注任务，后台排队依次跑：CS / GE / NAR 从生成训练数据到思维链一套做完，IMG 直接标注'],
     guide: ['字段手册', '七个数据集的多模态思维链样例：完整 JSON，鼠标移到字段或连线看解释'],
-    settings: ['设置', 'AI 判断、核对、图片采集的开关和参数'],
+    dmap: ['数据地图', '工作台用到的全部表：看 DDL、字段、阅览数据，选数据源迁移；数据源在 设置 → 数据源 维护'],
+    settings: ['设置', 'AI 判断、数据源、核对、图片采集的开关和参数'],
   };
   const NAV = [
     ['overview', '总览', Ic.IconHome], ['review', '核对', Ic.IconCheckboxTick], ['images', '图片采集', Ic.IconCamera],
-    ['data', '数据预览', Ic.IconGridView], ['gallery', '图片预览', Ic.IconGallery], ['label', 'AI 标注', Ic.IconScan], ['guide', '字段手册', Ic.IconBookStroked], ['jobs', '任务中心', Ic.IconList],
+    ['data', '数据预览', Ic.IconGridView], ['gallery', '图片预览', Ic.IconGallery], ['label', 'AI 标注', Ic.IconScan], ['guide', '字段手册', Ic.IconBookStroked], ['dmap', '数据地图', Ic.IconServer], ['jobs', '任务中心', Ic.IconList],
   ];
 
   /** 左侧深色图标栏：导航 + 搜索 / 提醒 / 核对人（不再单独占一行顶栏，页面用满高度） */
@@ -2379,6 +2720,7 @@
     else if (route === 'jobs') page = html`<${JobsPage} ...${props} />`;
     else if (route === 'label') page = html`<${LabelPage} ...${props} />`;
     else if (route === 'guide') page = html`<${FieldGuidePage} ...${props} />`;
+    else if (route === 'dmap') page = html`<${DataMapPage} ...${props} />`;
     else if (route === 'settings') page = html`<${SettingsPage} refreshHealth=${refreshHealth} />`;
     useEffect(() => { document.title = `${PAGES[route][0]} · 景区 POI 数据工作台`; }, [route]);
     return html`<div className="frame">

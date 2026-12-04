@@ -478,3 +478,29 @@ a:hover { color: var(--semi-color-link-hover); }
 .kvt th { color: var(--ink-3); font-weight: 500; white-space: nowrap; }
 .cp-imgs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .cp-imgs img { height: 150px; max-width: 100%; object-fit: cover; border-radius: 8px; background: var(--soft); display: block; }
+
+/* 数据地图 */
+.dm-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dm-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dm-t th { position: sticky; top: 0; z-index: 1; background: #fafafb; color: var(--ink-3); font-weight: 500; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.dm-t td { padding: 7px 10px; border-bottom: 1px solid #f4f4f6; vertical-align: middle; }
+.dm-t tr.grp td { background: #f7f5ff; padding-top: 9px; padding-bottom: 9px; }
+.dm-t tbody tr:not(.grp) { cursor: pointer; }
+.dm-t tbody tr:not(.grp):hover td, .dm-t tr.on td { background: #faf9ff; }
+.dm-t tr.miss .cell-2 .t { color: var(--ink-3); }
+.dm-kv { grid-template-columns: 100px minmax(0, 1fr); }
+.dm-idx { display: inline-block; margin: 0 12px 2px 0; font-size: 12px; }
+.dm-ddl { max-height: calc(100vh - 220px); white-space: pre; }
+.dm-pager { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.dm-grid { overflow: auto; max-height: calc(100vh - 230px); border: 1px solid var(--line); border-radius: 10px; }
+.dm-grid table { border-collapse: collapse; font-size: 12px; }
+.dm-grid th { position: sticky; top: 0; background: #fafafb; text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; font-weight: 500; color: var(--ink-2); }
+.dm-grid th.masked { color: #b45309; }
+.dm-grid td { padding: 5px 10px; border-bottom: 1px solid #f4f4f6; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.dm-grid tbody tr { cursor: pointer; }
+.dm-grid tbody tr:hover td { background: #faf9ff; }
+.dm-tags { display: flex; flex-wrap: wrap; gap: 4px; max-height: 120px; overflow: auto; }
+.job-item.on { background: #faf9ff; margin: 0 -18px; padding: 8px 18px; }
+.ds-list { display: flex; flex-direction: column; }
+.ds-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f4f4f6; }
+.ds-row:last-child { border-bottom: 0; }
