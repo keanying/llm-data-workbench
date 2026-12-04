@@ -1873,7 +1873,7 @@
   }
 
   // ------------------------------------------------------------ 原始语料：每个数据集用到的原始资料（MySQL 表），只读阅览
-  const cpWidth = { id: 170, img: 84, imgs: 96, time: 104, num: 84 };
+  const cpWidth = { id: 220, img: 84, imgs: 96, time: 104, num: 84 };
   function cpCell(c, s) {
     const en = s.enums.find((e) => e.col === c.col);
     if (en) return (v) => { const o = en.options.find((x) => x.value === String(v ?? '')); return html`<span className="ell sm">${o ? o.label : (v ?? '—')}</span>`; };
@@ -1911,7 +1911,11 @@
         ${imgs.length ? html`<div className="cp-imgs">${imgs.map((u, i) => html`<a key=${i} href=${u} target="_blank" rel="noreferrer"><img src=${u} referrerpolicy="no-referrer" loading="lazy" alt="" /></a>`)}</div>` : ''}
         ${d.text ? html`<div className="gd-txt" style=${{ marginBottom: 10 }}>${d.text}</div>` : ''}
         ${(d.turns || []).length ? html`<div className="chat" style=${{ marginBottom: 10 }}>${d.turns.map((t, i) => html`<div key=${i} className=${'bubble ' + (/游客|用户|usr|user/i.test(t.role) ? 'u' : 'a')}>
-          <div className="meta">${t.seq != null ? `#${t.seq} ` : ''}${t.role}${t.tool ? ` · 工具 ${t.tool}` : ''}</div><div className="txt">${t.text}</div></div>`)}</div>` : ''}
+          <div className="meta">${t.seq != null ? `#${t.seq} ` : ''}${t.role}${t.refs ? ` · 知识 ${t.refs}` : ''}</div>
+          <div className=${'txt' + (/工具|tool/i.test(t.role) || (!t.text && t.tool) ? ' card' : '')}>${t.text || (t.tool ? `调用 ${t.tool}` : '—')}</div>
+          ${t.tool_args ? html`<div className="meta num" style=${{ marginTop: 2 }}>参数 ${t.tool_args}</div>` : ''}</div>`)}</div>` : ''}
+        ${(d.sources || []).length ? html`<h4>讲解出处 <span className="muted sm">${d.sources.length} 个</span></h4>
+          <div style=${{ marginBottom: 8 }}>${d.sources.map((y, i) => html`<div key=${i}><${Tag} size="small" color=${/OTA|社区/.test(y.type) ? 'grey' : 'green'}>${y.type}<//> ${y.url ? html`<a href=${y.url} target="_blank" rel="noreferrer">${y.title || y.publisher || y.url}</a>` : (y.title || y.id)}${y.publisher ? html` <span className="muted">· ${y.publisher}</span>` : ''}</div>`)}</div>` : ''}
         ${d.facts ? html`<h4>事实 <span className="muted sm">${d.facts.length} 条 · 只有 OTA / 旅游社区出处的生成时不用</span></h4>
           <table className="kvt"><thead><tr><th>#</th><th>属性</th><th>值</th><th>出处</th></tr></thead><tbody>
           ${d.facts.map((x) => html`<tr key=${x.seq}><td className="num">${x.seq}</td><td className="nw">${x.attr}</td><td>${x.value}</td>

@@ -26,12 +26,21 @@ SEN_PRIVATE = ("commenter_id", "commenter_name")  # 评论人：阅览也不展�
 # 列：(列名, 标题, 类型)。类型：id 编号 / long 长文本（列表里截断）/ img 图片链接 / imgs 图片 JSON 数组 / time 时间 / num 数字 / "" 普通
 SOURCES = {
     "cs_dialogue": {
-        "name": "客服对话包", "use": "CS 改写：每通原始对话改写成我们景区的会话（只用来学问法和流程，事实以景区表为准）",
+        "name": "客服对话包", "use": "CS 改写：每通原始对话改写成我们景区的会话（只学问法和流程，事实以景区表为准）；点开看逐轮发言和工具调用",
         "table": "dwd_cus_service_dialogue_df", "id": "dialogue_id", "order": "`travel_date` DESC, `dialogue_id`",
-        "cols": [("dialogue_id", "对话 ID", "id"), ("city_name", "城市", ""), ("attraction_name", "景点", ""), ("intent_type", "意图", ""),
-              ("scene_type", "场景", ""), ("dialogue_content", "对话全文", "long"), ("travel_date", "数据日期", "")],
+        "cols": [("dialogue_id", "对话 ID", "id"), ("city_name", "城市", ""), ("attraction_name", "景区", ""), ("intent_type", "意图", ""),
+                 ("scene_type", "场景", ""), ("first_question_content", "游客首问", "long"), ("turn_qty", "轮次", "num"), ("data_type", "类型", "")],
         "search": ["dialogue_id", "attraction_name", "dialogue_content"], "scenic": ["attraction_id", "attraction_name"], "city": "city_name",
-        "enums": [("intent_type", "意图"), ("dataset_split_type", "划分")], "import_hint": "python run.py import-ref --only cs"},
+        "enums": [("intent_type", "意图"), ("scene_type", "场景"), ("data_type", "类型"), ("dataset_split_type", "划分")],
+        "import_hint": "python run.py import-ref --only cs"},
+    "cs_master": {
+        "name": "携程景点主档", "use": "CS 改写：原始对话里的携程景点（attraction_id = ctrip_<businessId>）先对到 poiId，再对到我们的景区；七城、一行一个景点",
+        "table": "dim_prd_attraction_df", "id": "ctrip_poi_id", "order": "`city_name`, `seq_no`",
+        "cols": [("ctrip_poi_id", "poiId", "id"), ("attraction_name", "景区", ""), ("city_name", "城市", ""), ("attraction_level", "等级", ""),
+                 ("rating_score", "评分", "num"), ("ticket_min_price_amt", "最低票价", ""), ("open_time_recent_desc", "近期开放时间", "long"),
+                 ("ctrip_business_id", "businessId", "")],
+        "search": ["ctrip_poi_id", "ctrip_business_id", "attraction_name", "tag_names"], "scenic": ["ctrip_poi_id", "attraction_name"],  # 城市用下拉（七城）
+        "enums": [("city_name", "城市"), ("attraction_level", "等级"), ("poi_type", "类型")], "import_hint": "python run.py import-ref --only cs"},
     "woz": {
         "name": "WOZ 景点对话", "use": "CS 扩展：RiSAWOZ / CrossWOZ 训练集里景点领域的对话，只学游客怎么问、客服怎么接，景点名和事实一律不用",
         "table": "dwd_ref_woz_dialogue_df", "id": "dialogue_id", "order": "`dialogue_id`",
@@ -40,11 +49,11 @@ SOURCES = {
         "search": ["dialogue_id", "attraction_names", "dialogue_content"], "enums": [("dataset_name", "数据集")], "import_hint": "python run.py import-ref --only woz"},
     "guide": {
         "name": "景区讲解包", "use": "CS 扩展 / GE / NAR：讲解正文 + 带出处的事实（只有 OTA / 旅游社区出处的事实生成时不用）",
-        "table": GUIDE.format("content"), "id": "content_id", "order": "`scenic_id`, `content_id`",
-        "cols": [("content_id", "讲解 ID", "id"), ("scenic_name", "景区", ""), ("attraction_name", "景点", ""), ("guide_topic_name", "主题", ""),
-              ("guide_title_name", "标题", ""), ("guide_content_text", "讲解正文", "long"), ("collect_batch_id", "批次", "")],
-        "search": ["content_id", "guide_title_name", "guide_content_text"], "scenic": ["scenic_id", "scenic_name", "attraction_name"],
-        "enums": [("guide_topic_name", "主题")], "import_hint": "python run.py import-ref --only guide"},
+        "table": GUIDE.format("content"), "id": "content_id", "order": "`travel_date` DESC, `scenic_id`, `content_id`",
+        "cols": [("content_id", "讲解 ID", "id"), ("scenic_name", "景区", ""), ("attraction_name", "景点", ""), ("city_name", "城市", ""),
+                 ("guide_topic_name", "主题", ""), ("guide_title_name", "标题", ""), ("guide_content_text", "讲解正文", "long"), ("guide_fact_qty", "事实", "num")],
+        "search": ["content_id", "guide_title_name", "guide_content_text"], "scenic": ["scenic_id", "scenic_name", "attraction_name", "poi_id"], "city": "city_name",
+        "enums": [("guide_topic_name", "主题"), ("collect_batch_id", "批次")], "import_hint": "python run.py import-ref --only guide"},
     "redqa": {
         "name": "RedAttractionQA", "use": "CS 扩展 / GE / NAR：红色景点阅读理解问答，段落里点名的景点能唯一对上我们景区表的当这个景区的事实（只用 train）",
         "table": "dwd_ref_red_attraction_qa_df", "id": "qa_id", "order": "`split_type` DESC, `item_seq`",
@@ -66,7 +75,7 @@ SOURCES = {
         "search": ["comment_uk", "comment_id", "content"], "scenic": ["scenic_id", "scenic_name"],
         "enums": [("channel", "渠道"), ("label_review_flag", "标注状态")], "import_hint": "客户评论表，由客户侧写入"},
 }
-DS_SOURCES = {"cs": ["cs_dialogue", "woz", "guide", "redqa"], "ge": ["guide", "redqa"], "nar": ["guide", "redqa"], "img": ["image"], "sen": ["sen_comment"]}
+DS_SOURCES = {"cs": ["cs_dialogue", "cs_master", "woz", "guide", "redqa"], "ge": ["guide", "redqa"], "nar": ["guide", "redqa"], "img": ["image"], "sen": ["sen_comment"]}
 FLAG_NAME = {0: "未标注", 1: "人工 1", 2: "人工 2", 3: "人工 3", 4: "AI 成功", 5: "人工 5", 6: "AI 需复核"}
 
 _cache = {}
@@ -240,39 +249,65 @@ def get_item(key, rid):
 # ---------------------------------------------------------------- 按语料展开
 def _turns(table, did, date=None):
     def go(cur, row):
-        if columns(table) is None:
-            return {}
         cols = columns(table)
+        if cols is None:
+            return {}
         w, ps = "`dialogue_id` = %s", [row.get(did)]
         if date and "travel_date" in cols and row.get(date) is not None:
             w += " AND `travel_date` = %s"
             ps.append(row[date])
-        tool = ", `tool_name`" if "tool_name" in cols else ""
-        cur.execute(f"SELECT `turn_seq`, `role_type`, `turn_content`{tool} FROM {ident(table)} WHERE {w} ORDER BY `turn_seq`", ps)
-        return {"turns": [{"seq": r["turn_seq"], "role": r["role_type"] or "", "text": r["turn_content"] or "", "tool": r.get("tool_name")} for r in cur.fetchall()]}
+        extra = "".join(f", {ident(c)}" for c in ("tool_name", "tool_args_content", "knowledge_ref_codes") if c in cols)
+        cur.execute(f"SELECT `turn_seq`, `role_type`, `turn_content`{extra} FROM {ident(table)} WHERE {w} ORDER BY `turn_seq`", ps)
+        return {"turns": [{"seq": r["turn_seq"], "role": r["role_type"] or "", "text": r["turn_content"] or "", "tool": r.get("tool_name"),
+                           "tool_args": r.get("tool_args_content"), "refs": r.get("knowledge_ref_codes")} for r in cur.fetchall()]}
     return go
 
 
+def _src(r):
+    return {"id": r["source_id"], "url": r["source_url"], "title": r["source_title_name"], "publisher": r["source_publisher_name"],
+            "type": SOURCE_TYPE.get(str(r["source_type"]), str(r["source_type"]))}
+
+
 def _guide(cur, row):
+    """讲解正文 + 事实（每条带出处）+ 整条讲解的出处。讲解包按采集批次入库，同一个讲解 ID 只取这一行所在批次的。"""
     cid = row.get("content_id")
     out = {"text": row.get("guide_content_text") or ""}
-    fact, rel, src = GUIDE.format("fact"), GUIDE.format("fact_source_rel"), GUIDE.format("source")
+    fact, rel, crel, src = GUIDE.format("fact"), GUIDE.format("fact_source_rel"), GUIDE.format("content_source_rel"), GUIDE.format("source")
+    batch = row.get("collect_batch_id")
+
+    def scope(alias, table):
+        if batch is not None and "collect_batch_id" in (columns(table) or {}):
+            return f" AND {alias}`collect_batch_id` = %s", [batch]
+        return "", []
     if columns(fact) is None:
         return out
-    cur.execute(f"SELECT DISTINCT `fact_seq_no`, `fact_attr_name`, `fact_attr_value` FROM {ident(fact)} WHERE `content_id` = %s ORDER BY `fact_seq_no`", (cid,))
+    w, ps = scope("", fact)
+    cur.execute(f"SELECT DISTINCT `fact_seq_no`, `fact_attr_name`, `fact_attr_value` FROM {ident(fact)} WHERE `content_id` = %s{w} ORDER BY `fact_seq_no`", [cid, *ps])
     facts = [{"seq": r["fact_seq_no"], "attr": r["fact_attr_name"], "value": r["fact_attr_value"], "sources": []} for r in cur.fetchall()]
-    if columns(rel) is not None and columns(src) is not None:
-        cur.execute(f"SELECT DISTINCT r.`fact_seq_no`, s.`source_id`, s.`source_type`, s.`source_url`, s.`source_title_name`, s.`source_publisher_name` "
-                    f"FROM {ident(rel)} r JOIN {ident(src)} s ON s.`source_id` = r.`source_id` WHERE r.`content_id` = %s", (cid,))
-        by = {}
-        for r in cur.fetchall():
-            by.setdefault(str(r["fact_seq_no"]), []).append({"id": r["source_id"], "url": r["source_url"], "title": r["source_title_name"],
-                                                                 "publisher": r["source_publisher_name"],
-                                                                 "type": SOURCE_TYPE.get(str(r["source_type"]), str(r["source_type"]))})
-        for x in facts:
-            x["sources"] = by.get(str(x["seq"]), [])
+    if columns(src) is not None:
+        sel = "s.`source_id`, s.`source_type`, s.`source_url`, s.`source_title_name`, s.`source_publisher_name`"
+        sw = " AND s.`collect_batch_id` = r.`collect_batch_id`" if "collect_batch_id" in (columns(src) or {}) and "collect_batch_id" in (columns(rel) or {}) else ""
+        if columns(rel) is not None:
+            w, ps = scope("r.", rel)
+            cur.execute(f"SELECT DISTINCT r.`fact_seq_no`, {sel} FROM {ident(rel)} r JOIN {ident(src)} s ON s.`source_id` = r.`source_id`{sw} "
+                        f"WHERE r.`content_id` = %s{w}", [cid, *ps])
+            by = {}
+            for r in cur.fetchall():
+                by.setdefault(str(r["fact_seq_no"]), []).append(_src(r))
+            for x in facts:
+                x["sources"] = by.get(str(x["seq"]), [])
+        if columns(crel) is not None:
+            sw2 = sw if "collect_batch_id" in (columns(crel) or {}) else ""
+            w, ps = scope("r.", crel)
+            cur.execute(f"SELECT DISTINCT {sel} FROM {ident(crel)} r JOIN {ident(src)} s ON s.`source_id` = r.`source_id`{sw2} WHERE r.`content_id` = %s{w}",
+                        [cid, *ps])
+            out["sources"] = [_src(r) for r in cur.fetchall()]
     out["facts"] = facts
     return out
+
+
+def _master(cur, row):
+    return {"text": row.get("attraction_brief_desc") or ""}
 
 
 SOURCE_TYPE = {"1": "景区运营方官网", "2": "政府网站", "3": "博物馆或文物机构", "4": "UNESCO官网", "5": "其他机构媒体学术",
@@ -315,5 +350,5 @@ def _sen(cur, row):
 EXTRA = {
     "cs_dialogue": _turns("dwd_cus_service_dialogue_turn_df", "dialogue_id", "travel_date"),
     "woz": _turns("dwd_ref_woz_dialogue_turn_df", "dialogue_id"),
-    "guide": _guide, "redqa": _redqa, "image": _image, "sen_comment": _sen,
+    "cs_master": _master, "guide": _guide, "redqa": _redqa, "image": _image, "sen_comment": _sen,
 }
