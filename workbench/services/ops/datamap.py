@@ -254,6 +254,10 @@ def tables(p):
                       "rows": int(r["TABLE_ROWS"] or 0) if r else None, "data_bytes": int(r["DATA_LENGTH"] or 0) if r else None,
                       "index_bytes": int(r["INDEX_LENGTH"] or 0) if r else None, "engine": r and r["ENGINE"], "comment": r and r["TABLE_COMMENT"],
                       "collation": r and r["TABLE_COLLATION"], "created": _ts(r and r["CREATE_TIME"]), "updated": _ts(r and r["UPDATE_TIME"])})
+    from workbench.services.ops import table_sync
+    for i in items:
+        if not i["exists"] and not i["schema"]:
+            i["fill"] = table_sync.plan(i["name"])  # 缺的表补的时候数据从哪来
     have = [i for i in items if i["exists"]]
     return {"version": ver, "database": p["database"], "items": items,
             "groups": [{"name": g, "desc": d} for g, d, _ in GROUPS],
@@ -388,8 +392,11 @@ def preview(p, name, offset=0, limit=50):
 
 # ---------------------------------------------------------------- 迁移任务
 class Job:
-    def __init__(self, src, dst, names, opts):
+    """后台任务：kind = migrate（迁移：src → dst）或 ensure（补表：在 dst 上建缺的表、空表补数据；src = 复制数据的来源，可空）。"""
+
+    def __init__(self, src, dst, names, opts, kind="migrate"):
         self.id = uuid.uuid4().hex[:12]
+        self.kind = kind
         self.src, self.dst, self.names, self.opts = src, dst, names, opts
         self.status, self.lines, self.results = "running", [], []
         self.started, self.finished, self.stop_flag = time.time(), None, False
@@ -400,9 +407,9 @@ class Job:
         del self.lines[:-3000]
 
     def view(self, since=0):
-        return {"id": self.id, "status": self.status, "from": public(self.src), "to": public(self.dst), "tables": self.names,
-                "opts": vars(self.opts), "started": self.started, "finished": self.finished, "stopping": self.stop_flag and self.status == "running",
-                "done": len(self.results), "total": len(self.names), "results": self.results,
+        return {"id": self.id, "kind": self.kind, "status": self.status, "from": public(self.src) if self.src else None, "to": public(self.dst),
+                "tables": self.names, "opts": vars(self.opts), "started": self.started, "finished": self.finished,
+                "stopping": self.stop_flag and self.status == "running", "done": len(self.results), "total": len(self.names), "results": self.results,
                 "log": self.lines[since:], "log_total": len(self.lines)}
 
 
@@ -420,7 +427,7 @@ def options(o):
         raise ValueError(f"写入方式不对：{mode}")
     return SimpleNamespace(if_exists=if_exists, mode=mode, schema_only=bool(o.get("schema_only")), resume=bool(o.get("resume")),
                            chunk=5000, batch=1000, limit=max(0, int(o.get("limit") or 0)), workers=max(1, min(int(o.get("workers") or 2), 8)),
-                           verify=o.get("verify", True) is not False)
+                           verify=o.get("verify", True) is not False, comments=o.get("comments", True) is not False)
 
 
 def start(prefs, payload):
@@ -443,22 +450,28 @@ def start(prefs, payload):
         raise ValueError(f"「{'删表重建' if a.if_exists == 'drop' else '清空重推'}」会删掉目标库里同名表的数据：请输入目标库名 {dst['database']} 确认")
     if T.settings in names and not payload.get("confirm_settings"):
         raise ValueError(f"{T.settings} 存着 AI Key 和数据源密码，迁过去目标库的人都能看到：确认要迁请勾选")
+    return _launch(Job(src, dst, names, a), _run)
+
+
+def _launch(job, target):
+    """登记任务并在后台线程里跑；同一个目标同时只能有一个任务。"""
     with _jobs_lock:
-        busy = [j for j in JOBS.values() if j.status == "running" and dm.same_place(j.dst, dst)]
+        busy = [j for j in JOBS.values() if j.status == "running" and dm.same_place(j.dst, job.dst)]
         if busy:
-            raise ValueError("已经有任务正在往这个目标迁，等它结束或先停掉")
-        job = Job(src, dst, names, a)
+            raise ValueError("已经有任务正在往这个目标写（迁移或补表），等它结束或先停掉")
         JOBS[job.id] = job
         for old in sorted(JOBS.values(), key=lambda j: j.started)[:-30]:  # 只留最近 30 个
             if old.status != "running":
                 JOBS.pop(old.id, None)
-    job.thread = threading.Thread(target=_run, args=(job,), name=f"migrate-{job.id}", daemon=True)
+    job.thread = threading.Thread(target=target, args=(job,), name=f"{job.kind}-{job.id}", daemon=True)
     job.thread.start()
     return job.view()
 
 
 def _run(job):
+    from workbench.services.ops import table_sync
     src, dst, a = dict(job.src), dict(job.dst), job.opts
+    stop_ = lambda: job.stop_flag  # noqa: E731
     try:
         sc = dm.connect(src)
         try:
@@ -470,25 +483,124 @@ def _run(job):
             sc.close()
         miss = [n for n in job.names if n not in have]
         job.log(f"源 {src['name']}（{src['host']}:{src['port']}/{src['database']}）→ 目标 {dst['name']}（{dst['host']}:{dst['port']}/{dst['database']}）")
-        if miss:
-            job.log("源库没有这些表，跳过：" + "、".join(miss))
-            job.results += [{"name": n, "rows": 0, "written": 0, "seconds": 0, "src_count": None, "dst_count": None, "error": None,
-                             "action": "源库没有，跳过"} for n in miss]
         est = sum(int(i["rows_est"] or 0) for i in infos.values())
         job.log(f"要迁 {len(base)} 张表，估算 {est:,} 行；目标已有同名表：{ {'keep': '保留并补数据', 'drop': '删表重建', 'truncate': '清空重推', 'skip': '跳过'}[a.if_exists]}"
                 f"；写入：{ {'ignore': '主键冲突跳过', 'replace': '覆盖', 'insert': '冲突报错'}[a.mode]}"
                 + ("；只建表" if a.schema_only else "") + ("；断点续推" if a.resume else ""))
-        if not base:
-            job.status = "failed"
-            job.log("没有可迁的表")
-            return
-        r = dm.run(src, dst, a, base, infos, (), job.log, should_stop=lambda: job.stop_flag, on_result=job.results.append)
-        job.status = "stopped" if r["stopped"] else ("done" if r["ok"] else "failed")
+        if miss:
+            job.log(f"源库没有的 {len(miss)} 张（{'、'.join(miss)}）：在目标库按项目建表语句建表" + ("" if a.schema_only else "，空表从 data/ 补数据"))
+        ok = True
+        if base:
+            r = dm.run(src, dst, a, base, infos, (), job.log, should_stop=stop_, on_result=job.results.append)
+            ok = r["ok"]
+        if miss and not job.stop_flag:
+            job.log(f"—— 补建源库没有的表（{len(miss)} 张）")
+            table_sync.ensure_database(dst)
+            res = table_sync.ensure(dst, miss, fill=not a.schema_only, log=job.log, should_stop=stop_,
+                                    on_result=lambda r: job.results.append(dict(r, action="源库没有 → " + r["action"])))
+            ok = ok and not any(r["error"] for r in res)
+        if getattr(a, "comments", False) and not job.stop_flag:
+            _sync_comments(job, dst, base)
+        job.status = "stopped" if job.stop_flag else ("done" if ok else "failed")
     except Exception as e:  # noqa: BLE001
         job.log(f"✗ 出错：{_err(e)}")
         job.status = "stopped" if job.stop_flag else "failed"
     finally:
         job.finished = time.time()
+
+
+def _sync_comments(job, p, names):
+    """迁过去的表按源库的定义建，注释可能是旧的：同步成项目的（只改注释）。"""
+    from workbench.services.ops import table_sync
+    if not names:
+        return
+    job.log("—— 目标表的表 / 字段注释同步成项目的")
+    try:
+        res = table_sync.comment_apply(p, names, job.log)
+        job.log(f"注释：{sum(1 for r in res if r['changed'])} 张表有改动，其余已一致" if res else "注释：都已一致")
+    except Exception as e:  # noqa: BLE001  注释同步失败不影响迁移结果
+        job.log(f"✗ 同步注释出错（数据已迁完）：{_err(e)}")
+
+
+# ---------------------------------------------------------------- 补表（数据地图「补齐缺的表」）
+def plan(p):
+    """这个数据源上缺哪些表、每张缺的表的数据从哪来：{missing: [{name, group, desc, how, files}], present: n}。"""
+    from workbench.services.ops import table_sync
+    have = _have(p)
+    out = []
+    for t in catalog():
+        if t["schema"] or t["name"] in have:
+            continue
+        out.append({"name": t["name"], "group": t["group"], "desc": t["desc"], **table_sync.plan(t["name"])})
+    return {"missing": out, "present": sum(1 for t in catalog() if t["name"] in have)}
+
+
+def _have(p):
+    c = connect(p, database=False)
+    try:
+        with c.cursor() as cur:
+            cur.execute("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s", (p["database"],))
+            return {r["TABLE_NAME"] for r in cur.fetchall()}
+    finally:
+        c.close()
+
+
+def start_ensure(prefs, payload):
+    """开一个补表任务：在数据源 ds 上建缺的表；fill 时空表从 copy_from（另一个数据源）复制，没有就从 data/ 补。"""
+    dst = get(prefs, payload.get("ds"))
+    src = get(prefs, payload["copy_from"]) if payload.get("copy_from") else None
+    if src and dm.same_place(src, dst):
+        raise ValueError("复制数据的来源和要补表的是同一个库")
+    cat = {t["name"]: t for t in catalog()}
+    names = list(dict.fromkeys(payload.get("tables") or []))
+    if not names:
+        names = [m["name"] for m in plan(dst)["missing"]]
+        if not names:
+            raise ValueError("这个数据源上工作台的表都在，没有缺的")
+    bad = [n for n in names if n not in cat]
+    if bad:
+        raise ValueError("这些不是工作台的表：" + "、".join(bad))
+    other = [n for n in names if cat[n]["schema"]]
+    if other:
+        raise ValueError("这些表配置在别的库里（库名.表名），这里不补：" + "、".join(other))
+    if src and T.settings in names and not payload.get("confirm_settings"):
+        raise ValueError(f"{T.settings} 存着 AI Key 和数据源密码，从别的库复制过来目标库的人都能看到：确认要复制请勾选")
+    opts = SimpleNamespace(fill=payload.get("fill", True) is not False)
+    return _launch(Job(src, dst, names, opts, kind="ensure"), _run_ensure)
+
+
+def _run_ensure(job):
+    from workbench.services.ops import table_sync
+    dst, a = dict(job.dst), job.opts
+    try:
+        job.log(f"在 {dst['name']}（{dst['host']}:{dst['port']}/{dst['database']}）补 {len(job.names)} 张表："
+                + ("只建表" if not a.fill else f"缺的建表，空表从 {job.src['name']} 复制数据（它也没有的从 data/ 补）" if job.src else "缺的建表，空表从 data/ 补数据"))
+        res = table_sync.ensure(dst, job.names, fill=a.fill, copy_from=dict(job.src) if job.src else None, log=job.log,
+                                should_stop=lambda: job.stop_flag, on_result=job.results.append)
+        bad = [r for r in res if r["error"]]
+        job.log(f"完成：{len(res) - len(bad)} / {len(res)} 张表成功" + (f"；失败：{'、'.join(r['name'] for r in bad)}" if bad else ""))
+        job.status = "stopped" if job.stop_flag else ("failed" if bad else "done")
+    except Exception as e:  # noqa: BLE001
+        job.log(f"✗ 出错：{_err(e)}")
+        job.status = "stopped" if job.stop_flag else "failed"
+    finally:
+        job.finished = time.time()
+
+
+# ---------------------------------------------------------------- 注释
+def comment_diff(p):
+    """这个数据源上工作台的表，注释和项目不一致的地方。"""
+    from workbench.services.ops import table_sync
+    return {"items": table_sync.comment_diff(p, [t["name"] for t in catalog() if not t["schema"]])}
+
+
+def comment_apply(p, names=None):
+    from workbench.services.ops import table_sync
+    cat = [t["name"] for t in catalog() if not t["schema"]]
+    names = [n for n in (names or cat) if n in cat]
+    lines = []
+    res = table_sync.comment_apply(p, names, lines.append)
+    return {"results": res, "log": lines}
 
 
 def stop(jid):

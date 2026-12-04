@@ -504,3 +504,6 @@ a:hover { color: var(--semi-color-link-hover); }
 .ds-list { display: flex; flex-direction: column; }
 .ds-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f4f4f6; }
 .ds-row:last-child { border-bottom: 0; }
+.dm-cm { border-bottom: 1px solid var(--semi-color-border); padding: 6px 0; }
+.dm-cm > summary { cursor: pointer; padding: 2px 0; }
+.dm-cm table { margin: 6px 0 4px; }

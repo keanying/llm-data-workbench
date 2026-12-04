@@ -121,3 +121,21 @@ def test_routes_registered():
     src = Path(r.__file__).read_text(encoding="utf-8")
     for path in ("/api/datasources", "/api/dm/tables", "/api/dm/table", "/api/dm/preview", "/api/dm/migrate", "/api/dm/migrations/{jid}/stop"):
         assert f'"{path}"' in src
+
+
+def test_ensure_validation(monkeypatch):
+    p = FakePrefs()
+    a = dmap.save(p, {"name": "新库", "host": "10.9.9.9", "user": "u", "password": "pw", "database": "t1"})["id"]
+    with pytest.raises(ValueError, match="不是工作台的表"):
+        dmap.start_ensure(p, {"ds": a, "tables": ["mysql_user"]})
+    with pytest.raises(ValueError, match="同一个库"):
+        dmap.start_ensure(p, {"ds": a, "copy_from": a, "tables": [settings.tables.image]})
+    with pytest.raises(ValueError, match="AI Key"):
+        dmap.start_ensure(p, {"ds": a, "copy_from": "default", "tables": [settings.tables.settings]})
+    monkeypatch.setattr(dmap, "_have", lambda src: {t["name"] for t in dmap.catalog()})
+    with pytest.raises(ValueError, match="没有缺的"):
+        dmap.start_ensure(p, {"ds": a})
+    monkeypatch.setattr(dmap, "_have", lambda src: set())
+    pl = dmap.plan({"database": "t1"})
+    assert pl["present"] == 0 and len(pl["missing"]) == 37 and all(m["how"] for m in pl["missing"])
+    assert dmap.options({}).comments and not dmap.options({"comments": False}).comments

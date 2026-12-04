@@ -12,19 +12,20 @@ import pymysql
 
 from workbench.core import db
 from workbench.repositories import schema
+from workbench.repositories.table_docs import commented
 
 COLS = ["scenic_id", "scenic_name", "city_name", "relation_type", "confidence", "match_evidence", "triage_result",
         "ctrip_poi_id", "ctrip_business_id", "ctrip_poi_name", "ctrip_district_name", "dist_to_anchor_m",
         "image_qty", "ctrip_url", "also_in_scenic_ids"]
 T = schema.CANDIDATE_TABLE
-DDL = f"""CREATE TABLE IF NOT EXISTS {T} (
+DDL = commented(f"""CREATE TABLE IF NOT EXISTS {T} (
   scenic_id VARCHAR(64) NOT NULL, scenic_name VARCHAR(255), city_name VARCHAR(64),
   relation_type VARCHAR(64), confidence VARCHAR(8), match_evidence VARCHAR(255), triage_result VARCHAR(16),
   ctrip_poi_id VARCHAR(32) NOT NULL, ctrip_business_id VARCHAR(32), ctrip_poi_name VARCHAR(255),
   ctrip_district_name VARCHAR(64), dist_to_anchor_m INT, image_qty INT, ctrip_url VARCHAR(512),
   also_in_scenic_ids VARCHAR(500),
   PRIMARY KEY (scenic_id, ctrip_poi_id), KEY idx_poi (ctrip_poi_id)
-) DEFAULT CHARSET=utf8mb4 COMMENT='景区-携程POI 离线候选（规则匹配）'"""
+) DEFAULT CHARSET=utf8mb4 COMMENT='景区-携程POI 离线候选（规则匹配）'""")
 
 
 def main(path):

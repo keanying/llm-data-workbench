@@ -614,41 +614,51 @@ def build_record(task, row, u, v, plan, js, cfg):
 
 # ---------------------------------------------------------------- MySQL
 def ddl(task):
+    from workbench.repositories.table_docs import commented
     if task == "eval":
-        return f"""CREATE TABLE IF NOT EXISTS {EVAL_TABLE} (
+        return commented(f"""CREATE TABLE IF NOT EXISTS {EVAL_TABLE} (
   eval_task_id VARCHAR(64) NOT NULL, scenic_id VARCHAR(64) NULL, scenic_name VARCHAR(255) NULL, poi_name VARCHAR(255) NULL, city_name VARCHAR(64) NULL,
   kb_id VARCHAR(128) NULL, kb_kind VARCHAR(16) NULL COMMENT 'guide 讲解包 / redqa / scenic 景区表', issue_cnt INT NULL COMMENT '放进的问题数',
   verdict VARCHAR(16) NULL COMMENT '合格 / 需改进 / 不合格', total_score DECIMAL(5,1) NULL, needs_review TINYINT NULL,
   record_json LONGTEXT NOT NULL COMMENT '完整样本：poi + kb_entry + guide_clip + eval_result + source', travel_date INT NOT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (eval_task_id), KEY idx_scenic (scenic_id), KEY idx_date (travel_date)
-) DEFAULT CHARSET=utf8mb4 COMMENT='讲解内容评价样本（输入 + 标准答案）'"""
-    return f"""CREATE TABLE IF NOT EXISTS {NARR_TABLE} (
+) DEFAULT CHARSET=utf8mb4 COMMENT='讲解内容评价样本（输入 + 标准答案）'""")
+    return commented(f"""CREATE TABLE IF NOT EXISTS {NARR_TABLE} (
   request_id VARCHAR(64) NOT NULL, scenic_id VARCHAR(64) NULL, scenic_name VARCHAR(255) NULL, sub_poi_name VARCHAR(255) NULL, city_name VARCHAR(64) NULL,
   kb_id VARCHAR(128) NULL, kb_kind VARCHAR(16) NULL, visitor_group VARCHAR(32) NULL, char_limit INT NULL, char_count INT NULL, needs_review TINYINT NULL,
   record_json LONGTEXT NOT NULL COMMENT '完整样本：请求 + reference_narration + source', travel_date INT NOT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (request_id), KEY idx_scenic (scenic_id), KEY idx_date (travel_date)
-) DEFAULT CHARSET=utf8mb4 COMMENT='子景点个性化讲解样本（请求 + 参考讲解词）'"""
+) DEFAULT CHARSET=utf8mb4 COMMENT='子景点个性化讲解样本（请求 + 参考讲解词）'""")
 
 
-def mysql_write(cur, task, rec):
-    from workbench.core import db
+EVAL_COLS = ("eval_task_id", "scenic_id", "scenic_name", "poi_name", "city_name", "kb_id", "kb_kind", "issue_cnt", "verdict", "total_score",
+             "needs_review", "record_json", "travel_date")
+NARR_COLS = ("request_id", "scenic_id", "scenic_name", "sub_poi_name", "city_name", "kb_id", "kb_kind", "visitor_group", "char_limit", "char_count",
+             "needs_review", "record_json", "travel_date")
+
+
+def sample_row(task, rec):
+    """一个样本 → 样本表一行（eval 按 EVAL_COLS、narr 按 NARR_COLS 的顺序）。"""
     js = json.dumps(rec, ensure_ascii=False)
-    g = rec["source"]
+    g = rec.get("source") or {}
+    poi = rec.get("poi") or {}
+    rv = None if g.get("needs_review") is None else int(bool(g["needs_review"]))
     if task == "eval":
-        t = db.ident(EVAL_TABLE)
-        d = int(rec["eval_task_id"].split("_")[1])
-        cur.execute(f"""REPLACE INTO {t} (eval_task_id, scenic_id, scenic_name, poi_name, city_name, kb_id, kb_kind, issue_cnt, verdict, total_score, needs_review,
-                        record_json, travel_date) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    (rec["eval_task_id"], rec["poi"]["scenic_id"], g.get("scenic_name"), rec["poi"]["poi_name"], rec["poi"]["city"], rec["kb_entry"]["kb_id"],
-                     g["kb_kind"], len(g["planned_issues"]), rec["eval_result"]["verdict"], (rec["eval_result"].get("scores") or {}).get("总分"), int(g["needs_review"]), js, d))
-    else:
-        t = db.ident(NARR_TABLE)
-        d = int(rec["request_id"].split("_")[1])
-        cur.execute(f"""REPLACE INTO {t} (request_id, scenic_id, scenic_name, sub_poi_name, city_name, kb_id, kb_kind, visitor_group, char_limit, char_count,
-                        needs_review, record_json, travel_date) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    (rec["request_id"], rec["poi"]["scenic_id"], rec["poi"]["poi_name"], rec["poi"]["sub_poi_name"], rec["poi"]["city"],
-                     rec["sub_poi_knowledge"]["kb_id"], g["kb_kind"], rec["visitor_profile"]["出游客群名称"], rec["task_params"]["字数上限"],
-                     rec["reference_narration"]["char_count"], int(g["needs_review"]), js, d))
+        er = rec.get("eval_result") or {}
+        return (rec["eval_task_id"], poi.get("scenic_id"), g.get("scenic_name"), poi.get("poi_name"), poi.get("city"), (rec.get("kb_entry") or {}).get("kb_id"),
+                g.get("kb_kind"), len(g.get("planned_issues") or []), er.get("verdict"), (er.get("scores") or {}).get("总分"), rv, js,
+                int(rec["eval_task_id"].split("_")[1]))
+    rn = rec.get("reference_narration") or {}
+    return (rec["request_id"], poi.get("scenic_id"), poi.get("poi_name"), poi.get("sub_poi_name"), poi.get("city"), (rec.get("sub_poi_knowledge") or {}).get("kb_id"),
+            g.get("kb_kind"), (rec.get("visitor_profile") or {}).get("出游客群名称"), (rec.get("task_params") or {}).get("字数上限"), rn.get("char_count"), rv, js,
+            int(rec["request_id"].split("_")[1]))
+
+
+def mysql_write(cur, task, rec, table=None):
+    from workbench.core import db
+    cols = EVAL_COLS if task == "eval" else NARR_COLS
+    t = table or db.ident(EVAL_TABLE if task == "eval" else NARR_TABLE)
+    cur.execute(f"REPLACE INTO {t} ({', '.join(cols)}) VALUES ({','.join(['%s'] * len(cols))})", sample_row(task, rec))
 
 
 def load_jsonl(task, path, log=print, should_stop=lambda: False, progress=lambda done, total: None):

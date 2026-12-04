@@ -19,6 +19,7 @@ import secrets
 import time
 
 from workbench.config import settings
+from workbench.repositories.table_docs import commented
 from workbench.core.db import cursor, ident, table_exists
 
 TABLE = ident(settings.tables.watermark)
@@ -26,7 +27,7 @@ DATASETS = {
     "cs_rewrite": "客服对话（改写）", "cs_expand": "客服对话（扩展）", "guide_eval": "讲解内容评价", "guide_narr": "个性化讲解",
     "img_label": "AI 标注 · 景点图像识别",
 }
-DDL = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
+DDL = commented(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   dataset VARCHAR(32) NOT NULL COMMENT '数据集：cs_rewrite / cs_expand / guide_eval / guide_narr / img_label',
   gen_key VARCHAR(255) NOT NULL COMMENT '生成单元（同一份资料的第几版），见模块说明',
   status VARCHAR(16) NOT NULL DEFAULT 'done' COMMENT 'done 已生成入库 / skipped 模型判定不生成，不再调用',
@@ -36,7 +37,7 @@ DDL = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   note VARCHAR(255) NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (dataset, gen_key), KEY idx_record (dataset, record_id), KEY idx_updated (dataset, updated_at), KEY idx_run (run_id)
-) DEFAULT CHARSET=utf8mb4 COMMENT='训练数据生成水印：已完成的生成单元（断点续跑，不重复调用模型）'"""
+) DEFAULT CHARSET=utf8mb4 COMMENT='训练数据生成水印：已完成的生成单元（断点续跑，不重复调用模型）'""")
 
 
 def new_run_id():

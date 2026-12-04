@@ -7,10 +7,11 @@
 import json
 
 from workbench.config import settings
+from workbench.repositories.table_docs import commented
 from workbench.core.db import cursor, ident
 
 TABLE = ident(settings.tables.label_run)
-DDL = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
+DDL = commented(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   id BIGINT NOT NULL AUTO_INCREMENT,
   dataset VARCHAR(16) NOT NULL COMMENT 'img / cs / ge / nar / sen',
   action VARCHAR(16) NOT NULL COMMENT 'generate 生成 + 思维链 / fill 补写思维链 / label 已有语料直接标注',
@@ -26,7 +27,7 @@ DDL = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, started_at DATETIME NULL, finished_at DATETIME NULL,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id), KEY idx_ds (dataset, id), KEY idx_status (status)
-) DEFAULT CHARSET=utf8mb4 COMMENT='AI 标注任务记录（参数、状态、进度、统计、日志）'"""
+) DEFAULT CHARSET=utf8mb4 COMMENT='AI 标注任务记录（参数、状态、进度、统计、日志）'""")
 JSON_COLS = ("params", "stats", "log")
 COLS = ("dataset", "action", "name", "params", "status", "stage", "done", "total", "stats", "log", "error", "created_by",
         "started_at", "finished_at")

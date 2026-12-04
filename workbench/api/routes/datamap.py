@@ -1,4 +1,4 @@
-"""接口层 · 数据地图：工作台全部表（按用途分组）、DDL / 字段 / 索引、阅览数据、精确行数；数据源维护；表迁移任务。
+"""接口层 · 数据地图：工作台全部表（按用途分组）、DDL / 字段 / 索引、阅览数据、精确行数；数据源维护；表迁移任务；补齐缺的表、同步注释。
 数据源密码只进不出；设置表不给阅览；评论人隐私列和密钥列打码（见 services/ops/datamap.py）。"""
 import asyncio
 
@@ -80,6 +80,30 @@ def register(app, svc):
     @app.get("/api/dm/count")
     async def dm_count(name: str, ds: str = "default"):
         return await call(dmap.count, src(ds), name)
+
+    # ---------------- 补表、注释
+    @app.get("/api/dm/plan")
+    async def dm_plan(ds: str = "default"):
+        """这个数据源缺哪些表、补的时候数据从哪来。"""
+        return await call(dmap.plan, src(ds))
+
+    @app.post("/api/dm/ensure")
+    def dm_ensure(payload: dict = Body(default={})):
+        """补齐缺的表：{ds, tables（默认全部缺的）, fill, copy_from}；后台任务，进度同迁移任务。"""
+        try:
+            return dmap.start_ensure(svc.prefs, payload)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/dm/comments")
+    async def dm_comments(ds: str = "default"):
+        """库里表 / 字段注释和项目不一致的地方。"""
+        return await call(dmap.comment_diff, src(ds))
+
+    @app.post("/api/dm/comments/apply")
+    async def dm_comments_apply(payload: dict = Body(default={})):
+        """把注释同步成项目的（只改注释，沿用库里原来的列定义；生成列不改）。"""
+        return await call(dmap.comment_apply, src(payload.get("ds") or "default"), payload.get("tables") or None)
 
     # ---------------- 迁移
     @app.post("/api/dm/migrate")

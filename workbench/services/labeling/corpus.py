@@ -74,8 +74,38 @@ SOURCES = {
               ("publish_time", "发布时间", "time"), ("sentiment_label", "AI 情感", ""), ("label_review_flag", "标注状态", "num")],
         "search": ["comment_uk", "comment_id", "content"], "scenic": ["scenic_id", "scenic_name"],
         "enums": [("channel", "渠道"), ("label_review_flag", "标注状态")], "import_hint": "客户评论表，由客户侧写入"},
+    # 前身项目（hq_data/tools/q_data）的交付数据：python run.py import-delivery 入库，或数据地图「补齐缺的表」自动从 data/delivery 写入
+    "dlv_cs": {
+        "name": "已交付 · 客服会话", "use": "前身项目交付的客服会话（一通一行，逐轮在轮次表；source 是生成溯源）：看已经交过的口径和问法，CS 生成时别重复",
+        "table": T.cs_session, "id": "session_id", "order": "`travel_date` DESC, `session_id`",
+        "cols": [("session_id", "会话 ID", "id"), ("scenic_name", "景区", ""), ("channel", "渠道", ""), ("start_time", "开始时间", "time"),
+                 ("end_type", "结束方式", ""), ("turn_cnt", "消息", "num"), ("satisfaction_score", "满意度", "num")],
+        "search": ["session_id", "scenic_name"], "scenic": ["scenic_id", "scenic_name"],
+        "enums": [("channel", "渠道"), ("end_type", "结束方式")], "import_hint": "python run.py import-delivery --only cs（文件放 data/delivery/客服会话.zip）"},
+    "dlv_ge": {
+        "name": "已交付 · 讲解内容评价", "use": "前身项目交付的 GE 样本：讲解转写 + 知识条目 + 标准答案（结论、分项分、问题清单）",
+        "table": T.guide_eval, "id": "eval_task_id", "order": "`travel_date` DESC, `eval_task_id`",
+        "cols": [("eval_task_id", "样本 ID", "id"), ("scenic_name", "景区", ""), ("poi_name", "景点", ""), ("city_name", "城市", ""),
+                 ("verdict", "结论", ""), ("total_score", "总分", "num"), ("issue_cnt", "问题", "num"), ("needs_review", "需复核", "num")],
+        "search": ["eval_task_id", "poi_name"], "scenic": ["scenic_id", "scenic_name", "poi_name"], "city": "city_name",
+        "enums": [("verdict", "结论"), ("kb_kind", "知识来源")], "import_hint": "python run.py import-delivery --only eval（文件放 data/delivery/讲解内容评价.zip）"},
+    "dlv_nar": {
+        "name": "已交付 · 个性化讲解", "use": "前身项目交付的 NAR 样本：子景点知识 + 游客画像 + 任务参数 + 参考讲解词",
+        "table": T.guide_narr, "id": "request_id", "order": "`travel_date` DESC, `request_id`",
+        "cols": [("request_id", "样本 ID", "id"), ("scenic_name", "景区", ""), ("sub_poi_name", "子景点", ""), ("city_name", "城市", ""),
+                 ("visitor_group", "客群", ""), ("char_count", "字数", "num"), ("char_limit", "上限", "num"), ("needs_review", "需复核", "num")],
+        "search": ["request_id", "sub_poi_name"], "scenic": ["scenic_id", "scenic_name", "sub_poi_name"], "city": "city_name",
+        "enums": [("visitor_group", "客群"), ("kb_kind", "知识来源")], "import_hint": "python run.py import-delivery --only narr（文件放 data/delivery/个性化讲解.zip）"},
+    "dlv_img": {
+        "name": "已交付 · 景区景点图片", "use": "景点图片交付表（客户的按天分区表）：前身项目交付的图片，以及工作台采集同步写入的",
+        "table": T.ods_image, "id": "record_id", "order": "`travel_date` DESC, `record_id`",
+        "cols": [("image_url", "图片", "img"), ("record_id", "记录 ID", "id"), ("scenic_name", "景区", ""), ("poi_name", "POI", ""), ("city", "城市", ""),
+                 ("width", "宽", "num"), ("height", "高", "num"), ("collect_time", "采集时间", "time")],
+        "search": ["record_id", "poi_name", "scenic_name"], "scenic": ["scenic_id", "scenic_name", "poi_name"], "city": "city",
+        "enums": [("province", "省份"), ("data_source", "来源")], "import_hint": "python run.py import-delivery --only img（文件放 data/delivery/景区景点图片.zip）"},
 }
-DS_SOURCES = {"cs": ["cs_dialogue", "cs_master", "woz", "guide", "redqa"], "ge": ["guide", "redqa"], "nar": ["guide", "redqa"], "img": ["image"], "sen": ["sen_comment"]}
+DS_SOURCES = {"cs": ["cs_dialogue", "cs_master", "woz", "guide", "redqa", "dlv_cs"], "ge": ["guide", "redqa", "dlv_ge"], "nar": ["guide", "redqa", "dlv_nar"],
+              "img": ["image", "dlv_img"], "sen": ["sen_comment"]}
 FLAG_NAME = {0: "未标注", 1: "人工 1", 2: "人工 2", 3: "人工 3", 4: "AI 成功", 5: "人工 5", 6: "AI 需复核"}
 
 _cache = {}
@@ -241,7 +271,7 @@ def get_item(key, rid):
         if not row:
             return None
         extra = EXTRA.get(key, lambda cur, row: {})(cur, row)
-    fields = [{"col": c, "label": cols[c], "value": _plain(v)} for c, v in row.items()]
+    fields = [{"col": c, "label": cols[c], "value": _plain(v)} for c, v in row.items() if not (c == "record_json" and extra.get("record"))]
     title = next((row.get(c) for c in ("guide_title_name", "attraction_name", "scenic_name", "question_content", "dialogue_id") if row.get(c)), rid)
     return dict(key=key, id=str(rid), title=str(title)[:60], fields=fields, **extra)
 
@@ -347,7 +377,36 @@ def _sen(cur, row):
             "flag": FLAG_NAME.get(_plain(row.get("label_review_flag")), row.get("label_review_flag"))}
 
 
+def _dlv_cs(cur, row):
+    """已交付的客服会话 → 交付格式（会话字段 + turns + source），页面按生成结果的样子展示。"""
+    if columns(T.cs_turn) is None:
+        return {}
+    cur.execute(f"SELECT `turn_no`, `role`, `msg_type`, `msg_text`, `agent_id`, `msg_ts`, `source` FROM {ident(T.cs_turn)} "
+                "WHERE `session_id` = %s AND `travel_date` = %s ORDER BY `turn_no`", (row.get("session_id"), row.get("travel_date")))
+    ts = cur.fetchall()
+    src = {}
+    if ts and ts[0].get("source"):
+        try:
+            src = json.loads(ts[0]["source"])
+        except ValueError:
+            src = {}
+    rec = {k: _plain(row.get(k)) for k in ("session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id")}
+    rec["turns"] = [{"turn": t["turn_no"], "role": t["role"], "msg_type": t["msg_type"], "text": t["msg_text"], "ts": str(t["msg_ts"])[11:19] if t["msg_ts"] else None,
+                     **({"agent_id": t["agent_id"]} if t["agent_id"] else {})} for t in ts]
+    rec.update({k: _plain(row.get(k)) for k in ("end_type", "satisfaction_score", "session_duration_sec")}, source=src)
+    return {"record": rec}
+
+
+def _dlv_json(cur, row):
+    """GE / NAR 样本：record_json 就是完整的交付格式。"""
+    try:
+        return {"record": json.loads(row.get("record_json") or "")}
+    except ValueError:
+        return {}
+
+
 EXTRA = {
+    "dlv_cs": _dlv_cs, "dlv_ge": _dlv_json, "dlv_nar": _dlv_json, "dlv_img": lambda cur, row: {"images": [row["image_url"]] if row.get("image_url") else []},
     "cs_dialogue": _turns("dwd_cus_service_dialogue_turn_df", "dialogue_id", "travel_date"),
     "woz": _turns("dwd_ref_woz_dialogue_turn_df", "dialogue_id"),
     "cs_master": _master, "guide": _guide, "redqa": _redqa, "image": _image, "sen_comment": _sen,
