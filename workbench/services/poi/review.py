@@ -441,9 +441,10 @@ class CtripSearcher:
 
 # ---------------------------------------------------------------- 偏好设置
 def public_prefs(prefs):
-    """给浏览器看的设置：API Key 只给打码后的。"""
+    """给浏览器看的设置：API Key 只给打码后的，数据源不给。"""
     d = dict(prefs)
     d["ai_api_key"] = llm.mask(prefs.get("ai_api_key"))
+    d.pop("data_sources", None)  # 数据源（含密码）只走 /api/datasources，不随设置下发
     d["ai_key_set"] = bool(llm.config(prefs).get("ai_api_key"))
     return d
 

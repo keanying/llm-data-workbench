@@ -3,6 +3,10 @@
 工作台用到的全部 MySQL 表、它们之间怎么关联、每种导出实际执行的 SQL。
 表名都是默认名，都可以在 `config.yaml` 的 `tables` 段改。可直接执行的 SQL 在 [`export_queries.sql`](../sql/export_queries.sql)，参考资料表的建表语句在 [`schema_ref.sql`](../sql/schema_ref.sql)。
 
+**建表语句和注释**：全部 37 张表的建表语句在 [`schema.sql`](../sql/schema.sql)（工作台用到的 25 张，含客户的 6 张）和 [`schema_ref.sql`](../sql/schema_ref.sql)（参考资料 12 张），
+由 `python run.py schema-sql` 从代码生成。表 / 字段注释统一维护在 `workbench/repositories/table_docs.py`；库里缺表时数据地图「补齐缺的表」（或 `python run.py ensure-tables`）按这些语句建表并补数据，
+已有表的注释和项目不一致时「同步注释」只改注释（列定义不变）。
+
 ## 一、表清单
 
 ### 1. 客户的表（工具只读，或只更新约定的字段）

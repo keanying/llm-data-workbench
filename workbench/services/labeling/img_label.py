@@ -667,7 +667,8 @@ def _t(name):
 
 
 def ddl():
-    return [
+    from workbench.repositories.table_docs import commented
+    return [commented(d) for d in [
         f"""CREATE TABLE IF NOT EXISTS {_t(TASK_TABLE)} (
   label_task_id VARCHAR(96) NOT NULL COMMENT '标注任务ID：imgl_<景区ID>_<图片ID>_v<版本>',
   task_type VARCHAR(8) NOT NULL DEFAULT 'IMG' COMMENT '标注任务：IMG 景点图像识别',
@@ -716,14 +717,14 @@ def ddl():
   step_type VARCHAR(16) NOT NULL COMMENT '主体形态 / 材质结构 / 环境光线 / 逐一排除 / 结论', step_text TEXT NOT NULL, travel_date INT NOT NULL,
   PRIMARY KEY (label_task_id, step_no)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='AI 标注 · 景点图像识别：推理链（每步一行）'""",
-    ]
+    ]]
 
 
 NEW_COLUMNS = {  # v2 新增的列：老库建表后补上
     "candidates": [("shown_core", "VARCHAR(255) NULL COMMENT '提示词里给模型看的核心景点（截断后）' AFTER pick_rule"),
                    ("shown_desc", "TEXT NULL COMMENT '提示词里给模型看的简介（截断后）' AFTER shown_core")],
-    "features": [("bbox_x1", "SMALLINT NULL COMMENT '特征位置 bbox：0~1000 归一化' AFTER feature_desc"), ("bbox_y1", "SMALLINT NULL AFTER bbox_x1"),
-                 ("bbox_x2", "SMALLINT NULL AFTER bbox_y1"), ("bbox_y2", "SMALLINT NULL AFTER bbox_x2")],
+    "features": [("bbox_x1", "SMALLINT NULL COMMENT '特征位置 bbox：0~1000 归一化' AFTER feature_desc"), ("bbox_y1", "SMALLINT NULL COMMENT '特征区域左上角 y（0~1000）' AFTER bbox_x1"),
+                 ("bbox_x2", "SMALLINT NULL COMMENT '特征区域右下角 x（0~1000）' AFTER bbox_y1"), ("bbox_y2", "SMALLINT NULL COMMENT '特征区域右下角 y（0~1000）' AFTER bbox_x2")],
 }
 
 

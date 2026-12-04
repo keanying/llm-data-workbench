@@ -53,8 +53,11 @@ cd llm-data-workbench
 | `python run.py cot-fill --ds cs\|eval\|narr` | 已生成、还没有思维链的客服 / 讲解数据补写多模态思维链（存思维链表 `dwd_ai_cot_label_di`） |
 | `python run.py fix` | 已交付数据修正（客服会话 / 个性化讲解） |
 | `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 |
+| `python run.py import-delivery` | 前身项目的交付数据（`data/delivery/` 的客服会话 / 个性化讲解 / 讲解内容评价 / 游客反馈情感 / 景区景点图片）入库，「原始语料」里可翻看 |
+| `python run.py ensure-tables` | 补齐工作台的表：缺的按项目建表语句建（表 / 字段注释齐全），空表从 `data/` 补数据；`--comments` 把已有表的注释同步成项目的 |
+| `python run.py schema-sql` | 重新生成 `sql/schema.sql`、`sql/schema_ref.sql`（37 张表的建表语句，注释统一取 `workbench/repositories/table_docs.py`；`--check` 只检查） |
 | `python run.py field-guide` | 字段手册导出成单个 HTML（`docs/字段手册.html`，离线双击可看；工作台「字段手册」页右上角也能下载） |
-| `python run.py migrate --to mysql://用户@主机:端口/库名` | 数据库迁移：把现有库的表和数据迁到另一个 MySQL 实例 / 库（自动建库建表、分批推数、核对行数、可断点续推；先加 `--dry-run` 看看） |
+| `python run.py migrate --to mysql://用户@主机:端口/库名` | 数据库迁移：把现有库的表和数据迁到另一个 MySQL 实例 / 库（自动建库建表、分批推数、核对行数、可断点续推；先加 `--dry-run` 看看）；工作台「数据地图」页可选数据源点着迁） |
 | `python run.py dump-page` / `cs-sources` | 抓携程页面结构 / 提取 WOZ 景点对话 |
 
 每个命令 `-h` 看参数。全局选项放在命令前面：`--config 别的配置.yaml`、`--no-install`（缺依赖只提示不安装）、`--no-browser`（不自动打开浏览器）。
@@ -136,6 +139,8 @@ cd llm-data-workbench
 说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（15 条，七个数据集，含图片 / 语音 / 录音转写 / 卡片 / 纯文本 / 结构化）在
 `docs/样例/标准JSON_七个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。
 
+**数据地图**在工作台左侧栏「数据地图」页（`#/dmap`）：工作台用到的全部 37 张 MySQL 表（`config.yaml` 的 `tables` 段 25 张 + `import-ref` 建的参考资料 12 张）按用途分组，看每张表在不在、行数、大小，点开看字段、索引、DDL、阅览数据；勾选表迁到别的数据源（源库没有的表在目标库按项目建表语句建、从 `data/` 补数据）；「补齐缺的表」「同步注释」一键建表补数、统一注释。数据源在「设置 → 数据源」维护（可加多个，密码只存不回显）。见功能手册 §19。
+
 **字段手册**在工作台左侧栏「字段手册」页（`#/guide`）：七个数据集逐条样例的完整 JSON，鼠标移到字段上看解释（类型、必填、取值、说明、引用了谁 / 被谁引用），移到左侧连线上看引用含义（媒体索引、感知 → 媒体、字符区间 → 原文、推理证据 → 感知 / raw / 候选、输出 → 输入、隐藏字段）。数据来自 `GET /api/label/field-guide`（`workbench/services/labeling/field_guide.py`）。单页离线版：[`docs/字段手册.html`](docs/字段手册.html)（`python run.py field-guide` 重新生成；样例或字段说明改了要重新生成一次）。
 
 ## 项目结构
@@ -166,17 +171,18 @@ llm-data-workbench/
 │   │   ├── synth/            训练数据生成：客服对话改写 / 扩展、讲解评价 / 个性化讲解、外部资料、样本查询（/api/td）
 │   │   ├── labeling/         AI 标注：标注任务流程（label_tasks）、景点图像识别（img_label）、评价情感（sen_label，读客户评论表并写回；码表 sen_codes）、标准 JSON（standard）、生成数据的思维链（cot_gen）、REC 协议（cot）、原始语料阅览（corpus）
 │   │   ├── fix/              已交付数据修正、清理
+│   │   ├── ops/              运维：数据库迁移（db_migrate）、数据地图与数据源（datamap）、建表语句（table_ddl）、补表补数据 / 同步注释（table_sync）
 │   │   └── importers/        导入：景区表、携程主档、离线候选、参考资料
 │   ├── api/                接口层（依赖 services）
 │   │   ├── app.py            FastAPI 装配、页面与静态文件、启动参数
 │   │   ├── service.py        运行时状态：后台任务、浏览器、任务队列、边核对边采集
-│   │   └── routes/           review / images / jobs / synth / label / settings，每个模块一个 register(app, svc)
+│   │   └── routes/           review / images / jobs / synth / label / settings / datamap，每个模块一个 register(app, svc)
 │   ├── cli.py              命令登记：run.py 的子命令 → 业务模块入口
 │   └── web/                前端（React + Semi Design 本地副本，无需构建）与核对面板 panel.js
 ├── tests/                  规则测试、结构测试（不连库、不调模型）
 ├── sql/                    建表语句、导出 SQL
 ├── docs/                   功能手册、数据表与导出 SQL、数据规则、样例（docs/样例）
-└── data/                   数据（不进仓库，见 data/README.md）
+└── data/                   数据（参考资料、客户景区表、交付数据，随仓库提交，见 data/README.md）
 ```
 
 **分层规则**：上层可以调用下层，下层不能 import 上层（config ← core ← repositories ← services ← api ← cli）。
@@ -198,6 +204,6 @@ python -m pytest -q tests
 
 ## 安全
 
-- 仓库是公开的：`config.yaml` 里不要写密码和 Key，用 `config.local.yaml`（已在 `.gitignore`）或环境变量。
-- `data/`、`out/`、`logs/`、浏览器目录都不进仓库。
+- 仓库已设为私有，但 `config.yaml` 里仍不要写密码和 Key，用 `config.local.yaml`（已在 `.gitignore`）或环境变量。
+- `out/`、`logs/`、浏览器目录不进仓库；`data/` 的数据是公开渠道获取的，随仓库提交。
 - 设置页里填的 API Key 以明文存在数据库表 `hq_app_settings`，数据库账号权限请自己把控。

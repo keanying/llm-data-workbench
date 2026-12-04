@@ -51,7 +51,8 @@ class Table:
         lines = [f"  `{n}` {t}" + (f" COMMENT '{_q(c)}'" if c else "") for n, t, c in self.cols]
         lines += [f"  {x}" for x in self.extra_ddl]
         lines.append(f"  PRIMARY KEY ({', '.join(f'`{x}`' for x in self.pk)})")
-        return f"CREATE TABLE IF NOT EXISTS `{self.name}` (\n" + ",\n".join(lines) + f"\n) ENGINE=InnoDB {table_opts} COMMENT='{_q(self.comment)}'"
+        from workbench.repositories.table_docs import commented  # 表 / 字段注释统一取 table_docs（这里没写的保留数据包自带的）
+        return commented(f"CREATE TABLE IF NOT EXISTS `{self.name}` (\n" + ",\n".join(lines) + f"\n) ENGINE=InnoDB {table_opts} COMMENT='{_q(self.comment)}'")
 
     def scopes(self):
         return Counter(tuple(r[c] for c in self.scope_cols) for r in self.rows)
@@ -288,8 +289,7 @@ def table_opts(cur):
 
 
 def existing_cols(cur, name):
-    from workbench.core import db
-    cur.execute("SELECT COLUMN_NAME c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s", (db.DB["database"], name))
+    cur.execute("SELECT COLUMN_NAME c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s", (name,))  # 连的哪个库就查哪个（数据地图补表时不是工作台的库）
     return {r["c"] for r in cur.fetchall()}
 
 

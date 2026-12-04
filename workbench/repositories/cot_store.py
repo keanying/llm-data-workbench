@@ -7,10 +7,11 @@
 import json
 
 from workbench.config import settings
+from workbench.repositories.table_docs import commented
 from workbench.core.db import cursor, ident
 
 TABLE = ident(settings.tables.cot_label)
-DDL = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
+DDL = commented(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   dataset VARCHAR(32) NOT NULL COMMENT 'cs_label / ge_label / nar_label / rec_label',
   record_id VARCHAR(96) NOT NULL COMMENT '生成记录的 ID（session_id / eval_task_id / request_id）',
   status VARCHAR(16) NOT NULL COMMENT 'ok 校验通过 / review 需复核',
@@ -20,7 +21,7 @@ DDL = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   std_json LONGTEXT NOT NULL COMMENT 'ai-label/2.0 标准 JSON（感知 + 五步推理 + 结果）',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (dataset, record_id), KEY idx_status (dataset, status), KEY idx_updated (dataset, updated_at)
-) DEFAULT CHARSET=utf8mb4 COMMENT='生成数据的多模态思维链（ai-label/2.0 标准 JSON）'"""
+) DEFAULT CHARSET=utf8mb4 COMMENT='生成数据的多模态思维链（ai-label/2.0 标准 JSON）'""")
 _READY = set()
 
 

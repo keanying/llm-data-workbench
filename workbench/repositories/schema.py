@@ -2,6 +2,7 @@
 import re
 from workbench.config import settings
 from workbench.core.db import DB, ident, table_exists
+from workbench.repositories.table_docs import commented
 
 T = settings.tables  # 表名都在 config.yaml 的 tables 段
 
@@ -23,11 +24,11 @@ CRAWL_TABLE = ident(T.image_crawl)
 AI_TABLE = ident(T.ai_judge_cache)
 DELETED_TABLE = ident(T.image_deleted)
 SETTINGS_TABLE = ident(T.settings)
-SETTINGS_DDL = f"""CREATE TABLE IF NOT EXISTS {SETTINGS_TABLE} (
+SETTINGS_DDL = commented(f"""CREATE TABLE IF NOT EXISTS {SETTINGS_TABLE} (
   scope VARCHAR(32) NOT NULL COMMENT '哪套设置：service = 工作台', name VARCHAR(64) NOT NULL, value TEXT NULL COMMENT 'JSON',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (scope, name)
-) DEFAULT CHARSET=utf8mb4 COMMENT='工作台设置（AI 判断、核对、图片采集、浏览器）'"""
+) DEFAULT CHARSET=utf8mb4 COMMENT='工作台设置（AI 判断、核对、图片采集、浏览器）'""")
 # 交付表（你建好的分区天表）。不存在时只写工具自己的 scenic_poi_image
 ODS_TABLE = ident(T.ods_image)
 ODS_COORD = str(settings.ods.coord or "wgs84").lower()          # wgs84：客户景区坐标(GCJ02)换算成 WGS84 再写；gcj02：原样写
@@ -119,13 +120,14 @@ DDL += [
   PRIMARY KEY (scenic_id, poi_id)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='点评图片采集进度（断点续采）'""",
 ]
-MASTER_DDL = f"""CREATE TABLE IF NOT EXISTS {MASTER_TABLE} (
+DDL = [commented(d) for d in DDL]  # 表 / 字段注释统一取 table_docs
+MASTER_DDL = commented(f"""CREATE TABLE IF NOT EXISTS {MASTER_TABLE} (
   ctrip_poi_id VARCHAR(32) PRIMARY KEY, ctrip_business_id VARCHAR(32) NULL,
   attraction_name VARCHAR(255) NULL, city_name VARCHAR(64) NULL, district_name VARCHAR(64) NULL,
   business_area_name VARCHAR(255) NULL, attraction_address VARCHAR(500) NULL, poi_type VARCHAR(64) NULL,
   attraction_level VARCHAR(8) NULL, gcj02_lng DOUBLE NULL, gcj02_lat DOUBLE NULL, ctrip_url VARCHAR(512) NULL,
   KEY idx_biz (ctrip_business_id)
-) DEFAULT CHARSET=utf8mb4 COMMENT='携程景区主档（来自交付数据 dim.dim_prd_attraction_df，用于补地址）'"""
+) DEFAULT CHARSET=utf8mb4 COMMENT='携程景区主档（来自交付数据 dim.dim_prd_attraction_df，用于补地址）'""")
 
 
 _NAME = re.compile(r"^[A-Za-z0-9_]+$")

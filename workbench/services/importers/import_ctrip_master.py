@@ -24,7 +24,8 @@ def _num(v):
         return None
 
 
-def main(path):
+def read_rows(path):
+    """主档 CSV → [[COLS 顺序的值]]（poiId 去重，坐标转数字）。"""
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
     missing = [c for c in COLS if c not in rows[0]]
@@ -40,6 +41,11 @@ def main(path):
         vals[COLS.index("gcj02_lng")] = _num(r["gcj02_lng"])
         vals[COLS.index("gcj02_lat")] = _num(r["gcj02_lat"])
         data.append(vals)
+    return data
+
+
+def main(path):
+    data = read_rows(path)
     conn = pymysql.connect(**{**db.DB, "autocommit": False})
     with conn.cursor() as cur:
         cur.execute(schema.MASTER_DDL.replace("DEFAULT CHARSET=utf8mb4", schema.charset_clause(cur)))

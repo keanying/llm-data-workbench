@@ -1,4 +1,4 @@
--- 参考资料表（import_ref_data.py 自动建表；这里是同样的语句，供查看 / 手工建表）。由 python import_ref_data.py --print-ddl 生成
+-- 参考资料表（import_ref_data.py 自动建表；这里是同样的语句，供查看 / 手工建表）。由 python run.py schema-sql 生成，别手改
 
 CREATE TABLE IF NOT EXISTS `dim_prd_attraction_df` (
   `seq_no` INT NULL COMMENT '序号',
@@ -88,49 +88,49 @@ CREATE TABLE IF NOT EXISTS `dwd_prd_scenic_guide_source_di` (
   `collect_batch_id` VARCHAR(64) NOT NULL COMMENT '采集批次',
   `source_id` VARCHAR(64) NOT NULL COMMENT '来源ID',
   `scenic_id` VARCHAR(64) NOT NULL COMMENT '客户景区ID',
-  `scenic_name` VARCHAR(255) NOT NULL,
-  `source_url` VARCHAR(2048) NOT NULL,
-  `source_title_name` VARCHAR(500) NOT NULL,
-  `source_publisher_name` VARCHAR(255) NOT NULL,
+  `scenic_name` VARCHAR(255) NOT NULL COMMENT '客户景区名称',
+  `source_url` VARCHAR(2048) NOT NULL COMMENT '来源网页链接',
+  `source_title_name` VARCHAR(500) NOT NULL COMMENT '来源网页标题',
+  `source_publisher_name` VARCHAR(255) NOT NULL COMMENT '发布方',
   `source_type` TINYINT UNSIGNED NOT NULL COMMENT '来源类型：1-景区运营官网 2-政府 3-博物馆文物机构 4-UNESCO 5-其他可靠机构媒体学术 6-OTA平台 7-旅游社区 8-公开公众号文章 9-公开音视频讲解文字',
-  `source_publish_date` DATE NULL,
+  `source_publish_date` DATE NULL COMMENT '发布日期',
   `collect_time` DATETIME(3) NOT NULL COMMENT '采集时间（UTC）',
-  `source_access_type` TINYINT UNSIGNED NOT NULL,
-  `source_evidence_flag` TINYINT UNSIGNED NOT NULL,
+  `source_access_type` TINYINT UNSIGNED NOT NULL COMMENT '获取方式（取值 1~4，见讲解包说明）',
+  `source_evidence_flag` TINYINT UNSIGNED NOT NULL COMMENT '是否作为事实依据：0-否 1-是',
   `travel_date` INT UNSIGNED NOT NULL COMMENT '数据日期 YYYYMMDD',
   `ingest_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '入库时间',
   CONSTRAINT `ck_guide_source_source_type` CHECK (`source_type` IN (1,2,3,4,5,6,7,8,9)),
   CONSTRAINT `ck_guide_source_source_access_type` CHECK (`source_access_type` IN (1,2,3,4)),
   CONSTRAINT `ck_guide_source_source_evidence_flag` CHECK (`source_evidence_flag` IN (0,1)),
   PRIMARY KEY (`collect_batch_id`, `source_id`, `travel_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区讲解来源页面（一行一个来源网页）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区讲解包 · 来源页面（一行一个来源网页）';
 
 CREATE TABLE IF NOT EXISTS `dwd_prd_scenic_guide_content_di` (
   `collect_batch_id` VARCHAR(64) NOT NULL COMMENT '采集批次',
   `content_id` VARCHAR(64) NOT NULL COMMENT '讲解ID',
   `scenic_id` VARCHAR(64) NOT NULL COMMENT '客户景区ID',
-  `scenic_name` VARCHAR(255) NOT NULL,
-  `province_name` VARCHAR(255) NULL,
-  `city_name` VARCHAR(255) NULL,
-  `district_name` VARCHAR(255) NULL,
-  `attraction_name` VARCHAR(255) NOT NULL,
-  `attraction_relation_type` TINYINT UNSIGNED NOT NULL,
-  `poi_id` VARCHAR(64) NULL,
-  `poi_name` VARCHAR(255) NULL,
-  `poi_namespace_type` TINYINT UNSIGNED NOT NULL,
-  `poi_match_status` TINYINT UNSIGNED NOT NULL,
-  `guide_topic_name` VARCHAR(255) NOT NULL,
-  `guide_title_name` VARCHAR(500) NOT NULL,
+  `scenic_name` VARCHAR(255) NOT NULL COMMENT '客户景区名称',
+  `province_name` VARCHAR(255) NULL COMMENT '省份',
+  `city_name` VARCHAR(255) NULL COMMENT '城市',
+  `district_name` VARCHAR(255) NULL COMMENT '区县',
+  `attraction_name` VARCHAR(255) NOT NULL COMMENT '讲解的景点 / 展品名称',
+  `attraction_relation_type` TINYINT UNSIGNED NOT NULL COMMENT '景点与景区的关系（取值 1~3，见讲解包说明）',
+  `poi_id` VARCHAR(64) NULL COMMENT '关联的 POI 编码，没有为空',
+  `poi_name` VARCHAR(255) NULL COMMENT '关联的 POI 名称',
+  `poi_namespace_type` TINYINT UNSIGNED NOT NULL COMMENT 'POI 编码体系：0-无 POI，1~3 为不同编码来源',
+  `poi_match_status` TINYINT UNSIGNED NOT NULL COMMENT 'POI 匹配状态：0-无 POI，1~2 为匹配程度',
+  `guide_topic_name` VARCHAR(255) NOT NULL COMMENT '讲解主题',
+  `guide_title_name` VARCHAR(500) NOT NULL COMMENT '讲解标题',
   `guide_content_text` MEDIUMTEXT NOT NULL COMMENT '讲解正文',
   `guide_content_type` TINYINT UNSIGNED NOT NULL COMMENT '讲解正文类型：1-依据公开资料整理',
-  `original_excerpt_text` TEXT NULL,
+  `original_excerpt_text` TEXT NULL COMMENT '原文短摘录（没有摘录为空）',
   `original_content_type` TINYINT UNSIGNED NOT NULL COMMENT '原文摘录类型：0-无摘录 1-景点文物介绍短摘录 2-真实公开讲解词短摘录 3-真实字幕转写短摘录',
-  `excerpt_source_id` VARCHAR(64) NULL,
-  `guide_fact_qty` INT UNSIGNED NOT NULL,
-  `scope_desc` TEXT NULL,
-  `note_desc` TEXT NULL,
-  `copyright_auth_status` TINYINT UNSIGNED NOT NULL,
-  `copyright_auth_desc` TEXT NULL,
+  `excerpt_source_id` VARCHAR(64) NULL COMMENT '摘录出自哪个来源（source_id）',
+  `guide_fact_qty` INT UNSIGNED NOT NULL COMMENT '这条讲解拆出的事实数',
+  `scope_desc` TEXT NULL COMMENT '讲解覆盖范围说明',
+  `note_desc` TEXT NULL COMMENT '备注',
+  `copyright_auth_status` TINYINT UNSIGNED NOT NULL COMMENT '转载授权状态：0-未确认完整转载授权（取值 0~3）',
+  `copyright_auth_desc` TEXT NULL COMMENT '授权说明',
   `collect_time` DATETIME(3) NOT NULL COMMENT '采集时间（UTC）',
   `travel_date` INT UNSIGNED NOT NULL COMMENT '数据日期 YYYYMMDD',
   `ingest_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '入库时间',
@@ -141,33 +141,33 @@ CREATE TABLE IF NOT EXISTS `dwd_prd_scenic_guide_content_di` (
   CONSTRAINT `ck_guide_content_original_content_type` CHECK (`original_content_type` IN (0,1,2,3)),
   CONSTRAINT `ck_guide_content_copyright_auth_status` CHECK (`copyright_auth_status` IN (0,1,2,3)),
   PRIMARY KEY (`collect_batch_id`, `content_id`, `travel_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区讲解正文（一行一条讲解）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区讲解包 · 讲解正文（一行一条讲解）';
 
 CREATE TABLE IF NOT EXISTS `dwd_prd_scenic_guide_fact_di` (
   `collect_batch_id` VARCHAR(64) NOT NULL COMMENT '采集批次',
   `content_id` VARCHAR(64) NOT NULL COMMENT '讲解ID',
   `fact_seq_no` INT UNSIGNED NOT NULL COMMENT '事实序号（从1开始）',
   `scenic_id` VARCHAR(64) NOT NULL COMMENT '客户景区ID',
-  `scenic_name` VARCHAR(255) NOT NULL,
-  `attraction_name` VARCHAR(255) NOT NULL,
+  `scenic_name` VARCHAR(255) NOT NULL COMMENT '客户景区名称',
+  `attraction_name` VARCHAR(255) NOT NULL COMMENT '讲解的景点 / 展品名称',
   `fact_attr_name` VARCHAR(255) NOT NULL COMMENT '事实属性',
   `fact_attr_value` TEXT NOT NULL COMMENT '事实值',
   `travel_date` INT UNSIGNED NOT NULL COMMENT '数据日期 YYYYMMDD',
   `ingest_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '入库时间',
   PRIMARY KEY (`collect_batch_id`, `content_id`, `fact_seq_no`, `travel_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='讲解事实（一条讲解拆出的属性-值）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区讲解包 · 讲解事实（一条讲解拆出的属性-值）';
 
 CREATE TABLE IF NOT EXISTS `dwd_prd_scenic_guide_content_source_rel_di` (
   `collect_batch_id` VARCHAR(64) NOT NULL COMMENT '采集批次',
   `content_id` VARCHAR(64) NOT NULL COMMENT '讲解ID',
   `source_id` VARCHAR(64) NOT NULL COMMENT '来源ID',
   `scenic_id` VARCHAR(64) NOT NULL COMMENT '客户景区ID',
-  `excerpt_source_flag` TINYINT UNSIGNED NOT NULL,
+  `excerpt_source_flag` TINYINT UNSIGNED NOT NULL COMMENT '是否是原文摘录的出处：0-否 1-是',
   `travel_date` INT UNSIGNED NOT NULL COMMENT '数据日期 YYYYMMDD',
   `ingest_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '入库时间',
   CONSTRAINT `ck_guide_content_source_rel_excerpt_source_flag` CHECK (`excerpt_source_flag` IN (0,1)),
   PRIMARY KEY (`collect_batch_id`, `content_id`, `source_id`, `travel_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='讲解正文-来源关联';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区讲解包 · 讲解正文与来源的关联';
 
 CREATE TABLE IF NOT EXISTS `dwd_prd_scenic_guide_fact_source_rel_di` (
   `collect_batch_id` VARCHAR(64) NOT NULL COMMENT '采集批次',
@@ -183,20 +183,20 @@ CREATE TABLE IF NOT EXISTS `dwd_prd_scenic_guide_fact_source_rel_di` (
 CREATE TABLE IF NOT EXISTS `dwd_prd_scenic_guide_collect_task_di` (
   `collect_batch_id` VARCHAR(64) NOT NULL COMMENT '采集批次',
   `scenic_id` VARCHAR(64) NOT NULL COMMENT '客户景区ID',
-  `scenic_name` VARCHAR(255) NOT NULL,
-  `province_name` VARCHAR(255) NULL,
-  `city_name` VARCHAR(255) NULL,
-  `district_name` VARCHAR(255) NULL,
-  `collect_status` TINYINT UNSIGNED NOT NULL,
-  `guide_content_qty` INT UNSIGNED NOT NULL,
-  `source_page_qty` INT UNSIGNED NOT NULL,
-  `guide_fact_qty` INT UNSIGNED NOT NULL,
-  `note_desc` TEXT NULL,
+  `scenic_name` VARCHAR(255) NOT NULL COMMENT '客户景区名称',
+  `province_name` VARCHAR(255) NULL COMMENT '省份',
+  `city_name` VARCHAR(255) NULL COMMENT '城市',
+  `district_name` VARCHAR(255) NULL COMMENT '区县',
+  `collect_status` TINYINT UNSIGNED NOT NULL COMMENT '采集状态：0-正文采集成功，1~4 为没采到正文的情况',
+  `guide_content_qty` INT UNSIGNED NOT NULL COMMENT '产出讲解条数',
+  `source_page_qty` INT UNSIGNED NOT NULL COMMENT '来源页面数',
+  `guide_fact_qty` INT UNSIGNED NOT NULL COMMENT '产出事实数',
+  `note_desc` TEXT NULL COMMENT '备注',
   `travel_date` INT UNSIGNED NOT NULL COMMENT '数据日期 YYYYMMDD',
   `ingest_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '入库时间',
   CONSTRAINT `ck_guide_collect_task_collect_status` CHECK (`collect_status` IN (0,1,2,3,4)),
   PRIMARY KEY (`collect_batch_id`, `scenic_id`, `travel_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='讲解采集任务（一行一个景区一个批次）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区讲解包 · 采集任务（一个景区一个批次一行）';
 
 CREATE TABLE IF NOT EXISTS `dwd_ref_red_attraction_qa_df` (
   `qa_id` VARCHAR(64) NOT NULL COMMENT '问答ID：RedAttractionQA:<split>:<序号>，与生成数据 source 里的引用一致',

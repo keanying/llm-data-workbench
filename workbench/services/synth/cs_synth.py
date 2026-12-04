@@ -435,25 +435,35 @@ def msg_times(rec):
     return out
 
 
-def mysql_write(cur, rec):
+SESSION_COLS = ("session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "end_type",
+                "satisfaction_score", "session_duration_sec", "turn_cnt", "travel_date")
+TURN_COLS = ("session_id", "source", "turn_no", "role", "msg_type", "msg_text", "agent_id", "msg_ts", "travel_date")
+
+
+def session_row(rec):
+    """一个会话 → 会话表一行（按 SESSION_COLS 的顺序）。"""
+    td = int(rec["start_time"][:10].replace("-", ""))
+    return (rec["session_id"], rec.get("channel"), rec.get("visitor_id"), rec.get("scenic_id"), rec.get("scenic_name"), rec["start_time"],
+            rec.get("related_order_id"), rec.get("end_type"), rec.get("satisfaction_score"), rec.get("session_duration_sec"), len(rec["turns"]), td)
+
+
+def turn_rows(rec):
+    """一个会话 → 轮次表多行（按 TURN_COLS 的顺序；source 每轮存同一份）。"""
+    td = int(rec["start_time"][:10].replace("-", ""))
+    src = json.dumps(rec.get("source") or {}, ensure_ascii=False)
+    return [(rec["session_id"], src, t["turn"], t["role"], t.get("msg_type"), t.get("text"), t.get("agent_id"), ts.strftime("%Y-%m-%d %H:%M:%S"), td)
+            for t, ts in zip(rec["turns"], msg_times(rec))]
+
+
+def mysql_write(cur, rec, session_table=None, turn_table=None):
     """写一个会话：主表 upsert；轮次表先删这个会话的旧轮次再写（重跑不重复）。"""
     from workbench.core import db
-    st, tt = db.ident(SESSION_TABLE), db.ident(TURN_TABLE)
-    td = int(rec["start_time"][:10].replace("-", ""))
-    cur.execute(f"""INSERT INTO {st} (session_id, channel, visitor_id, scenic_id, scenic_name, start_time, related_order_id, end_type,
-                    satisfaction_score, session_duration_sec, turn_cnt, travel_date) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                    ON DUPLICATE KEY UPDATE channel=VALUES(channel), visitor_id=VALUES(visitor_id), scenic_id=VALUES(scenic_id),
-                    scenic_name=VALUES(scenic_name), start_time=VALUES(start_time), related_order_id=VALUES(related_order_id),
-                    end_type=VALUES(end_type), satisfaction_score=VALUES(satisfaction_score), session_duration_sec=VALUES(session_duration_sec),
-                    turn_cnt=VALUES(turn_cnt)""",
-                (rec["session_id"], rec["channel"], rec["visitor_id"], rec["scenic_id"], rec["scenic_name"], rec["start_time"],
-                 rec["related_order_id"], rec["end_type"], rec["satisfaction_score"], rec["session_duration_sec"], len(rec["turns"]), td))
-    cur.execute(f"DELETE FROM {tt} WHERE session_id=%s AND travel_date=%s", (rec["session_id"], td))
-    src = json.dumps(rec.get("source") or {}, ensure_ascii=False)
-    cur.executemany(f"""INSERT INTO {tt} (session_id, source, turn_no, role, msg_type, msg_text, agent_id, msg_ts, travel_date)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    [(rec["session_id"], src, t["turn"], t["role"], t.get("msg_type"), t.get("text"), t.get("agent_id"),
-                      ts.strftime("%Y-%m-%d %H:%M:%S"), td) for t, ts in zip(rec["turns"], msg_times(rec))])
+    st, tt = session_table or db.ident(SESSION_TABLE), turn_table or db.ident(TURN_TABLE)
+    row = session_row(rec)
+    upd = ", ".join(f"{c}=VALUES({c})" for c in SESSION_COLS if c not in ("session_id", "travel_date"))
+    cur.execute(f"INSERT INTO {st} ({', '.join(SESSION_COLS)}) VALUES ({','.join(['%s'] * len(SESSION_COLS))}) ON DUPLICATE KEY UPDATE {upd}", row)
+    cur.execute(f"DELETE FROM {tt} WHERE session_id=%s AND travel_date=%s", (rec["session_id"], row[-1]))
+    cur.executemany(f"INSERT INTO {tt} ({', '.join(TURN_COLS)}) VALUES ({','.join(['%s'] * len(TURN_COLS))})", turn_rows(rec))
 
 
 def load_jsonl(path, log=print, should_stop=lambda: False, progress=lambda done, total: None):
