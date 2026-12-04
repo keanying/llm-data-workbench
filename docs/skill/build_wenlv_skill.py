@@ -1,7 +1,7 @@
 """构建 skill「wenlv-ai-label」（七个数据集的 ai-label/2.0 多模态思维链标注）：从工作台同步代码、Schema、样例，再打包成 .skill（REC 协议 skill cot-annotation-protocol 一起打包）。
 
 skill 给客户同事独立使用：不装工作台，只要 Python 3.9+ 和 jsonschema。校验、渲染不另写一套，直接用工作台的
-standard.py / cot.py / cs_intents.py，只改导入和文件路径（生成到 scripts/ailabel/，文件头标明「不要手改」）。
+standard.py / cot.py / sen_codes.py / cs_intents.py，只改导入和文件路径（生成到 scripts/ailabel/，文件头标明「不要手改」）。
 
     python docs/skill/build_wenlv_skill.py            # 同步 + 打包（改了工作台的规则、Schema、样例后跑一次）
     python docs/skill/build_wenlv_skill.py --check    # 只检查 skill 是否和工作台一致（测试里也会查）
@@ -25,7 +25,8 @@ GEN_HEAD = "# 由 docs/skill/build_wenlv_skill.py 从工作台 {src} 生成，�
 # 工作台模块 → skill 里的模块：(源文件, [(原文, 替换[, 次数]) …])；每处替换必须命中规定的次数（默认 1），源码改了对不上就构建失败
 LIB = {
     "standard.py": ("workbench/services/labeling/standard.py", [
-        ("from workbench.config import ROOT\nfrom workbench.services.synth import cs_intents\n", "from ._root import ROOT\nfrom . import cs_intents\n"),
+        ("from workbench.config import ROOT\nfrom workbench.services.labeling import sen_codes\nfrom workbench.services.synth import cs_intents\n",
+         "from ._root import ROOT\nfrom . import sen_codes\nfrom . import cs_intents\n"),
         ('SCHEMA_FILE = ROOT / "docs" / "schema" / "ai_label.schema.json"', 'SCHEMA_FILE = ROOT / "schemas" / "ai_label.schema.json"'),
         ("from workbench.services.labeling import cot\n", "from . import cot\n", 4),  # 函数里的晚导入
     ]),
@@ -33,6 +34,7 @@ LIB = {
         ("from workbench.config import ROOT\n", "from ._root import ROOT\n"),
         ('COT_DIR = ROOT / "docs" / "schema" / "cot"', 'COT_DIR = ROOT / "schemas" / "cot"'),
     ]),
+    "sen_codes.py": ("workbench/services/labeling/sen_codes.py", []),
     "cs_intents.py": ("workbench/services/synth/cs_intents.py", [
         ("        from workbench.services.synth import cs_expand  # 晚导入：cs_expand 依赖 cs_synth，cs_synth 依赖这里\n"
          "        return cs_expand.classify_plan(g.get(\"topic\"), g.get(\"situation\"), g.get(\"topic_name\"))\n",
@@ -92,7 +94,7 @@ def _merge(a, b):
     return a if a not in ([], None) else b
 
 
-def _codebook(standard, cs_intents, samples):
+def _codebook(standard, cs_intents, sen_codes, samples):
     """references/codebook.md：码表、五步含义、output 字段，全部从代码 / 样例生成，和校验用的是同一份。"""
     L = ["# 码表与字段速查（自动生成）", "",
          "> 由 `docs/skill/build_wenlv_skill.py` 从工作台代码和样例生成，和 `scripts/validate.py` 用的是同一份规则，不要手改。", "",
@@ -120,8 +122,10 @@ def _codebook(standard, cs_intents, samples):
     for l1, xs in cs_intents.TAXONOMY.items():
         for l2, l3, facts in xs:
             L.append(f"| {l1} | {l2} | {'、'.join(l3)} | {'是' if facts else '否（只能引导到现场 / 转人工）'} |")
-    L += ["", "## SEN 实体码表（手册 7.3.2，8 大类 / 29 子类）", "", "| level1 | level2 |", "|---|---|"]
-    L += [f"| {a} | {'、'.join(b)} |" for a, b in standard.SEN_CODES.items()]
+    L += ["", "## SEN 码表（客户实体标签表 + 评价维度表）", "",
+          "`entities[].type / subtype` 只能取实体标签表（标「本期暂不涉及」的不标），`feedbacks[].dim1 / dim2 / dim3` 只能取评价维度表里的组合；"
+          "识别关键词只是提示，不当答案。", ""]
+    L += [ln.replace("### ", "#### ") for ln in sen_codes.markdown().splitlines()]
     L += ["", "## output 字段模板（取自样例，空白处按 references/<代码>.md 填）", ""]
     for t in TASKS:
         tpl = functools.reduce(_merge, [_blank(s["output"]) for s in samples if s["task"] == t])
@@ -139,13 +143,14 @@ def build_files():
         files[dst] = (ROOT / src).read_text(encoding="utf-8")
 
     from workbench.services.labeling import standard
+    from workbench.services.labeling import sen_codes
     from workbench.services.synth import cs_intents
     samples = json.loads(SAMPLES.read_text(encoding="utf-8"))
     for t in TASKS:
         xs = [x for x in samples if x["task"] == t]
         files[f"examples/{t}.json"] = _dump(xs)
         files[f"examples/{t}.think.jsonl"] = "".join(json.dumps(standard.to_sft(x, "think"), ensure_ascii=False) + "\n" for x in xs)
-    files["references/codebook.md"] = _codebook(standard, cs_intents, samples)
+    files["references/codebook.md"] = _codebook(standard, cs_intents, sen_codes, samples)
     return files
 
 

@@ -285,42 +285,169 @@
       }
     },
     "raw_sen": {
-      "description": "游客评论原始明细（原始数据规则 5.2 数据字典）",
+      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di，AI 标注结果列和复核列不进 raw）。JSON 文本列（image_list、video_list、extra_content、mark_word_tags）解析成数组 / 对象；thread 是工作台补充的同一会话上级评论，只用来理解指代、不标注",
       "type": "object",
       "required": [
-        "review_id",
-        "poi_id",
-        "poi_name",
-        "user_id",
-        "user_level",
-        "rating",
-        "publish_time",
+        "id",
+        "comment_uk",
+        "scenic_id",
+        "scenic_name",
+        "channel",
+        "work_id",
+        "comment_level",
+        "comment_parent_id",
+        "comment_id",
+        "root_comment_id",
+        "commenter_id",
+        "commenter_name",
+        "image_list",
+        "video_list",
+        "location",
         "content",
-        "content_len",
-        "images",
-        "useful_count",
-        "source",
-        "travel_type",
-        "reply",
-        "is_deleted"
+        "likes",
+        "sub_comment_count",
+        "extra_content",
+        "publish_time",
+        "crawl_time",
+        "source_box",
+        "mark_word_tags"
       ],
       "additionalProperties": false,
       "properties": {
-        "review_id": {"type": "integer"},
-        "poi_id": {"type": ["integer", "null"]},
-        "poi_name": {"type": "string"},
-        "user_id": {"type": ["string", "null"]},
-        "user_level": {"type": ["string", "null"]},
-        "rating": {"type": ["number", "null"]},
-        "publish_time": {"type": ["string", "null"]},
-        "content": {"type": "string"},
-        "content_len": {"type": "integer"},
-        "images": {"type": ["array", "null"], "items": {"type": "string"}},
-        "useful_count": {"type": ["integer", "null"]},
-        "source": {"type": ["string", "null"]},
-        "travel_type": {"type": ["string", "null"]},
-        "reply": {"type": ["string", "null"]},
-        "is_deleted": {"type": ["integer", "null"]}
+        "id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "表自增主键（写回用；样例里可为 null）"
+        },
+        "comment_uk": {
+          "type": "string",
+          "description": "评论唯一键 = md5(scenic_id␟channel␟work_id␟comment_id)；思维链表按它存"
+        },
+        "scenic_id": {
+          "type": "string"
+        },
+        "scenic_name": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string",
+          "description": "渠道：ctrip、douyin、xiaohongshu……"
+        },
+        "work_id": {
+          "type": "string",
+          "description": "作品 / 帖子 / 笔记 ID（携程为 POI ID）"
+        },
+        "comment_level": {
+          "type": "string",
+          "description": "level_1 一级评论 / level_2 回复……"
+        },
+        "comment_parent_id": {
+          "type": "string"
+        },
+        "comment_id": {
+          "type": "string"
+        },
+        "root_comment_id": {
+          "type": "string"
+        },
+        "commenter_id": {
+          "type": "string",
+          "description": "评论用户 ID（隐私，不给模型看）"
+        },
+        "commenter_name": {
+          "type": "string",
+          "description": "评论用户昵称（隐私，不给模型看）"
+        },
+        "image_list": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "video_list": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "location": {
+          "type": "string",
+          "description": "发布地址（IP 属地）"
+        },
+        "content": {
+          "type": "string"
+        },
+        "likes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sub_comment_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "extra_content": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "渠道附加信息原样（携程：score 总评分、tourist_type 出游类型、useful_count 等）"
+        },
+        "publish_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crawl_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_box": {
+          "type": "string"
+        },
+        "mark_word_tags": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "客户规则命中的标注字（只作参考，不当答案）"
+        },
+        "thread": {
+          "type": "object",
+          "description": "工作台补充：上级评论，{root, parent} 各为 {comment_id, content} 或 null",
+          "additionalProperties": false,
+          "properties": {
+            "root": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "parent": {
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          }
+        }
       }
     },
     "raw_nar": {
@@ -394,11 +521,198 @@
     },
     "out_sen": {
       "type": "object",
-      "required": ["discard", "feedbacks"],
+      "required": [
+        "discard",
+        "sentiment",
+        "entities",
+        "feedbacks"
+      ],
       "additionalProperties": false,
       "properties": {
-        "discard": {"enum": ["正常标注", "广告/竞品引流", "与景区无关", "纯情绪无实体", "评论已删除", "只有评分无文字", "多景区串味", "外语评论"]},
-        "feedbacks": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["level1", "level2", "entity", "polarity", "opinion", "quote", "image_support"], "additionalProperties": false, "properties": {"level1": {"enum": ["游客类型", "景点项目", "设施设备", "工作人员", "餐饮商品", "时间事件", "地理位置", "票务类型"], "description": "实体大类（手册 7.3.2 通用实体标签表，8 类）"}, "level2": {"enum": ["亲子家庭", "情侣·夫妻", "朋友结伴", "独自旅行", "老年游客", "商务游客", "自然景点", "人文景观", "游乐项目", "演艺表演", "网红打卡点", "基础设施", "游玩设施", "智慧设施", "标识系统", "岗位", "具体人员", "餐饮品类", "具体商品", "餐厅名称", "节假日", "特殊事件", "时间段", "出入口", "区域", "路段", "门票", "套票", "其他"], "description": "实体子类（29 个），必须属于 level1 那一类"}, "entity": {"type": "string", "description": "具体实体名称（同义归一后），如 厕所 / 观光车 / 祈年殿"}, "polarity": {"enum": ["正面", "中性", "负面"]}, "opinion": {"type": "string", "minLength": 10, "maxLength": 30}, "quote": {"type": "string", "description": "对应的评论原文片段"}, "image_support": {"enum": ["无图", "佐证", "无关", "矛盾"], "description": "配图对这条情感的作用（T4-多模态(3)）：无图 = raw.images 为空；佐证 = 图中能定位到支持这条的区域；无关 = 有图但和这条无关；矛盾 = 图与文字相反，以文字为准并在第 4 步写明"}}}}
+        "discard": {
+          "enum": [
+            "正常标注",
+            "广告/竞品引流",
+            "与景区无关",
+            "纯情绪无实体",
+            "评论已删除",
+            "只有评分无文字",
+            "多景区串味",
+            "外语评论"
+          ]
+        },
+        "sentiment": {
+          "enum": [
+            "正面",
+            "中性",
+            "负面",
+            null
+          ],
+          "description": "整体情感（以文字为准）；写回 sentiment_label 正向 / 中性 / 负向、sentiment_score 1 / 0 / -1；剔除的评论为 null（纯情绪无实体除外）"
+        },
+        "entities": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "识别到的实体（含没有评价的，如出游类型、时间）→ entity_tags",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "subtype",
+              "value",
+              "quote"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "enum": [
+                  "游客类型",
+                  "景点项目",
+                  "设施设备",
+                  "工作人员",
+                  "餐饮商品",
+                  "时间事件",
+                  "地理位置",
+                  "票务类型",
+                  "景区地名"
+                ],
+                "description": "实体大类（客户实体标签表 8 类 + 景区地名）"
+              },
+              "subtype": {
+                "enum": [
+                  "亲子家庭",
+                  "人文景观",
+                  "其他",
+                  "具体商品",
+                  "出入口",
+                  "区域",
+                  "商务游客",
+                  "基础设施",
+                  "套票",
+                  "岗位",
+                  "情侣/夫妻",
+                  "时间段",
+                  "智慧设施",
+                  "朋友结伴",
+                  "标识系统",
+                  "游乐项目",
+                  "游玩设施",
+                  "演艺表演",
+                  "特殊事件",
+                  "独自旅行",
+                  "网红打卡点",
+                  "老年游客",
+                  "自然景点",
+                  "节假日",
+                  "路段",
+                  "门票",
+                  "餐饮品类",
+                  null
+                ],
+                "description": "实体子类，必须属于 type；景区地名为 null"
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "description": "实体名称（同义归一后），如 厕所 / 观光车 / 天山天池"
+              },
+              "quote": {
+                "type": "string",
+                "description": "原文里提到它的片段"
+              }
+            }
+          }
+        },
+        "feedbacks": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "评价点：一条一个维度一个极性 → dimension_tags / keyword_tags / attribution_details / aggregation_keyword_tags",
+          "items": {
+            "type": "object",
+            "required": [
+              "dim1",
+              "dim2",
+              "dim3",
+              "polarity",
+              "entity",
+              "keyword",
+              "keyword_norm",
+              "reason",
+              "opinion",
+              "quote",
+              "image_support"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "dim1": {
+                "enum": [
+                  "交通接驳",
+                  "安全秩序",
+                  "服务质量",
+                  "游玩体验",
+                  "设施环境",
+                  "餐饮购物"
+                ]
+              },
+              "dim2": {
+                "type": "string"
+              },
+              "dim3": {
+                "type": "string",
+                "description": "三级属性；排队时长没有三级，写空串"
+              },
+              "polarity": {
+                "enum": [
+                  "正面",
+                  "中性",
+                  "负面"
+                ]
+              },
+              "entity": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "评价对象，= entities[].value 之一；没有具体实体为 null"
+              },
+              "keyword": {
+                "type": "string",
+                "minLength": 1,
+                "description": "关键词：评论原文里逐字摘出的短语，如 天池很美、不值155 → keyword_tags"
+              },
+              "keyword_norm": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 12,
+                "description": "归集关键字：同义合并后的标准说法，如 景色优美、门票不值 → aggregation_keyword_tags"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 4,
+                "description": "为什么提取这个关键词（归因）→ attribution_details"
+              },
+              "opinion": {
+                "type": "string",
+                "minLength": 10,
+                "maxLength": 30,
+                "description": "核心观点（T4）：对象 + 评价点，不加句号，不复述原句"
+              },
+              "quote": {
+                "type": "string",
+                "description": "对应的评论原文片段"
+              },
+              "image_support": {
+                "enum": [
+                  "无图",
+                  "佐证",
+                  "无关",
+                  "矛盾"
+                ],
+                "description": "配图对这条的作用：无图 = raw.image_list 为空；佐证 / 无关 / 矛盾见 T4-多模态(3)"
+              }
+            }
+          }
+        }
       }
     },
     "out_nar": {

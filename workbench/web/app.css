@@ -471,3 +471,8 @@ a:hover { color: var(--semi-color-link-hover); }
 .lt-step.stop { background: #fff4e5; color: #9a5b00; } .lt-step.stop b { background: #e0a030; color: #fff; }
 .lt-gen-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px dashed var(--line, #eceef2); }
 .lt-gen-row .semi-checkbox { width: 170px; }
+
+/* SEN 评价点表 */
+.kvt { width: 100%; border-collapse: collapse; font-size: 12px; }
+.kvt th, .kvt td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: top; }
+.kvt th { color: var(--ink-3); font-weight: 500; white-space: nowrap; }

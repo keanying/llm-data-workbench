@@ -29,11 +29,13 @@ TITLES = {  # 样例短标题 + 看点
     "csl_cs_20260815_000231_v1": ("照片 + 语音指代", "「这个大殿」靠第 3 轮照片消解指代，语音诉求用字符区间定位；客服没给确切答复的回复置空"),
     "gel_ge_20260630_00373484_v1": ("讲解录音评价", "转写逐句定位事实点，面积偏差超 ±2% 记中级、一处轻微错评 3 分；知识库未收录的说法不判错"),
     "narl_nar_20260630_05058812_v1": ("亲子画像讲解", "纯文本任务，感知层为空，证据全是 raw / 知识库路径"),
-    "senl_684169641_v1": ("一评三维（配图失效）", "产品示例同一条：演出、门票负面，卫生间正面；配图 404 也要写一条感知"),
-    "senl_684169702_v1": ("5 星但有差评", "情感以文字为准，评分只作参考；商家回复不参与标注"),
-    "senl_684169815_v1": ("中性陈述 + 疑似串景区", "游览时长记中性；故宫没有索道，照原文标注并转人工复核"),
-    "senl_772157863_v1": ("纯文字评论", "无配图，image_support 全为「无图」；同一实体两个评价点分列"),
-    "senl_684170023_v1": ("图文评论", "「台阶上全是人」与图中人群区域互证；检票在图里无对应，记「无关」"),
+    "senl_ctrip_684169641_v1": ("一评三维（配图失效）", "产品示例同一条：演出、门票负面，厕所正面；配图 404 也要写一条感知"),
+    "senl_ctrip_684169702_v1": ("5 分但有差评", "情感以文字为准，评分只作参考；商家回复不参与标注；带娃只进实体不出评价点"),
+    "senl_ctrip_684169815_v1": ("中性陈述 + 疑似串景区", "游览时长记中性；故宫没有索道，照原文标注并转人工复核（写回 flag 6）"),
+    "senl_ctrip_772157863_v1": ("纯文字评论", "无配图，image_support 全为「无图」；同一观光车的接驳和安全分属两个维度"),
+    "senl_ctrip_684170023_v1": ("图文评论", "「台阶上全是人」与图中人群区域互证；检票在图里无对应，记「无关」"),
+    "senl_ctrip_805192382_v1": ("客户表真实行 · 一评两景", "天池、博格达雪山归景区地名；索道只出现不评价，只进实体；台阶路多记内部步行负面"),
+    "senl_ctrip_804326447_v1": ("客户表真实行 · 短评", "9 个字也有对象和评价点，不算纯情绪；评分 4 分但文字负面"),
     "recl_5a97da24f924f00a642e32fb0b5e3c4e_v1": ("独自出行 · 4 选 1", "客户语料：3 个产品客群不符一票否决，只推红叶节直通车成人票"),
     "recl_demo_V90010101_P102_v1": ("亲子家庭 · 6 选 1", "产品示例：已购去重、客群不符、售罄逐个归因，四维评分 95.5 推 P102"),
     "recl_demo_V90010101_none_v1": ("全部否决 → 没有推荐", "产品示例改 1 个库存：最契合的套票售罄，其余重复消费 / 客群不符，不凑推荐；第 4 步不打分，话术不报价、引导下次再来"),
@@ -187,13 +189,28 @@ RAW = {
         "output.refused": "拒答（转写质量太差等）时为 true",
     },
     "SEN": {
-        "raw.review_id": "评论 ID", "raw.poi_id": "POI ID", "raw.poi_name": "景点名称", "raw.user_id": "用户 ID", "raw.user_level": "用户等级 V1~V5",
-        "raw.rating": "评分 1~5 —— 只作参考，不作情感依据", "raw.publish_time": "发布时间", "raw.content": "评论正文 —— 情感以它为准",
-        "raw.content_len": "正文字数", "raw.images": "评论配图链接数组 → media img1、img2…；没有配图为空", "raw.images[]": "一张配图链接",
-        "raw.useful_count": "有用数", "raw.source": "来源：OTA评论 / 小程序点评 / 公众号留言 / 抖音评论",
-        "raw.travel_type": "出游类型：亲子游 / 情侣 / 朋友结伴 / 独自旅行 / 银发游 / 商务出行", "raw.reply": "官方回复", "raw.is_deleted": "是否已删除 0 / 1",
-        "output.discard": "废弃原因；能标注时为「正常标注」", "output.feedbacks": "情感反馈，最多 5 条：一个实体的一个评价点一条",
-        "output.feedbacks[]": "一条情感反馈", "output.feedbacks[].polarity": "极性：正面 / 中性 / 负面（不设混合）",
+        "raw.id": "评论表自增主键（写回 AI 结果列用；隐私 / 运维字段，不给模型看）", "raw.comment_uk": "评论唯一键 = md5(scenic_id␟channel␟work_id␟comment_id)，思维链表按它存",
+        "raw.scenic_id": "景区 ID", "raw.scenic_name": "景区名字", "raw.channel": "渠道：ctrip、douyin、xiaohongshu……",
+        "raw.work_id": "作品 / 帖子 / 笔记 ID（携程为 POI ID）", "raw.comment_level": "评论层级：level_1 一级评论 / level_2 回复……",
+        "raw.comment_parent_id": "父评论 ID，一级评论为空", "raw.comment_id": "评论 ID", "raw.root_comment_id": "所属一级评论 ID",
+        "raw.commenter_id": "评论用户 ID（隐私，不给模型看，样例已脱敏）", "raw.commenter_name": "评论用户昵称（隐私，不给模型看，样例已脱敏）",
+        "raw.image_list": "评论配图链接数组 → media img1、img2…；没有配图为 null 或空", "raw.image_list[]": "一张配图链接",
+        "raw.video_list": "评论视频链接数组（只留在 raw，不送模型）", "raw.location": "发布地址（IP 属地）",
+        "raw.content": "评论正文 —— 情感以它为准", "raw.likes": "点赞数", "raw.sub_comment_count": "子评论数",
+        "raw.extra_content": "渠道附加信息（表里的 JSON 原样解析；头像、详情链接是隐私，进 raw 前去掉）",
+        "raw.extra_content.score": "总评分 —— 只作参考，不作情感依据", "raw.extra_content.landscape_score": "景色分（只作参考）",
+        "raw.extra_content.fun_score": "趣味分（只作参考）", "raw.extra_content.price_quality_score": "性价比分（只作参考）",
+        "raw.extra_content.tourist_type": "出游类型（渠道字段；正文没提到就不算实体）", "raw.extra_content.useful_count": "有用数",
+        "raw.extra_content.collect_count": "收藏数", "raw.extra_content.from_type": "来源，如 来自订单", "raw.extra_content.user_member": "用户会员等级",
+        "raw.extra_content.poi_id": "携程 POI ID", "raw.extra_content.reply": "商家 / 官方回复（不是游客评价，不参与标注）",
+        "raw.publish_time": "发布时间", "raw.crawl_time": "采集时间（不给模型看）", "raw.source_box": "上报这条数据的景区盒子编号（不给模型看）",
+        "raw.mark_word_tags": "客户规则命中的标注字（只作参考）", "raw.thread": "工作台补充的上级评论（回复类评论用来理解指代，不标注）",
+        "output.discard": "剔除原因；能标注时为「正常标注」。剔除的评论 sentiment_label 写回「无效」",
+        "output.sentiment": "整体情感：正面 / 中性 / 负面 → sentiment_label 正向 / 中性 / 负向、sentiment_score 1 / 0 / -1",
+        "output.entities": "识别到的实体 → entity_tags（含只出现、没被评价的实体）", "output.entities[]": "一个实体",
+        "output.feedbacks": "评价点，最多 5 条：一个对象的一个评价维度一条 → dimension_tags / keyword_tags / attribution_details / aggregation_keyword_tags",
+        "output.feedbacks[]": "一个评价点", "output.feedbacks[].dim1": "一级维度（评价维度表）", "output.feedbacks[].dim2": "二级维度（评价维度表）",
+        "output.feedbacks[].polarity": "极性：正面 / 中性 / 负面（不设混合）→ dimension_tags[].sentiment 1 / 0 / -1",
         "output.feedbacks[].opinion": "核心观点：对象 + 评价点，10~30 字",
     },
     "NAR": {
@@ -493,6 +510,9 @@ def _output_links(x, raw):
     elif task == "SEN":
         for i, f in enumerate(o.get("feedbacks") or []):
             add(f"output.feedbacks[{i}].quote", "raw.content", "quote 是评论原文片段：情感以文字为准")
+            add(f"output.feedbacks[{i}].keyword", "raw.content", "关键词从原文逐字摘出 → keyword_tags，归因 reason 一一对应 → attribution_details")
+        for i, e in enumerate(o.get("entities") or []):
+            add(f"output.entities[{i}].quote", "raw.content", f"实体「{e.get('value')}」在原文里的出处")
     elif task == "NAR":
         add("output.char_limit", "raw.task_params.字数上限", "字数上限来自任务参数，超字数直接退回")
         facts = {f.get("attr"): k for k, f in enumerate((raw.get("sub_poi_knowledge") or {}).get("facts") or [])}

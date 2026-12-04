@@ -53,6 +53,7 @@ cd llm-data-workbench
 | `python run.py cot-fill --ds cs\|eval\|narr` | 已生成、还没有思维链的客服 / 讲解数据补写多模态思维链（存思维链表 `dwd_ai_cot_label_di`） |
 | `python run.py fix` | 已交付数据修正（客服会话 / 个性化讲解） |
 | `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 |
+| `python run.py migrate --to mysql://用户@主机:端口/库名` | 数据库迁移：把现有库的表和数据迁到另一个 MySQL 实例 / 库（自动建库建表、分批推数、核对行数、可断点续推；先加 `--dry-run` 看看） |
 | `python run.py dump-page` / `cs-sources` | 抓携程页面结构 / 提取 WOZ 景点对话 |
 
 每个命令 `-h` 看参数。全局选项放在命令前面：`--config 别的配置.yaml`、`--no-install`（缺依赖只提示不安装）、`--no-browser`（不自动打开浏览器）。
@@ -162,7 +163,7 @@ llm-data-workbench/
 │   ├── services/           业务层（依赖 repositories / core）
 │   │   ├── poi/              核对：浏览器搜索（review）、规则比对（match）、AI 判断（judge）、点评图片采集（crawler）
 │   │   ├── synth/            训练数据生成：客服对话改写 / 扩展、讲解评价 / 个性化讲解、外部资料、数据查看
-│   │   ├── labeling/         AI 标注：标注任务流程（label_tasks）、景点图像识别（img_label）、标准 JSON（standard）、生成数据的思维链（cot_gen）、REC 协议（cot）
+│   │   ├── labeling/         AI 标注：标注任务流程（label_tasks）、景点图像识别（img_label）、评价情感（sen_label，读客户评论表并写回；码表 sen_codes）、标准 JSON（standard）、生成数据的思维链（cot_gen）、REC 协议（cot）
 │   │   ├── fix/              已交付数据修正、清理
 │   │   └── importers/        导入：景区表、携程主档、离线候选、参考资料
 │   ├── api/                接口层（依赖 services）

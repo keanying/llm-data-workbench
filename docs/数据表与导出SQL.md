@@ -93,7 +93,8 @@
 
 | 表 | 主键 | 内容 |
 |---|---|---|
-| `dwd_ai_cot_label_di` | `dataset` + `record_id` | 生成记录的 ai-label/2.0 标准 JSON（感知 + 五步推理 + 结果）。生成时附带（默认开）或 `python run.py cot-fill` 补写；同一条再写覆盖。表名在 `config.yaml` 的 `tables.cot_label` |
+| `src_opinion_social_work_comment_di` | `comment_uk` | 客户社交媒体评论表（客户建，工作台不建表）。SEN 标注直接读，结果写回 AI 结果列和 `label_review_flag`（4 AI 成功 / 6 需复核；1 / 2 / 3 / 5 人工复核过的不动）。表名在 `tables.sen_comment`（默认值在代码里，环境变量 `SEN_COMMENT_TABLE`） |
+| `dwd_ai_cot_label_di` | `dataset` + `record_id` | 生成记录的 ai-label/2.0 标准 JSON（感知 + 五步推理 + 结果）；SEN 的 record_id 是评论的 comment_uk。生成时附带（默认开）或 `python run.py cot-fill` 补写；同一条再写覆盖。表名在 `config.yaml` 的 `tables.cot_label` |
 
 | 列 | 说明 |
 |---|---|

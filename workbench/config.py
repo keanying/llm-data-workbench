@@ -64,6 +64,7 @@ DEFAULTS = {
         "img_label_step": "dwd_img_label_reason_step_di",
         "watermark": "gen_watermark",
         "cot_label": "dwd_ai_cot_label_di",
+        "sen_comment": "src_opinion_social_work_comment_di",  # 客户社交媒体评论表：SEN 直接读，AI 标注结果写回同一行
         "label_run": "dwd_ai_label_run",
     },
     "scenic_table": {"poi_info_column": "ctrip_poi_info", "approval_column": "approval", "columns": {}},
@@ -84,7 +85,7 @@ ENV_MAP = {
     "SETTINGS_TABLE": "tables.settings", "ODS_IMAGE_TABLE": "tables.ods_image", "CS_SESSION_TABLE": "tables.cs_session", "CS_TURN_TABLE": "tables.cs_turn",
     "GUIDE_EVAL_TABLE": "tables.guide_eval", "GUIDE_NARR_TABLE": "tables.guide_narr",
     "IMG_LABEL_TASK_TABLE": "tables.img_label_task", "IMG_LABEL_CAND_TABLE": "tables.img_label_candidate",
-    "IMG_LABEL_FEATURE_TABLE": "tables.img_label_feature", "IMG_LABEL_STEP_TABLE": "tables.img_label_step", "WATERMARK_TABLE": "tables.watermark", "COT_LABEL_TABLE": "tables.cot_label",
+    "IMG_LABEL_FEATURE_TABLE": "tables.img_label_feature", "IMG_LABEL_STEP_TABLE": "tables.img_label_step", "WATERMARK_TABLE": "tables.watermark", "COT_LABEL_TABLE": "tables.cot_label", "SEN_COMMENT_TABLE": "tables.sen_comment",
     "LABEL_RUN_TABLE": "tables.label_run",
     "POI_INFO_COL": "scenic_table.poi_info_column", "APPROVAL_COL": "scenic_table.approval_column", "SCENIC_COLS": "scenic_table.columns",
     "ODS_COORD": "ods.coord", "ODS_AUTO_PARTITION": "ods.auto_partition",

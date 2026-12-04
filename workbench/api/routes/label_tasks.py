@@ -1,5 +1,5 @@
 """接口层 · AI 标注任务（/api/lt/*）：每个数据集新建标注任务 → 后台跑（CS / GE / NAR 从生成训练数据到思维链一套做完，
-IMG 直接标注）；任务记录、进度、详情、处理明细；标注结果列表 / 详情 / 导出；清理标注结果和运行记录。"""
+IMG 直接标注，SEN 读客户评论表标注并写回）；任务记录、进度、详情、处理明细；标注结果列表 / 详情 / 导出；清理标注结果和运行记录。"""
 import asyncio
 import collections
 import time
@@ -14,6 +14,15 @@ from workbench.repositories import label_runs
 from workbench.services.labeling import cot_gen, label_tasks as lt
 
 LIVE = ("queued", "running")
+
+
+def sen_writeback(std):
+    """SEN：这条写回评论表的 AI 结果列（页面上对照看）。"""
+    from workbench.services.labeling import standard
+    if not std:
+        return {}
+    v = standard.sen_writeback(std.get("output") or {}, (std.get("quality") or {}).get("needs_review"))
+    return {"writeback": v, "table": settings.tables.sen_comment}
 
 
 def _now():
@@ -44,7 +53,7 @@ def register(app, svc, store=None):
                        last=j.log[-1] if j.log else "")
         elif j:
             row.update(last=j.log[-1] if j.log else "")
-        row["stage_name"] = dict(sum(lt.STAGES.values(), [])).get(row.get("stage") or "", "")
+        row["stage_name"] = lt.stage_names().get(row.get("stage") or "", "")
         row["has_items"] = bool(j and j.items)
         return row
 
@@ -154,7 +163,9 @@ def register(app, svc, store=None):
         files = sorted(x.name for x in q.glob("*") if x.suffix.lower() in (".zip", ".csv") and "图片" in x.name) if q.exists() else []
         from workbench.services.labeling import img_label
         from workbench.services.synth import cs_synth
-        return dict(datasets=lt.DATASETS, actions=lt.ACTIONS, stages=lt.STAGES, cs_modes=lt.CS_MODES, params=svc.prefs.get("lt_params") or {},
+        from workbench.services.labeling import sen_label
+        return dict(datasets=lt.DATASETS, actions=lt.ACTIONS, stages=lt.STAGES, ds_stages=lt.DS_STAGES, cs_modes=lt.CS_MODES,
+                    sen_scopes=sen_label.SCOPES, sen_defaults=sen_label.DEFAULTS, sen_table=settings.tables.sen_comment, params=svc.prefs.get("lt_params") or {},
                     data_dir=svc.prefs.get("cs_data_dir") or "", data_dir_default=str(cs_synth.DATA_DIR) if cs_synth.DATA_DIR.exists() else "",
                     has_key=bool(cfg.get("ai_api_key")), default_model=cfg.get("ai_model"), vision_model=llm.vision_model(cfg), files=files,
                     img_formats=img_label.EXPORT_FMTS, cot_formats=cot_gen.EXPORT_FORMATS,
@@ -180,7 +191,13 @@ def register(app, svc, store=None):
             raise err(e) from e
         logs = []
         try:
-            if action == "label":
+            if ds == "sen":
+                from workbench.services.labeling import sen_label
+                a = sen_label.args(p)
+                n = await asyncio.to_thread(sen_label.count, a)
+                res = dict(available=n, planned=min(n, a.limit) if a.limit else n, table=settings.tables.sen_comment)
+                logs.append(f"评论表 {settings.tables.sen_comment}：「{sen_label.SCOPES[a.scope]}」符合条件 {n} 条，本次标 {res['planned']} 条")
+            elif action == "label":
                 from workbench.services.labeling import img_label
                 res = await asyncio.to_thread(img_label.preview, lt.img_args(p), logs.append)
             elif action == "generate":
@@ -237,10 +254,14 @@ def register(app, svc, store=None):
         row = merge(must(tid))
         j = live.get(tid)
         items = list(j.items)[::-1] if j else []
-        light = lt.img_light if row["dataset"] == "img" else lt.gen_light
+        if row["dataset"] == "sen":
+            from workbench.services.labeling import sen_label
+            light = sen_label.light
+        else:
+            light = lt.img_light if row["dataset"] == "img" else lt.gen_light
         if j:
             row["log"] = list(j.log)[-300:]
-        return dict(task=row, stages=lt.STAGES.get(row["action"], []), items=[light(x) for x in items[offset:offset + limit]],
+        return dict(task=row, stages=lt.stages_of(row["dataset"], row["action"]), items=[light(x) for x in items[offset:offset + limit]],
                     total_items=len(items), items_note="" if j else "处理明细只在服务内存里（最近 1000 条），服务重启后看不到；结果在「标注结果」里")
 
     @app.get("/api/lt/tasks/{tid}/item/{n}")
@@ -251,6 +272,11 @@ def register(app, svc, store=None):
             raise HTTPException(404, "没有这条（只保留最近 1000 条，服务重启后清空）")
         if j.params["dataset"] == "img":
             return dict(kind=it["kind"], error=it.get("error"), img=it["img"], record=it.get("record"), exchange=it.get("exchange"))
+        if j.params["dataset"] == "sen":  # 不回评论表原行（有评论用户信息），只回标准 JSON（raw 里的用户字段由页面按 raw_hidden 隐去）
+            res = it.get("result") or {}
+            std = res.get("std")
+            return dict(kind=it["kind"], error=it.get("error"), std=std, problems=res.get("problems"), elapsed=res.get("elapsed"),
+                        attempts=res.get("attempts"), **sen_writeback(std))
         return it
 
     @app.post("/api/lt/tasks/{tid}/start")
@@ -307,6 +333,14 @@ def register(app, svc, store=None):
     def lt_results_summary(ds: str):
         from workbench.repositories import cot_store
         from workbench.services.fix import data_clean
+        if ds == "sen":
+            from workbench.services.labeling import sen_label
+            try:
+                s = cot_store.stats(cot_ds(ds))
+                s["flags"] = sen_label.flag_stats()
+            except Exception as e:  # noqa: BLE001
+                raise err(e) from e
+            return s
         try:
             s = cot_store.stats(cot_ds(ds))
             sets = lt.clean_sets(ds)
@@ -340,10 +374,10 @@ def register(app, svc, store=None):
         if not std:
             raise HTTPException(404, f"没有 {id} 的标注结果（可能已被清理）")
         try:
-            rec = td_view.get_record({"cs": "cs", "ge": "eval", "nar": "narr"}[ds], id, None)
+            rec = td_view.get_record({"cs": "cs", "ge": "eval", "nar": "narr"}[ds], id, None) if ds != "sen" else None
         except Exception:  # noqa: BLE001
             rec = None
-        return dict(std=std, record=rec, sft=cot_gen.export_line(std, "sft_jsonl"))
+        return dict(std=std, record=rec, sft=cot_gen.export_line(std, "sft_jsonl"), **(sen_writeback(std) if ds == "sen" else {}))
 
     @app.get("/api/lt/export")
     def lt_export(ds: str, fmt: str = "std_jsonl", review: str = "", run_id: str = ""):
@@ -368,8 +402,12 @@ def register(app, svc, store=None):
 
     # ---------------- 清理标注结果
     @app.get("/api/lt/clear/count")
-    def lt_clear_count(ds: str, scope: str = "all", methods: str = ""):
+    def lt_clear_count(ds: str, scope: str = "all", methods: str = "", scenic: str = "", channel: str = "", date_from: str = "", date_to: str = ""):
         from workbench.services.fix import data_clean
+        if ds == "sen":
+            from workbench.services.labeling import sen_label
+            a = sen_label.args(dict(scope="review" if scope == "review" else "redo", scenic=scenic, channel=channel, date_from=date_from, date_to=date_to))
+            return dict(count=sen_label.count(a))
         if ds == "img":
             from workbench.services.labeling import img_label
             s = img_label.summary()
@@ -393,6 +431,15 @@ def register(app, svc, store=None):
             from workbench.services.labeling import img_label
             scope = scope if scope in ("review", "legacy") else "all"
             return dict(deleted=await asyncio.to_thread(img_label.clear, scope), scope=scope, log=[])
+        if ds == "sen":  # 评论表 AI 结果列置空、flag 回 0，删对应思维链；人工复核过的不动
+            from workbench.services.labeling import sen_label
+            f = {k: payload.get(k) or "" for k in ("scenic", "channel", "date_from", "date_to")}
+            a = sen_label.args(dict(f, scope="review" if scope == "review" else "redo"))
+            try:
+                n = await asyncio.to_thread(sen_label.clear, a)
+            except Exception as e:  # noqa: BLE001
+                raise err(e) from e
+            return dict(deleted=n, scope=scope, log=[f"评论表 {n} 行的 AI 标注已清空（label_review_flag 回 0），思维链表同步删除"])
         from workbench.services.fix import data_clean
         sets = lt.clean_sets(ds, payload.get("methods") or None)
         if not sets:

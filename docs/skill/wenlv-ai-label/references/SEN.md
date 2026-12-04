@@ -1,12 +1,14 @@
 # SEN 游客反馈情感（sen_label）
 
-一条游客评论（可能带配图），抽出「实体 + 评价点 + 极性」条目，最多 5 条。样例：`examples/SEN.json`（5 条：无图、图文互证、配图失效、高分差评、疑似串景区转复核）。
+客户评论表 `src_opinion_social_work_comment_di` 的一行（可能带配图），识别实体、拆出评价点（维度 + 极性 + 关键词 + 归因），给出整体情感。标注结果写回同一行的 AI 结果列。样例：`examples/SEN.json`（7 条：客户表真实行 2 条、无图多维、图文互证、配图失效、高分差评、疑似串景区转复核）。
 
 ## 输入
 
-- **raw**：评论原始明细：`review_id, poi_id, poi_name, user_id, user_level, rating, publish_time, content, content_len, images[], useful_count, source, travel_type, reply, is_deleted`。主键 `review_id`。
-- **media**：`images[i]` → `img1…`。没有配图时没有媒体。
-- 情感以 `content` 为准；`rating` 只作参考，不作判定依据；商家回复 `reply` 不参与标注。
+- **raw**：评论表一行，字段名和表一致：`id, comment_uk, scenic_id, scenic_name, channel, work_id, comment_level, comment_parent_id, comment_id, root_comment_id, commenter_id, commenter_name, image_list[], video_list[], location, content, likes, sub_comment_count, extra_content{}, publish_time, crawl_time, source_box, mark_word_tags[]`，回复类评论另有 `thread`（上级评论）。主键 `comment_uk`（= md5(scenic_id␟channel␟work_id␟comment_id)，和表里的生成列一致）。
+- 表里导出的 JSON 文本列（`image_list`、`video_list`、`extra_content`、`mark_word_tags`）先解析成数组 / 对象；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理，并去掉 AI 结果列。
+- **raw_hidden**：`id, commenter_id, commenter_name, crawl_time, source_box` 不给模型看；`extra_content` 里的头像 `user_avatar`、详情链接 `detail_url` 是隐私，进 raw 前就去掉。样例里评论用户已脱敏。
+- **media**：`image_list[i]` → `img1…`。视频只留在 raw，不进媒体。没有配图时没有媒体。
+- 情感以 `content` 为准；`extra_content.score` 等评分只作参考；`extra_content.reply`（商家回复）、`thread`（上级评论）只作背景，不参与标注；`mark_word_tags` 是客户规则命中的词，只作参考。
 
 ## 感知（有配图时）
 
@@ -16,21 +18,24 @@
 
 | 阶段 | 写什么 |
 |---|---|
-| 观察 | 正文整体内容、配图情况（引用感知）、评分只作参考 |
-| 提取 | 拆出评价维度和原文片段；有图时把文字片段和图中区域对齐 |
-| 对照 | 实体按码表归到大类 / 子类（同义归一，如 厕所 → 卫生间）；逐条判极性 |
-| 排除 | 合并同一评价点的相近说法、拆开褒贬；不单凭图新增情感；图文矛盾以文字为准；判断是否剔除 |
-| 结论 | 是否正常标注、每条情感和图证作用 |
+| 观察 | 正文整体内容、配图情况（引用感知）、评分只作参考；回复类评论看上级评论理解指代 |
+| 提取 | 实体、评价点和原文关键词；有图时把文字片段和图中区域对齐 |
+| 对照 | 实体按实体标签表归到大类 / 子类；评价点按评价维度表归到一级 / 二级 / 三级；逐条判极性 |
+| 排除 | 合并同一评价点的相近说法、拆开褒贬；只出现没评价的实体只进 entities；不单凭图新增情感；判断是否剔除 |
+| 结论 | 整体情感、每条评价点、关键词与归因、图证作用 |
 
 ## output
 
-| 字段 | 取值 |
-|---|---|
-| `discard` | 正常标注 / 广告/竞品引流 / 与景区无关 / 纯情绪无实体 / 评论已删除 / 只有评分无文字 / 多景区串味 / 外语评论 |
-| `feedbacks[≤5]` | `level1` 大类、`level2` 子类（码表见 codebook）、`entity` 同义归一后的具体实体、`polarity` 正面 / 中性 / 负面、`opinion` 核心观点（对象 + 评价点，10~30 字）、`quote` 评论原文片段、`image_support` |
-| `image_support` | `raw.images` 为空：全部写「无图」；有配图：只能写 佐证 / 无关 / 矛盾；佐证、矛盾要能在感知里找到对应的 bbox 区域 |
+| 字段 | 取值 | 写回评论表 |
+|---|---|---|
+| `discard` | 正常标注 / 广告/竞品引流 / 与景区无关 / 纯情绪无实体 / 评论已删除 / 只有评分无文字 / 多景区串味 / 外语评论 | 剔除的 `sentiment_label` 写「无效」，其余列留空 |
+| `sentiment` | 整体情感 正面 / 中性 / 负面；剔除为 null（纯情绪无实体可保留） | `sentiment_label` 正向 / 中性 / 负向，`sentiment_score` 1 / 0 / -1 |
+| `entities[≤10]` | `type` 大类、`subtype` 子类（实体标签表；`景区地名` 没有子类，写 null）、`value` 归一后的实体名、`quote` 原文出处 | `entity_tags` `[{"type","value","subtype"}]` |
+| `feedbacks[≤5]` | `dim1 / dim2 / dim3`（评价维度表；排队时长没有三级，写空串）、`polarity`、`entity`（= 某个 entities[].value，没有具体对象为 null）、`keyword` 原文逐字关键词、`keyword_norm` 归集关键字（≤12 字）、`reason` 归因、`opinion` 核心观点（对象 + 评价点，10~30 字）、`quote` 原文片段、`image_support` | `dimension_tags` `[{"dim1","dim2","dim3","sentiment"}]`（去重）、`keyword_tags`、`aggregation_keyword_tags`（去重）、`attribution_details` `[{"word","reason"}]`（与 keyword_tags 一一对应） |
+| `image_support` | `raw.image_list` 为空：全部写「无图」；有配图：只能写 佐证 / 无关 / 矛盾 | — |
+| `quality.needs_review` | 疑似串景区、拿不准的 | `label_review_flag` 6（需人工复核），否则 4（AI 标注成功） |
 
-一条反馈 = 一个实体的一个评价点：同一实体的不同评价点分开写，同一评价点的多种说法合并成 1 条；纯事实陈述（如游览时长）记中性。疑似串景区（评论内容和景区对不上）照常标注，同时 `quality.needs_review = true` 转人工复核。
+一条评价点 = 一个对象的一个维度：同一对象的不同维度分开写，同一维度的多种说法合并成 1 条；纯事实陈述（如游览时长）记中性。码表全文见 `references/codebook.md`（实体标签表 + 评价维度表，由工作台 `sen_codes.py` 生成）。
 
 ## 规则
 
@@ -38,15 +43,20 @@
 
 ## 待客户确认（交付时提醒）
 
-- **实体码表**：现在用的是标注手册 7.3.2 的 8 大类 / 29 子类；《标注规则 T4》写「二级维度 单选 18 项」，例子用的是「项目活动、价格、环境卫生、设施环境 > 基础设施、游玩体验 > 项目活动」，和手册不一样。客户给出 18 项码表后换（`codebook.md` 由工作台码表生成）。
 - 期望式表达的极性（见常见退回）。
 
 ## 常见退回
 
-- 子类不属于大类，或用了码表以外的维度（价格 / 交通 / 安全这类自拟维度）。
-- 跟着评分判极性（5 星但文字是差评）。
+- 实体子类不属于大类、用了「本期暂不涉及」的子类（具体人员、餐厅名称），或给景区地名写了子类。
+- 维度组合不在评价维度表里（自拟维度、一级二级三级对不上）。
+- `keyword` 不是原文逐字片段；关键词重复；`reason` 没说明为什么提这个关键词。
+- `feedbacks[].entity` 不在 `entities` 里。
+- 评价点全是负面，整体情感却给正面（或反过来）。
+- 剔除的评论还出了实体 / 评价点或整体情感。
+- 跟着评分判极性（5 分但文字是差评）。
 - 图里看得到、文字没评价的内容出了条目。
 - 有配图却写「无图」，或没配图写了「无关」（MM7）。
+- 推理引用了 `commenter_id`、`commenter_name` 等不给模型看的字段（MM7）。
 - `quote` 不是原文片段；`opinion` 少于 10 字或超过 30 字。
 - `opinion` 照抄原文：和原文重合超过 70%（validate 按连续 ≥2 字的相同片段计算），要概括成「对象 + 评价点」；结尾加了句号。
 - 疑问句（「厕所干净吗？」）出了情感：疑问句不算评价。

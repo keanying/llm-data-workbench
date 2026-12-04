@@ -96,7 +96,7 @@ def test_sft_formats():
         js = json.loads(standard.to_sft(x, "json")["messages"][2]["content"])
         assert set(js) == {"perception", "reasoning", "output"}
         s = json.dumps(think, ensure_ascii=False)
-        assert "quality" not in s and '"meta"' not in s
+        assert '"quality"' not in s and '"meta"' not in s
         if x["task"] in standard.COT_TASKS:  # REC：协议模板的系统提示，input 原样（清洗后）
             assert think["messages"][0]["content"].startswith("你是景区票务组合推荐助手") and think["messages"][1]["content"].startswith("{")
             continue
@@ -145,9 +145,20 @@ def test_settled_task_conventions():
         f(y)
         return standard.validate(y)
 
-    assert any("不属于大类" in s for s in broken("senl_772157863_v1", lambda y: y["output"]["feedbacks"][0].update(level2="门票")))
-    assert any(s.startswith("MM7") and "无图" in s for s in broken("senl_684170023_v1", lambda y: y["output"]["feedbacks"][2].update(image_support="无图")))
-    assert any(s.startswith("MM7") for s in broken("senl_772157863_v1", lambda y: y["output"]["feedbacks"][0].update(image_support="佐证")))
+    T, I = "senl_ctrip_772157863_v1", "senl_ctrip_684170023_v1"
+    assert any("不在实体标签表" in s for s in broken(T, lambda y: y["output"]["entities"][1].update(subtype="门票")))
+    assert any("不在实体标签表" in s for s in broken(T, lambda y: y["output"]["entities"][0].update(subtype="自然景点")))  # 景区地名没有子类
+    assert any("不在评价维度表" in s for s in broken(T, lambda y: y["output"]["feedbacks"][0].update(dim3="门票价格")))
+    assert any("逐字摘出" in s for s in broken(T, lambda y: y["output"]["feedbacks"][0].update(keyword="故事很精彩")))
+    assert any("要是 entities 里" in s for s in broken(T, lambda y: y["output"]["feedbacks"][1].update(entity="博格达雪山")))
+    assert any("重复" in s for s in broken(T, lambda y: y["output"]["feedbacks"][1].update(keyword="故事吸引人")))
+    assert any("整体情感" in s for s in broken(T, lambda y: y["output"].update(sentiment=None)))
+    assert any("剔除" in s for s in broken(T, lambda y: y["output"].update(discard="广告/竞品引流")))
+    assert broken("senl_ctrip_804326447_v1", lambda y: y["output"].update(sentiment="正面")) == ["SEN 评价点全是负面，整体情感却是正面"]
+    assert any(s.startswith("MM7") and "无图" in s for s in broken(I, lambda y: y["output"]["feedbacks"][2].update(image_support="无图")))
+    assert any(s.startswith("MM7") for s in broken(T, lambda y: y["output"]["feedbacks"][0].update(image_support="佐证")))
+    assert any("MM7" in s and "commenter_name" in s for s in broken(T, lambda y: y["reasoning"]["steps"][0]["evidence"].append(
+        {"type": "raw", "ref": "commenter_name"})))
     assert any("GE 评分应为 3" in s for s in broken("gel_ge_20260630_00373484_v1", lambda y: y["output"].update(score=2)))
     assert any("GE 评分应为 2" in s for s in broken("gel_ge_20260630_00373484_v1",
                                                  lambda y: y["output"]["fact_accuracy"]["errors"][0].update(severity="高")))
@@ -207,7 +218,7 @@ def test_img_boundary_and_result():
 
 def test_sen_opinion_rules():
     """T4 核心观点：重合率 >70% 退回、结尾不加句号；疑问句不出情感。"""
-    sid = "senl_684169702_v1"
+    sid = "senl_ctrip_684169702_v1"
     content = BY_ID[sid]["raw"]["content"]
     assert standard.copy_rate("演出敷衍且音响效果差", "这景区的演出太敷衍了，音响还差") <= 0.7  # 客户示例
     y = copy.deepcopy(BY_ID[sid])
@@ -215,6 +226,31 @@ def test_sen_opinion_rules():
     y["output"]["feedbacks"][1]["opinion"] = y["output"]["feedbacks"][1]["opinion"] + "。"
     probs = standard.validate(y)
     assert "检票员小姐姐超有耐心" in content and any("重合" in s for s in probs) and any("句号" in s for s in probs)
+
+
+def test_sen_table_row_and_writeback():
+    """SEN：评论表一行 → raw（JSON 列解析、comment_uk 与表的生成列一致、头像 / 详情链接去掉）；output → AI 结果列。"""
+    row = {"id": 7, "scenic_id": "PFTSCA01009835", "scenic_name": "天山天池", "channel": "ctrip", "work_id": "76471", "comment_level": "level_1",
+           "comment_parent_id": "", "comment_id": "804326447", "commenter_id": "u", "commenter_name": "n", "image_list": None, "video_list": "\\N",
+           "location": "陕西", "content": "一般，感觉不值155", "likes": 0, "sub_comment_count": 0, "root_comment_id": "804326447",
+           "extra_content": '{"score": 4.0, "user_avatar": "https://x/a.jpg", "detail_url": "https://x/d"}', "publish_time": "2026-08-26 16:55:25",
+           "sentiment_label": "负向", "label_review_flag": 4, "mark_word_tags": None, "source_box": "", "crawl_time": None}
+    raw = standard.sen_raw(row)
+    assert raw["comment_uk"] == "b1f723a11b51461980896647a31ddc84"  # 客户表里这一行的 comment_uk
+    assert raw["extra_content"] == {"score": 4.0} and raw["video_list"] is None and "sentiment_label" not in raw
+    assert set(standard.SEN_HIDDEN) <= set(raw) and "commenter_name" not in standard.model_view({"raw": raw, "raw_hidden": standard.SEN_HIDDEN})
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    assert x["raw"]["comment_uk"] == raw["comment_uk"] == x["meta"]["source_record_id"]
+    wb = standard.sen_writeback(x["output"])
+    assert (wb["sentiment_label"], wb["sentiment_score"], wb["label_review_flag"]) == ("负向", -1, 4)
+    assert json.loads(wb["dimension_tags"]) == [{"dim1": "游玩体验", "dim2": "性价比", "dim3": "门票价格", "sentiment": -1}]  # 与表里已有格式一致
+    assert json.loads(wb["keyword_tags"]) == ["不值155"] and json.loads(wb["attribution_details"])[0]["word"] == "不值155"
+    assert json.loads(wb["entity_tags"]) == [{"type": "票务类型", "value": "门票", "subtype": "门票"}]
+    v = standard.sen_writeback(BY_ID["senl_ctrip_805192382_v1"]["output"], needs_review=True)
+    assert v["label_review_flag"] == 6 and len(json.loads(v["dimension_tags"])) == 2  # 同维度去重
+    assert {"type": "景区地名", "value": "天山天池"} in json.loads(v["entity_tags"])  # 景区地名不带 subtype
+    d = standard.sen_writeback({"discard": "广告/竞品引流", "sentiment": None, "entities": [], "feedbacks": []})
+    assert (d["sentiment_label"], d["sentiment_score"], d["dimension_tags"], d["keyword_tags"]) == ("无效", None, None, None)
 
 
 def test_nar_char_limit():

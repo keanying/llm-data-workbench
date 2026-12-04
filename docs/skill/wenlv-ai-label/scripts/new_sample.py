@@ -77,19 +77,23 @@ def media_of(task, raw):
             m["duration_sec"] = clip["duration_sec"]
         out.append(m)
     elif task == "SEN":
-        for i, _ in enumerate(raw.get("images") or []):
-            out.append(dict(id=f"img{i + 1}", type="image", role=f"评论配图第 {i + 1} 张", url_path=f"images[{i}]", text_path=None))
+        for i, _ in enumerate(raw.get("image_list") or []):  # 视频只留在 raw，不进媒体
+            out.append(dict(id=f"img{i + 1}", type="image", role=f"评论配图第 {i + 1} 张", url_path=f"image_list[{i}]", text_path=None))
     return out  # NAR / REC / PRI：纯文本 / 结构化，没有媒体
 
 
 def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="真实"):
     exs = example(task)
     ex = exs[0]
+    if task == "SEN":  # 评论表导出的一行也能直接用：JSON 文本列解析、算 comment_uk、去掉头像 / 详情链接和 AI 结果列
+        raw = standard.sen_raw(raw, raw.get("thread"))
     rid = raw.get(standard.RAW_ID[task])
     if rid is None:
         raise SystemExit(f"raw 里没有主键 {standard.RAW_ID[task]}：确认数据集选对了（{task} {standard.TASK_NAME[task]}）")
     if sample_id:
         sid = sample_id
+    elif task == "SEN" and raw.get("channel") and raw.get("comment_id"):  # 主键 comment_uk 是 md5，样本 ID 用渠道 + 评论 ID
+        sid = f"senl_{raw['channel']}_{raw['comment_id']}_v1"
     elif task == "IMG" and str(rid).startswith("img_"):  # 图片 record_id = img_<景区>_<图片>，样本 ID 和工作台的 label_task_id 一致
         sid = f"imgl_{str(rid)[4:]}_v1"
     else:
@@ -110,7 +114,7 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
     if annotator:
         meta.update(annotator_id=annotator, review_status="submitted")
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": sid, "task": task, "task_name": standard.TASK_NAME[task], "modalities": [],
-           "raw": copy.deepcopy(raw), "raw_hidden": list(standard.IMG_HIDDEN) if task == "IMG" else [],
+           "raw": copy.deepcopy(raw), "raw_hidden": list({"IMG": standard.IMG_HIDDEN, "SEN": standard.SEN_HIDDEN}.get(task, [])),
            "prelabel": prelabel if task == "IMG" else None, "media": media,
            "perception": [{"id": f"p{i}", "media": m["id"], "aspect": "", "desc": "", "region": {"whole": True}, "clarity": "清晰"}
                           for i, m in enumerate(media, 1)],

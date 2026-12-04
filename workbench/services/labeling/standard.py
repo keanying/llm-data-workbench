@@ -28,6 +28,7 @@ import json
 import re
 
 from workbench.config import ROOT
+from workbench.services.labeling import sen_codes
 from workbench.services.synth import cs_intents
 
 SCHEMA_VERSION = "ai-label/2.0"
@@ -36,14 +37,14 @@ STAGES = ["观察", "提取", "对照", "排除", "结论"]
 TASK_NAME = {"IMG": "景点图像识别", "CS": "智能客服对话", "GE": "讲解内容评价", "SEN": "游客反馈情感分析", "NAR": "智能叙事与个性化讲解",
              "REC": "票务产品组合推荐", "PRI": "票务产品动态定价"}
 DATASET = {"IMG": "img_label", "CS": "cs_label", "GE": "ge_label", "SEN": "sen_label", "NAR": "nar_label", "REC": "rec_label", "PRI": "pri_label"}
-RAW_ID = {"IMG": "record_id", "CS": "session_id", "GE": "eval_task_id", "SEN": "review_id", "NAR": "request_id", "REC": "request_id",
+RAW_ID = {"IMG": "record_id", "CS": "session_id", "GE": "eval_task_id", "SEN": "comment_uk", "NAR": "request_id", "REC": "request_id",
           "PRI": "pricing_task_id"}
 # 每个任务的 5 步在固定阶段（观察 → 提取 → 对照 → 排除 → 结论）下的业务含义（产品文档《AI 模型标注用例》的步骤）
 STAGE_HINT = {
     "IMG": ["看图：主体、结构、文字", "提取可验证视觉特征", "与 3 个候选逐个对照", "逐个点名排除另 2 个", "选中并写出景区"],
     "CS": ["感知图片 / 语音 / 卡片", "对齐指代、拆诉求", "对照知识与订单", "排除无依据回复", "意图、槽位、回复"],
     "GE": ["听转写、看置信度", "抽取事实陈述", "与知识库属性对照", "排除 ASR 错字与盲区", "三维评价与评分"],
-    "SEN": ["看图与文字", "抽取实体与评价点", "对照码表归一", "排除无依据情感", "极性与条目"],
+    "SEN": ["看图与文字（上级评论只作背景）", "抽取实体与评价点、关键词", "对照实体表 / 维度表归一", "排除无依据情感与剔除项", "整体情感、标签与归因"],
     "NAR": ["读画像", "推风格", "选知识库内容", "排除无依据内容", "成稿与字数"],
     "REC": ["分析用户画像", "遍历可用库存", "排除项归因（一票否决）", "四维评分定唯一推荐", "构思话术"],
     "PRI": ["读取外部时空特征", "评估预订与预测客流（一致性校验）", "决策树 T1~T5 命中即停", "套用公式：取整，夹进限价 ∩ 限幅区间", "合规自检 C1~C4，给出建议"],
@@ -55,17 +56,7 @@ MEDIA_TYPES = ["image", "video", "audio", "card"]
 MODALITY_ORDER = MEDIA_TYPES + ["text"]
 MEDIA_NAME = {"image": "图片", "video": "视频", "audio": "音频", "card": "卡片"}
 BBOX_SCALE = 1000  # bbox：[x1,y1,x2,y2] 整数，按图片宽高归一化到 0~1000，左上角为原点（Qwen3-VL 原生格式；Qwen2.5-VL 等用像素坐标的导出时 bbox="abs" 换算）
-# SEN 实体码表：手册 7.3.2「通用实体标签表」8 大类 / 29 子类，level1 = 大类、level2 = 子类
-SEN_CODES = {
-    "游客类型": ["亲子家庭", "情侣·夫妻", "朋友结伴", "独自旅行", "老年游客", "商务游客"],
-    "景点项目": ["自然景点", "人文景观", "游乐项目", "演艺表演", "网红打卡点"],
-    "设施设备": ["基础设施", "游玩设施", "智慧设施", "标识系统"],
-    "工作人员": ["岗位", "具体人员"],
-    "餐饮商品": ["餐饮品类", "具体商品", "餐厅名称"],
-    "时间事件": ["节假日", "特殊事件", "时间段"],
-    "地理位置": ["出入口", "区域", "路段"],
-    "票务类型": ["门票", "套票", "其他"],
-}
+# SEN 码表（客户 2026-12 提供的实体标签表 + 评价维度表）在 sen_codes.py
 # IMG 边界 → 允许的结果类型（《标注规则 T1》边界与丢弃）：局部特写或遮挡（>60%）只能无法判断；同框多主体面积差 <20% 无法判断、一主一次照常选；
 # 主体与候选不符（串图）= 错配；纯色或文字截图 / 链接失效 = 无效；夜景雾天逆光但轮廓可辨照常选
 IMG_BOUNDARY_RESULT = {"无": {"match"}, "局部特写或遮挡": {"unsure"}, "同框多主体": {"match", "unsure"}, "夜景雾天逆光": {"match"},
@@ -105,7 +96,7 @@ SFT_SYSTEM_TASK = {
     "IMG": "任务：景点图像识别。从 3 个候选景区中选出图中景点：至少 2 个带 bbox 的可验证视觉特征，选中 1 个，逐个点名排除另外 2 个并给出图中依据；局部特写、逆光等画面条件如实写进推理。",
     "CS": "任务：智能客服对话标注。游客发的图片 / 语音、客服发的卡片先感知，再和文字里的指代（这个、那张）对上；识别诉求意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖），同一对象同一诉求不拆，最多 3 个；每个诉求按业务对象记一级 / 二级分类（如 价格咨询 / 门票价格），整段记 intent_class（多个诉求记多意图复合，无诉求记无业务意图）；槽位用英文 key，取不到就不写；回复只用对话里有依据的内容，没有依据（客服没给确切答复、缺关键槽位）置为 null，不写「以公告为准」。",
     "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；知识库没收录的说法记「未判定」、不算错；判错的点按严重度记（年代 / 朝代错误为高，数值、结构等为中，措辞为低）；合规只认硬推销、绝对化、低俗、歧视、缺安全提示 5 类，命中即违规；评分 1~5：5 无瑕疵、4 只有措辞可优化、3 一处轻微错（或逻辑不连贯）、2 多处事实错或一处严重错、1 事实系统崩塌或违规，多维度命中取最低分；拒答或任一维度无法判断时评分为 null；评语固定三段。",
-    "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；实体按通用实体标签表（8 大类 / 29 子类）归一，一个实体的一个评价点一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
+    "SEN": "任务：游客反馈情感分析（评论表一行）。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；回复类评论（level_2）的上级评论只作背景，只标这条自己的内容。先判是否剔除（广告 / 无关 / 纯情绪无实体 / 外语等）；正常的评论：识别实体（实体标签表 8 大类 + 景区地名），逐个评价点按评价维度表（一级 / 二级 / 三级）归类，褒贬分开，最多 5 条，每条给原文关键词、归集关键字和归因；整体情感只用正面 / 中性 / 负面，评分不作依据。",
     "NAR": "任务：个性化讲解。风格由画像推出（出游客群优先），只用知识库里的内容，宁可讲得薄、不可讲得假；不超过字数上限。",
     "REC": "任务：票务组合推荐（按 CoT 协议 v1.2，导出时用协议模板的系统提示）。先读画像，再逐个遍历可售产品：重复消费、已含权益、客群不符、售罄、年龄不符一票否决，其余按客群 40 + 痛点 30 + 库存 15 + 价格 15 打分，只推 1 个，写出次优与分差；全部不合适就不推。话术 80~150 字，价格与列表一致，权益只取产品说明，不用绝对化用语、不虚构稀缺、不暴露画像字段，最后一句行动召唤。",
     "PRI": "任务：票务动态定价。先读时空特征，再核对预订数据（剩余库存 = 总库存 − 已售，差异 ≤5%）；按决策树自上而下命中即停（T1 预测客流 > 承载 → 溢价上调；T2 水位 > 80% 且节假日、非户外恶劣天气 → 溢价上调；T3 水位 ≥ 60% → 维持；T4 水位 < 30%、非节假日、距目标日 ≤ 7 天且近 3 日日均 ≤ 近 7 日 → 折扣下调；T5 其余维持）；库存水位按票数算；当前执行价优先，缺失回落展示价，同一批不混用；建议价：溢价 = 当前价 × 溢价系数向下取整、折扣 = 当前价 × 折扣系数向上取整 → 夹进「限价 ∩ 限幅」区间（限幅默认 0.5，距上次调价不足最小间隔时上限减半；区间为空停标上报），整数元、不给区间；C1~C4 合规自检逐条写数值；不用实际入园、实际销量等事后数据。口径缺失或规则没定义时停标上报，不自行定算法。",
@@ -379,23 +370,7 @@ def validate(std):
         if out.get("result") and out["result"] not in last and _norm_name(out["result"]) not in last:
             problems.append(f"MM7 结论步没有写出所选景区「{out['result']}」")
     if task == "SEN":
-        has_img = bool(raw.get("images"))
-        for i, f in enumerate(out.get("feedbacks") or []):
-            if f.get("level2") not in SEN_CODES.get(f.get("level1"), []):
-                problems.append(f"SEN feedbacks[{i}] 子类「{f.get('level2')}」不属于大类「{f.get('level1')}」（手册 7.3.2 码表）")
-            if (f.get("image_support") == "无图") == has_img:
-                problems.append(f"MM7 feedbacks[{i}].image_support「{f.get('image_support')}」与配图情况不符："
-                                + ("有配图不能写「无图」" if has_img else "没有配图只能写「无图」"))
-            if f.get("quote") and f["quote"] not in str(raw.get("content") or ""):
-                problems.append(f"SEN feedbacks[{i}].quote 不是评论原文片段")
-            op = str(f.get("opinion") or "")
-            if re.search(r"[。．.！!]$", op):
-                problems.append(f"SEN feedbacks[{i}].opinion 结尾不加句号（T4 核心观点）")
-            rate = copy_rate(op, str(raw.get("content") or ""))
-            if rate > SEN_COPY_MAX:
-                problems.append(f"SEN feedbacks[{i}].opinion 与原文重合 {rate:.0%}，超过 {SEN_COPY_MAX:.0%}：要概括成「对象 + 评价点」，不复述原句（T4 核心观点）")
-            if re.search(r"[？?]\s*$|吗\s*$", str(f.get("quote") or "")):
-                problems.append(f"SEN feedbacks[{i}] 引的是疑问句：疑问句不算评价，不产出情感（T4 情感判定）")
+        problems += _sen_problems(raw, out)
     if task == "GE":
         exp = ge_expected_score(out)
         if exp is None and out.get("score") is not None:
@@ -424,6 +399,94 @@ def validate(std):
         problems += _pri_problems(raw, out)
     return problems
 
+
+
+def _sen_problems(raw, out):
+    """SEN 任务约束：码表（实体表 / 维度表）、剔除、关键词与归因、T4 情感与核心观点、图文一致。"""
+    P = []
+    content = str(raw.get("content") or "")
+    has_img = bool(raw.get("image_list"))
+    disc, senti = out.get("discard"), out.get("sentiment")
+    ents, fbs = out.get("entities") or [], out.get("feedbacks") or []
+    if disc and disc != "正常标注":
+        if fbs or ents:
+            P.append(f"SEN 剔除（{disc}）的评论不出实体和评价点")
+        if senti is not None and disc != "纯情绪无实体":
+            P.append(f"SEN 剔除（{disc}）的评论 sentiment 为 null（写回 sentiment_label「{sen_codes.INVALID_LABEL}」）")
+    elif senti is None:
+        P.append("SEN 正常标注的评论要给整体情感（正面 / 中性 / 负面）")
+    values = set()
+    for i, e in enumerate(ents):
+        if not sen_codes.entity_ok(e.get("type"), e.get("subtype")):
+            P.append(f"SEN entities[{i}] 「{e.get('type')} / {e.get('subtype')}」不在实体标签表里"
+                     + ("（景区地名 subtype 写 null）" if e.get("type") == sen_codes.PLACE else "（子类要属于该大类，具体人员 / 餐厅名称本期不标）"))
+        if e.get("quote") and e["quote"] not in content:
+            P.append(f"SEN entities[{i}].quote 不是评论原文片段")
+        values.add(e.get("value"))
+    seen = set()
+    for i, f in enumerate(fbs):
+        tag = f"SEN feedbacks[{i}]"
+        if not sen_codes.dim_ok(f.get("dim1"), f.get("dim2"), f.get("dim3")):
+            P.append(f"{tag} 维度「{f.get('dim1')} / {f.get('dim2')} / {f.get('dim3')}」不在评价维度表里")
+        if f.get("entity") is not None and f["entity"] not in values:
+            P.append(f"{tag}.entity「{f['entity']}」要是 entities 里的某个 value")
+        kw = str(f.get("keyword") or "")
+        if kw and kw not in content:
+            P.append(f"{tag}.keyword「{kw}」要从评论原文逐字摘出")
+        if kw in seen:
+            P.append(f"{tag}.keyword「{kw}」重复（keyword_tags 不重复）")
+        seen.add(kw)
+        if kw and f.get("reason") and kw not in str(f["reason"]) and str(f.get("keyword_norm") or "") not in str(f["reason"]):
+            P.append(f"{tag}.reason 要说明为什么提取「{kw}」（写进 attribution_details，与关键词一一对应）")
+        if (f.get("image_support") == "无图") == has_img:
+            P.append(f"MM7 {tag}.image_support「{f.get('image_support')}」与配图情况不符："
+                     + ("有配图不能写「无图」" if has_img else "没有配图只能写「无图」"))
+        if f.get("quote") and f["quote"] not in content:
+            P.append(f"{tag}.quote 不是评论原文片段")
+        op = str(f.get("opinion") or "")
+        if re.search(r"[。．.！!]$", op):
+            P.append(f"{tag}.opinion 结尾不加句号（T4 核心观点）")
+        rate = copy_rate(op, content)
+        if rate > SEN_COPY_MAX:
+            P.append(f"{tag}.opinion 与原文重合 {rate:.0%}，超过 {SEN_COPY_MAX:.0%}：要概括成「对象 + 评价点」，不复述原句（T4 核心观点）")
+        if re.search(r"[？?]\s*$|吗\s*$", str(f.get("quote") or "")):
+            P.append(f"{tag} 引的是疑问句：疑问句不算评价，不产出情感（T4 情感判定）")
+    pols = {f.get("polarity") for f in fbs} - {"中性"}
+    if len(pols) == 1 and senti is not None and senti != next(iter(pols)):
+        P.append(f"SEN 评价点全是{next(iter(pols))}，整体情感却是{senti}")
+    return P
+
+
+def sen_writeback(out, needs_review=False):
+    """标注结果 → 客户评论表的 AI 结果列（src_opinion_social_work_comment_di）。"""
+    senti = out.get("sentiment")
+    fbs = out.get("feedbacks") or []
+    label, score = sen_codes.POLARITY.get(senti, (sen_codes.INVALID_LABEL, None))
+    dims, norms = [], []
+    for f in fbs:
+        d = {"dim1": f["dim1"], "dim2": f["dim2"], "dim3": f.get("dim3") or "", "sentiment": sen_codes.POLARITY[f["polarity"]][1]}
+        if d not in dims:
+            dims.append(d)
+        if f.get("keyword_norm") and f["keyword_norm"] not in norms:
+            norms.append(f["keyword_norm"])
+    ents = []
+    for e in out.get("entities") or []:
+        d = {"type": e["type"], "value": e["value"]}
+        if e.get("subtype"):
+            d["subtype"] = e["subtype"]
+        if d not in ents:
+            ents.append(d)
+    J = lambda v: json.dumps(v, ensure_ascii=False) if v else None
+    return {
+        "sentiment_label": label,
+        "sentiment_score": score,
+        "dimension_tags": J(dims),
+        "entity_tags": J(ents),
+        "keyword_tags": J([f["keyword"] for f in fbs]),
+        "aggregation_keyword_tags": J(norms),
+        "attribution_details": J([{"word": f["keyword"], "reason": f["reason"]} for f in fbs]),
+        "label_review_flag": sen_codes.FLAG_AI_REVIEW if needs_review else sen_codes.FLAG_AI_OK,
+    }
 
 def _cot_problems(std):
     """按 CoT 协议 v1.2 的任务（REC）：转成协议标注样本，跑协议的三层质检（结构、模板、任务规则），问题前面加任务代码。
@@ -914,3 +977,59 @@ def from_img_record(rec, run_id=None):
         std["quality"]["needs_review"] = True
         std["quality"]["flags"] += [f"{c['rule']}：{c.get('note', '')}" for c in mm if not c["pass"]]
     return std
+
+
+# ---------------------------------------------------------------- SEN：客户评论表一行 → raw
+SEN_TABLE_COLS = ["id", "scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "root_comment_id",
+                  "commenter_id", "commenter_name", "image_list", "video_list", "location", "content", "likes", "sub_comment_count",
+                  "extra_content", "publish_time", "crawl_time", "source_box", "mark_word_tags", "comment_uk"]
+SEN_JSON_COLS = ("image_list", "video_list", "extra_content", "mark_word_tags")
+SEN_HIDDEN = ["id", "commenter_id", "commenter_name", "crawl_time", "source_box"]  # 隐私 / 运维字段，不给模型看
+SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # extra_content 里的头像、详情链接：隐私，进 raw 前去掉
+
+
+def sen_comment_uk(scenic_id, channel, work_id, comment_id):
+    """与表里的生成列一致：md5(scenic_id␟channel␟work_id␟comment_id)。"""
+    import hashlib
+    return hashlib.md5("\x1f".join(str(v or "") for v in (scenic_id, channel, work_id, comment_id)).encode("utf-8")).hexdigest()
+
+
+def _json_col(v):
+    if v is None or isinstance(v, (list, dict)):
+        return v
+    s = str(v).strip()
+    if not s or s in ("null", "\\N"):
+        return None
+    try:
+        return json.loads(s)
+    except ValueError:
+        return None
+
+
+def sen_raw(row, thread=None):
+    """评论表一行（dict）→ raw_sen：JSON 列解析、时间转字符串、extra_content 去掉头像和详情链接。"""
+    r = {}
+    for k in SEN_TABLE_COLS:
+        v = row.get(k)
+        if k in SEN_JSON_COLS:
+            v = _json_col(v)
+            if k in ("image_list", "video_list", "mark_word_tags") and v is not None and not isinstance(v, list):
+                v = [v]
+            if k in ("image_list", "video_list") and v:
+                v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in v]
+                v = [x for x in v if x]
+        elif k in ("publish_time", "crawl_time"):
+            v = str(v)[:19] if v else None
+        elif k in ("likes", "sub_comment_count", "id"):
+            v = _int(v)
+        elif v is None and k not in ("content",):
+            v = ""
+        r[k] = v
+    if isinstance(r.get("extra_content"), dict):
+        r["extra_content"] = {k: v for k, v in r["extra_content"].items() if k not in SEN_EXTRA_HIDDEN}
+    r["content"] = str(r.get("content") or "")
+    if not r.get("comment_uk"):
+        r["comment_uk"] = sen_comment_uk(r["scenic_id"], r["channel"], r["work_id"], r["comment_id"])
+    if thread:
+        r["thread"] = thread
+    return r

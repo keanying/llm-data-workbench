@@ -1,0 +1,135 @@
+"""SEN 评价情感：评论表一行 → 模型标注 → 校验 → 写回 AI 结果列（模型、数据库都用替身）。"""
+import copy
+import json
+from pathlib import Path
+
+from workbench.services.labeling import sen_codes, sen_label, standard
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = json.loads((ROOT / "docs" / "样例" / "标准JSON_七个数据集.json").read_text(encoding="utf-8"))
+BY_ID = {x["sample_id"]: x for x in EXAMPLES}
+
+
+def table_row(x, **kw):
+    """样例 raw → 评论表导出的一行（JSON 列是文本，带 AI 结果列）。"""
+    r = copy.deepcopy(x["raw"])
+    r.pop("thread", None)
+    for k in standard.SEN_JSON_COLS:
+        r[k] = None if r[k] is None else json.dumps(r[k], ensure_ascii=False)
+    r.update(sentiment_label=None, label_review_flag=0, id=r["id"] or 1)
+    r.update(kw)
+    return r
+
+
+def model_answer(x, **out):
+    return {"perception": [{k: v for k, v in p.items() if k not in ("id", "region")} | ({"id": p["id"]})
+                           | ({"bbox": p["region"]["bbox"]} if "bbox" in p["region"] else {}) for p in x["perception"]],
+            "reasoning": x["reasoning"], "output": dict(x["output"], **out), "review_reason": None}
+
+
+def fake_call(answers, seen=None):
+    it = iter(answers)
+
+    def call(text):
+        if seen is not None:
+            seen.append(text)
+        return "", {}, next(it)
+    return call
+
+
+def test_label_one_text_ok():
+    x = BY_ID["senl_ctrip_805192382_v1"]
+    prompts = []
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, "r1", call=fake_call([model_answer(x)], prompts))
+    assert res["status"] == "ok", res["problems"]
+    std = res["std"]
+    assert std["output"] == x["output"] and std["meta"]["source_record_id"] == x["raw"]["comment_uk"] and std["sample_id"] == x["sample_id"]
+    p = prompts[0]
+    assert "commenter_name" not in p and "（已脱敏）" not in p and "天池很美" in p  # 隐私字段不进提示词
+    assert "游玩体验 / 景色观赏" in p and "T4-情感判定(4)" in p
+
+
+def test_label_one_retry_then_review():
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    bad = model_answer(x, feedbacks=[dict(x["output"]["feedbacks"][0], dim3="票价")])
+    prompts = []
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, retry=1, call=fake_call([bad, model_answer(x)], prompts))
+    assert res["status"] == "ok" and res["attempts"] == 2 and "不在评价维度表" in prompts[1]
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, retry=0, call=fake_call([bad]))
+    assert res["status"] == "review" and res["std"]["quality"]["needs_review"]
+    flagged = model_answer(x)
+    flagged["review_reason"] = "疑似串景区"
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, call=fake_call([flagged]))
+    assert res["status"] == "review" and not res["problems"] and "疑似串景区" in res["std"]["quality"]["flags"][0]
+
+
+def test_label_one_image_and_dead_link():
+    x = BY_ID["senl_ctrip_684170023_v1"]
+
+    from workbench.services.labeling import img_label
+
+    def fetch(url):
+        raise img_label.DeadImage("链接失效 HTTP 404")
+    prompts = []
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, call=fake_call([model_answer(x)], prompts), fetch=fetch)
+    assert res["status"] == "ok", res["problems"]
+    assert [m["url_path"] for m in res["std"]["media"]] == ["image_list[0]"] and "画面质量" in prompts[0]
+
+
+def test_empty_content_no_model():
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    res = sen_label.label_one(table_row(x, content=""), {"ai_model": "m"}, call=lambda t: 1 / 0)
+    assert res["status"] == "ok", res["problems"]
+    assert res["std"]["output"]["discard"] == "只有评分无文字"
+    assert standard.sen_writeback(res["std"]["output"])["sentiment_label"] == sen_codes.INVALID_LABEL
+
+
+def test_output_of_sanitizes():
+    o = sen_label.output_of({"sentiment": "混合", "entities": [{"type": "景区地名", "subtype": "自然景点", "value": "天池", "quote": "天池"}, {"value": ""}],
+                             "feedbacks": [{"dim1": "游玩体验", "entity": "null", "keyword_norm": "一二三四五六七八九十一二三"}] * 7})
+    assert o["sentiment"] is None and o["entities"] == [{"type": "景区地名", "subtype": None, "value": "天池", "quote": "天池"}]
+    assert len(o["feedbacks"]) == 5 and o["feedbacks"][0]["entity"] is None and len(o["feedbacks"][0]["keyword_norm"]) == 12
+
+
+class Cur:
+    def __init__(self):
+        self.sql = []
+        self.rowcount = 1
+
+    def execute(self, sql, ps=()):
+        self.sql.append((" ".join(sql.split()), list(ps)))
+
+    def fetchall(self):
+        return []
+
+
+def test_where_never_touches_human_review():
+    a = sen_label.args({"scope": "redo", "scenic": "天山天池", "channel": "ctrip", "date_from": "2026-08-01", "date_to": "2026-08-31"})
+    w, ps = sen_label.where(a)
+    assert ps[:2] == [4, 6] and "label_review_flag IN (%s,%s)" in w and "publish_time <= %s" in w and ps[-1] == "2026-08-31 23:59:59"
+    assert sen_label.where(a, [0, 1, 2, 3, 5])[1][:1] == [0]  # 人工复核的 flag 传进来也会被去掉
+    assert sen_label.args({"scope": "乱写"}).scope == "todo"
+
+
+def test_writeback_sql():
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    cur = Cur()
+    sen_label.writeback(cur, x)
+    sql, ps = cur.sql[0]
+    assert sql.startswith("UPDATE `src_opinion_social_work_comment_di` SET `sentiment_label` = %s") and "label_review_flag NOT IN (1,2,3,5)" in sql
+    assert ps[0] == "负向" and ps[-2] == 4 and ps[-1] == x["raw"]["comment_uk"]
+    assert json.loads(ps[sen_label.AI_COLS.index("attribution_details")])[0]["word"] == "不值155"
+
+
+def test_threads_context():
+    rows = [{"comment_uk": "u2", "channel": "douyin", "work_id": "w1", "comment_id": "c2", "comment_level": "level_2",
+             "comment_parent_id": "c1", "root_comment_id": "c1"}, {"comment_uk": "u1", "channel": "douyin", "work_id": "w1", "comment_id": "c1",
+                                                                    "comment_level": "level_1", "comment_parent_id": "", "root_comment_id": "c1"}]
+
+    class C(Cur):
+        def fetchall(self):
+            return [{"comment_id": "c1", "content": "上山的索道几点开？"}]
+    cur = C()
+    th = sen_label.threads(cur, rows)
+    assert list(th) == ["u2"] and th["u2"]["parent"] == {"comment_id": "c1", "content": "上山的索道几点开？"}
+    assert "commenter" not in cur.sql[0][0]

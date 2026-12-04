@@ -67,7 +67,7 @@ def test_validate_examples_and_broken(tmp_path):
     files = [SKILL / "examples" / f"{t}.json" for t in TASKS]
     code, out = run("validate.py", *files, "-q", cwd=tmp_path)
     assert code == 0, out
-    assert "共 17 条：通过 17，不通过 0" in out
+    assert "共 19 条：通过 19，不通过 0" in out
     bad = examples("CS")[1]
     bad["perception"][2]["quote"] = "原文里没有这句"
     bad["reasoning"]["steps"][0]["evidence"] = []

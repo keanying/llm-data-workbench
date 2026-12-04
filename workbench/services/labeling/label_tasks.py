@@ -8,7 +8,8 @@
     ② 补写思维链：生成时思维链调用失败的，再补写一次；
   另有「补写 / 复查思维链」任务：给库里已有、还没有思维链的样本补写；勾「按当前口径复查」时，已有但不符合当前标注口径的也重写。
 - IMG 景点图像识别：图片已经在库里，直接标注（候选 + 图特征 + 推理链，四张表）。
-- SEN 评价情感：原始评价语料在客户表里，等表结构（DDL）接入后直接加工思维链；现在不能建任务。
+- SEN 评价情感：直接读客户评论表（src_opinion_social_work_comment_di），看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列
+  （services/labeling/sen_label.py）；按景区 / 渠道 / 发布日期 / 范围（未标注、AI 需复核、AI 已标）选行，人工复核过的不动。
 
 排队：可以一次建好几个任务（不同数据集也行），按创建顺序依次跑，同时只跑一个。
 断点：生成和标注都有水印（gen_watermark），停掉再「继续」接着跑，不重复调用模型。
@@ -24,14 +25,13 @@ from types import SimpleNamespace
 from workbench.config import settings
 from workbench.services.labeling import cot_gen
 
-# 数据集：kind = gen（先生成再写思维链）/ img（已有图片直接标注）/ corpus（已有语料直接写思维链，待接入）
+# 数据集：kind = gen（先生成再写思维链）/ img（已有图片直接标注）/ corpus（客户表里已有语料，直接标注写思维链：SEN）
 DATASETS = {
     "img": dict(name="IMG 景点图像识别", kind="img", ready=True, flow="已有图片 → 直接标注（候选 + 图特征 + 推理链）"),
     "cs": dict(name="CS 智能客服", kind="gen", ready=True, cot="cs", flow="生成客服会话 → 写思维链 → 补写失败的"),
     "ge": dict(name="GE 讲解内容评价", kind="gen", ready=True, cot="eval", mode="guide_eval", flow="生成讲解文字 + 标准答案 → 写思维链 → 补写失败的"),
     "nar": dict(name="NAR 个性化讲解", kind="gen", ready=True, cot="narr", mode="guide_narr", flow="生成游客画像 + 讲解词 → 写思维链 → 补写失败的"),
-    "sen": dict(name="SEN 评价情感", kind="corpus", ready=False, flow="已有评价语料 → 直接写思维链",
-                reason="SEN 原始评价语料在客户表里，等表结构（DDL）接入后才能建任务"),
+    "sen": dict(name="SEN 评价情感", kind="corpus", ready=True, flow="客户评论表 → 看图 + 文字标注、写思维链 → 写回评论表 AI 结果列"),
 }
 CS_MODES = {"rewrite": "改写真实对话", "expand": "按景区数据扩展"}
 ACTIONS = {"generate": "生成 + 思维链", "fill": "补写 / 复查思维链", "label": "直接标注"}
@@ -40,9 +40,10 @@ STAGES = {
     "fill": [("fill", "补写 / 复查思维链")],
     "label": [("label", "标注（候选 + 图特征 + 推理链）")],
 }
+DS_STAGES = {"sen": [("sen", "标注评论（看图 + 文字）→ 写回评论表")]}  # 和动作的默认阶段不同的数据集
 # 清理：数据集 → 训练数据清理（services/fix/data_clean.py）里的数据集
 CLEAN_SETS = {"cs": {"rewrite": "cs_rewrite", "expand": "cs_expand"}, "ge": {"": "eval"}, "nar": {"": "narr"}}
-COT_DATASET = {"cs": "cs_label", "ge": "ge_label", "nar": "nar_label"}
+COT_DATASET = {"cs": "cs_label", "ge": "ge_label", "nar": "nar_label", "sen": "sen_label"}
 WM_DATASET = {"img": ["img_label"], "cs": ["cs_rewrite", "cs_expand"], "ge": ["guide_eval"], "nar": ["guide_narr"]}
 
 # 生成参数（和原「生成训练数据」页一样；工作台只写 MySQL，固定附带思维链）
@@ -51,6 +52,14 @@ GEN_DEFAULTS = dict(mode="rewrite", count=20, data_dir="", data_type="真实", s
                     ai_model="", ai_web_search=None, cot=True, files=False)
 FILL_DEFAULTS = dict(method="", limit=0, workers=4, recheck=False, ai_model="")
 IMG_DEFAULTS = dict(file="", city="", scenic="", per_poi=5, variants=1, limit=20, workers=3, retry=1, seed=7, ai_model="")
+
+
+def stages_of(ds, action):
+    return DS_STAGES.get(ds) or STAGES.get(action, [])
+
+
+def stage_names():
+    return dict(sum(STAGES.values(), []) + sum(DS_STAGES.values(), []))
 
 
 def gen_mode(ds, p):
@@ -121,6 +130,12 @@ def normalize(ds, action, p, data_dir_default=""):
     p = dict(p or {})
     if d["kind"] == "img":
         return "label", {k: v for k, v in vars(img_args(p)).items() if k in IMG_DEFAULTS} | {"file": p.get("file") or ""}
+    if ds == "sen":
+        from workbench.services.labeling import sen_label
+        a = sen_label.args(p)
+        if a.date_from and a.date_to and a.date_from > a.date_to:
+            raise ValueError("发布日期的开始晚于结束")
+        return "label", vars(a)
     if action == "fill":
         return "fill", vars(fill_args(p))
     a = gen_args(dict(p, mode=gen_mode(ds, p)), data_dir_default)
@@ -133,7 +148,11 @@ def normalize(ds, action, p, data_dir_default=""):
 def default_name(ds, action, p):
     d = DATASETS[ds]
     short = d["name"].split()[0]
-    if action == "label":
+    if ds == "sen":
+        from workbench.services.labeling import sen_label
+        what = f"{sen_label.SCOPES.get(p.get('scope'), '')} · {p.get('limit') or '全部'} 条" + "".join(
+            f" · {p[k]}" for k in ("scenic", "channel") if p.get(k))
+    elif action == "label":
         what = f"标注 {p.get('limit') or '全部'} 条" + (f" · {p['city']}" if p.get("city") else "")
     elif action == "fill":
         what = ("按当前口径复查" if p.get("recheck") else "补写思维链") + (f" · {CS_MODES[p['method']]}" if p.get("method") in CS_MODES else "")
@@ -149,7 +168,7 @@ def make_cfg(ds, action, p, base):
     """本次任务用的模型配置：页面上填的模型 / 联网只对这次任务生效。图像要用支持看图的模型。"""
     from workbench.core import llm
     cfg = copy.deepcopy(base)
-    if ds == "img":
+    if ds in ("img", "sen"):  # SEN 评论带配图：也用看图模型
         cfg["ai_model"] = (p.get("ai_model") or "").strip() or llm.vision_model(cfg)
     elif (p.get("ai_model") or "").strip():
         cfg["ai_model"] = p["ai_model"].strip()
@@ -163,6 +182,15 @@ def count_item(ds, stats, it):
     k = it.get("kind") or "failed"
     stats[k] = stats.get(k, 0) + 1
     rec = it.get("record") or {}
+    if ds == "sen":
+        std = (it.get("result") or {}).get("std") or {}
+        out = std.get("output") or {}
+        if (std.get("quality") or {}).get("needs_review"):
+            stats["review_flag"] = stats.get("review_flag", 0) + 1
+        key = out.get("sentiment") or ("剔除" if out.get("discard") not in (None, "正常标注") else None)
+        if key:
+            stats["s_" + key] = stats.get("s_" + key, 0) + 1
+        return
     if ds == "img":
         lb = rec.get("label") or {}
         if (rec.get("quality") or {}).get("needs_review"):
@@ -403,10 +431,26 @@ def _img(p, cfg, ctx):
     return ctx.stats
 
 
+def _sen(p, cfg, ctx):
+    from workbench.services.labeling import sen_label
+    a = sen_label.args(p)
+
+    def on_item(it):
+        count_item("sen", ctx.stats, it)
+        ctx.on_item(it)
+    ctx.stage("sen")
+    ctx.log(f"AI 标注 · 评价情感：模型 {cfg['ai_model']}（评论带图时送图，需支持图片输入），重写 {a.retry} 次")
+    st = sen_label.run(a, cfg, run_id=f"lt{int(time.time())}", log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress, on_item=on_item)
+    ctx.stats.update({k: v for k, v in st.items() if k not in ctx.stats or k in ("total", "written")})
+    return ctx.stats
+
+
 def execute(ds, action, p, cfg, ctx):
     """跑一个任务（在工作线程里）。返回统计。"""
     if ds == "img":
         return _img(p, cfg, ctx)
+    if ds == "sen":
+        return _sen(p, cfg, ctx)
     if DATASETS[ds]["kind"] != "gen":
         raise RuntimeError(DATASETS[ds].get("reason") or "还没接入")
     return _fill(ds, p, cfg, ctx) if action == "fill" else _generate(ds, p, cfg, ctx)
@@ -426,6 +470,11 @@ def result_summary(ds, std):
         return f"评分 {out.get('score') if out.get('score') is not None else '—'} · 事实{fa or '—'} · 合规{(out.get('compliance') or {}).get('value') or '—'}"
     if ds == "nar":
         return f"{out.get('style') or '—'} · {len(out.get('text') or '')} 字"
+    if ds == "sen":
+        if out.get("discard") not in (None, "正常标注"):
+            return f"剔除：{out['discard']}"
+        fbs = out.get("feedbacks") or []
+        return f"{out.get('sentiment') or '—'} · " + ("；".join(f"{f.get('dim2')}{'/' + f['dim3'] if f.get('dim3') else ''} {f.get('polarity')}" for f in fbs[:3]) or "无评价点")
     return ""
 
 

@@ -126,8 +126,11 @@ def test_generate_user_stop_skips_repair(fake_gen):
 
 # ---------------------------------------------------------------- 参数
 def test_normalize(monkeypatch):
-    with pytest.raises(ValueError, match="DDL"):
-        lt.normalize("sen", "label", {})
+    assert lt.normalize("sen", "label", dict(scope="redo", scenic=" 天山天池 ", limit="30", workers=99)) == ("label", dict(
+        scenic="天山天池", channel="", date_from="", date_to="", scope="redo", limit=30, workers=32, retry=1, ai_model=""))
+    with pytest.raises(ValueError, match="开始晚于结束"):
+        lt.normalize("sen", "label", dict(date_from="2026-09-01", date_to="2026-08-01"))
+    assert "AI 已标的全部重标（flag 4、6） · 30 条 · 天山天池" in lt.default_name("sen", "label", lt.normalize("sen", "label", dict(scope="redo", scenic="天山天池", limit=30))[1])
     with pytest.raises(ValueError):
         lt.normalize("xx", "generate", {})
     monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p)))
@@ -140,6 +143,26 @@ def test_normalize(monkeypatch):
     action, p = lt.normalize("img", "generate", dict(limit=3, workers=999))
     assert action == "label" and p["workers"] == 64 and p["limit"] == 3
     assert lt.default_name("cs", "generate", dict(mode="rewrite", count=50)).startswith("CS · 改写真实对话 · 50 条")
+
+
+def test_sen_execute(monkeypatch):
+    from workbench.services.labeling import sen_label
+    seen = {}
+
+    def fake_run(a, cfg, run_id="", log=print, should_stop=None, progress=None, on_item=None, label=None):
+        seen.update(a=a, cfg=cfg)
+        for out, review in ((dict(discard="正常标注", sentiment="负面"), False), (dict(discard="广告/竞品引流", sentiment=None), True)):
+            on_item(dict(kind="review" if review else "ok", result=dict(std=dict(output=out, quality=dict(needs_review=review)))))
+        return dict(total=2, ok=1, review=1, failed=0, written=2)
+    monkeypatch.setattr(sen_label, "run", fake_run)
+    stages = []
+    ctx = lt.Ctx(log=lambda m: None, stage=stages.append)
+    st = lt.execute("sen", "label", dict(scope="todo", limit=2), {"ai_model": "v"}, ctx)
+    assert stages == ["sen"] and seen["a"].limit == 2
+    assert (st["ok"], st["review"], st["written"], st["s_负面"], st["s_剔除"], st["review_flag"]) == (1, 1, 2, 1, 1, 1)
+    assert lt.stages_of("sen", "label") == lt.DS_STAGES["sen"] and lt.stage_names()["sen"]
+    assert lt.result_summary("sen", dict(output=dict(discard="正常标注", sentiment="正面", feedbacks=[dict(dim2="景色观赏", dim3="自然风光", polarity="正面")]))) \
+        == "正面 · 景色观赏/自然风光 正面"
 
 
 def test_count_item_and_summary():
@@ -240,5 +263,5 @@ def test_stop_resume_and_clear_runs(client):
     assert client.post(f"/api/lt/tasks/{tid}/start").status_code == 200  # 完成的也能再排（页面上不给按钮）
     assert wait(client, lambda: st.rows[tid]["status"] == "done")
     assert client.post("/api/lt/tasks/clear", json=dict(ds="cs")).json()["deleted"] == 2
-    assert client.post("/api/lt/tasks", json=dict(ds="sen")).status_code == 400
+    assert client.post("/api/lt/tasks", json=dict(ds="sen", params=dict(date_from="2026-09-01", date_to="2026-08-01"))).status_code == 400
     assert client.get("/api/lt/tasks?ds=cs").json()["total"] == 0

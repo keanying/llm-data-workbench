@@ -1471,15 +1471,21 @@
   const LT_GEN_DEF = { on: false, count: 100, mode: 'rewrite', topics: [], kb: [] };
   const LT_COM_DEF = { scenic_city: '', scenic: '', grade: [], only_approved: false, workers: 3, ai_model: '', data_dir: '' };
   const LT_FILL_DEF = { method: '', limit: 0, workers: 4, recheck: false, ai_model: '' };
+  const SEN_DEF = { scope: 'todo', scenic: '', channel: '', date_from: '', date_to: '', limit: 50, workers: 3, retry: 1, ai_model: '' };
+  const SEN_CHANNELS = ['ctrip', 'douyin', 'xiaohongshu', 'meituan', 'dianping', 'weibo'];
+  const SEN_POL = { 正面: 'green', 中性: 'grey', 负面: 'red' };
+  const senDay = (d) => { const v = ymd(d); return v ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : ''; };
   const LT_PARAM = { count: '生成条数', mode: '方式', method: '方式', scenic_city: '城市', city: '城市', scenic: '景区', grade: '等级', only_approved: '只要已审核',
     topics: '主题', kb: '知识来源', limit: '本次最多', recheck: '按当前口径复查', file: '图片来源', per_poi: '每个 POI 最多', variants: '每张几版', retry: '质检没过重写',
-    workers: '并发', ai_model: '模型', ai_web_search: '联网搜索', data_dir: '数据目录' };
+    workers: '并发', ai_model: '模型', ai_web_search: '联网搜索', data_dir: '数据目录', scope: '范围', channel: '渠道', date_from: '发布起', date_to: '发布止' };
   const ltSplit = (v) => (Array.isArray(v) ? v : String(v || '').split(',').filter(Boolean));
-  const ltVal = (k, v) => (v === true ? '是' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : Array.isArray(v) ? v.join('、') : String(v));
+  const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）' };
+  const ltVal = (k, v) => (v === true ? '是' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : Array.isArray(v) ? v.join('、') : String(v));
 
   function ltStats(t) {
     const s = t.stats || {};
     const n = (k) => fmt(s[k] || 0);
+    if (t.dataset === 'sen') return `标注 ${fmt((s.ok || 0) + (s.review || 0))}${s.total != null ? ` / ${fmt(s.total)}` : ''} · 正面 ${n('s_正面')} · 中性 ${n('s_中性')} · 负面 ${n('s_负面')} · 剔除 ${n('s_剔除')} · 需复核 ${n('review')}${s.failed ? ` · 失败 ${n('failed')}` : ''}`;
     if (t.dataset === 'img') return `选中 ${n('match')} · 无法判断 ${n('unsure')} · 错配 ${n('mismatch')} · 无效 ${n('invalid')} · 需复核 ${n('review')}${s.fail ? ` · 失败 ${n('fail')}` : ''}`;
     if (t.action === 'fill') return `补写 ${n('total')}${s.todo != null ? ` / ${fmt(s.todo)}` : ''} · 通过 ${n('cot_ok')} · 需复核 ${n('cot_review')} · 失败 ${n('cot_failed')}${s.outdated ? ` · 不符口径 ${n('outdated')}` : ''}`;
     const target = (t.params || {}).count;
@@ -1544,13 +1550,15 @@
 
   function LtTaskBody({ d, refresh, onBack }) {
     const t = d.task, s = t.stats || {}, p = t.params || {};
-    const img = t.dataset === 'img';
+    const img = t.dataset === 'img', sen = t.dataset === 'sen';
     const [cur, setCur] = useState(0);
     const box = useRef(null); const h = useHeight(box);
     const idx = d.stages.findIndex(([k]) => k === t.stage);
     const stepCls = (i) => (t.status === 'done' ? 'done' : i < idx ? 'done' : i === idx ? (t.status === 'running' ? 'on' : 'stop') : '');
     const chip = (k, v, cls) => html`<span key=${k} className=${cls || ''}><em>${k}</em><b>${typeof v === 'number' ? fmt(v) : v}</b></span>`;
-    const chips = img ? [chip('选中', s.match || 0), chip('与来源一致', s.consistent || 0), chip('不一致', s.inconsistent || 0, 'warn'), chip('无法判断', s.unsure || 0),
+    const chips = sen ? [chip('要标', s.total ?? '—'), chip('通过', s.ok || 0), chip('需复核', s.review || 0, 'warn'), chip('失败', s.failed || 0, 'bad'),
+      chip('正面', s['s_正面'] || 0), chip('中性', s['s_中性'] || 0), chip('负面', s['s_负面'] || 0), chip('剔除', s['s_剔除'] || 0), chip('写回评论表', s.written || 0)]
+      : img ? [chip('选中', s.match || 0), chip('与来源一致', s.consistent || 0), chip('不一致', s.inconsistent || 0, 'warn'), chip('无法判断', s.unsure || 0),
       chip('错配', s.mismatch || 0), chip('预检无效', s.invalid || 0), chip('需复核', s.review || 0, 'warn'), chip('失败', s.fail || 0, 'bad')]
       : t.action === 'fill' ? [chip('要补写', s.todo ?? '—'), chip('已补写', s.total || 0), chip('通过', s.cot_ok || 0), chip('需复核', s.cot_review || 0, 'warn'),
         chip('失败', s.cot_failed || 0, 'bad'), chip('已有跳过', s.skipped || 0), chip('不符口径', s.outdated || 0)]
@@ -1558,7 +1566,16 @@
           ...(s.skipped ? [chip('跳过·非本景区', s.skipped)] : []), chip('思维链通过', s.cot_ok || 0), chip('思维链需复核', s.cot_review || 0, 'warn'), chip('思维链失败', s.cot_failed || 0, 'bad'),
           ...(s.repair && s.repair.total ? [chip('补写', `${fmt(s.repair.ok + s.repair.review)} / ${fmt(s.repair.total)}`)] : [])];
     const params = Object.entries(p).filter(([k, v]) => LT_PARAM[k] && v !== '' && v != null && v !== false && !(Array.isArray(v) && !v.length) && !(k === 'mode' && t.dataset !== 'cs'));
-    const cols = img ? [
+    const cols = sen ? [
+      { title: '#', dataIndex: 'n', width: 50, render: (v) => html`<span className="num muted">${v}</span>` },
+      { title: '评论', dataIndex: 'content', render: (v, r) => html`<div className="cell-2"><div className="ell sm" title=${v}>${v || html`<span className="muted">（正文为空）</span>`}</div>
+        <div className="d ell">${[r.scenic_name, r.channel, r.images ? `${r.images} 张图` : ''].filter(Boolean).join(' · ')}</div></div>` },
+      { title: '结果', dataIndex: 'sentiment', width: 170, render: (v, r) => (r.kind === 'failed' ? html`<${Tag} size="small" color="red">失败<//>`
+        : r.discard && r.discard !== '正常标注' ? html`<${Tag} size="small" color="grey">剔除 · ${r.discard}<//>`
+          : html`<span><${Tag} size="small" color=${SEN_POL[v] || 'grey'}>${v || '—'}<//> <span className="muted sm">${r.feedbacks} 个评价点</span></span>`) },
+      { title: '说明', dataIndex: 'flags', render: (v, r) => html`<div className="ell sm" style=${{ color: r.error ? '#c62828' : r.needs_review ? '#9a5b00' : undefined }} title=${r.error || (v || []).join('；')}>${r.error || (v || []).join('；') || '—'}</div>` },
+      { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
+    ] : img ? [
       { title: '#', dataIndex: 'n', width: 50, render: (v) => html`<span className="num muted">${v}</span>` },
       { title: '图片', dataIndex: 'image_url', width: 74, render: (v) => html`<img className="lb-thumb" src=${v} referrerpolicy="no-referrer" loading="lazy" alt="" />` },
       { title: '来源景区', dataIndex: 'scenic_name', render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div><div className="d ell">${r.poi_name || ''}</div></div>` },
@@ -1577,20 +1594,20 @@
           title=${r.error || [...v, ...(r.cot_problems ? [`思维链问题 ${r.cot_problems} 处`] : [])].join('；')}>${r.error || v.join('；') || '—'}</div>` },
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ];
-    const toResults = () => go('label', { ds: t.dataset, view: 'results', ...(img ? {} : { run_id: s.run_id || '' }) });
+    const toResults = () => go('label', { ds: t.dataset, view: 'results', ...(img || sen ? {} : { run_id: s.run_id || '' }) });
     return html`<div className="page">
       <div className="row2 even" style=${{ flex: 'none' }}>
         <${Card} title=${html`<span><a onClick=${onBack}>标注任务</a> / #${t.id} ${t.name}</span>`} extra=${ltTag(t.status)} bodyClass="scroll">
           <div className="lt-steps">${d.stages.map(([k, n], i) => html`<div key=${k} className=${'lt-step ' + stepCls(i)}><b>${i + 1}</b>${n}</div>`)}</div>
           <div style=${{ margin: '10px 0 4px' }}><${LtProgress} t=${t} h=${10} /></div>
           <div className="cs-stats">${chips}</div>
-          ${t.action !== 'fill' && html`<${WatermarkLine} ds=${img ? 'img_label' : t.dataset === 'cs' ? (p.mode === 'expand' ? 'cs_expand' : 'cs_rewrite') : t.dataset === 'ge' ? 'guide_eval' : 'guide_narr'} tick=${t.status} />`}
+          ${t.action !== 'fill' && !sen && html`<${WatermarkLine} ds=${img ? 'img_label' : t.dataset === 'cs' ? (p.mode === 'expand' ? 'cs_expand' : 'cs_rewrite') : t.dataset === 'ge' ? 'guide_eval' : 'guide_narr'} tick=${t.status} />`}
           ${t.error && html`<${Banner} type="danger" closeIcon=${null} description=${t.error} style=${{ marginTop: 8 }} />`}
           <div className="toolbar" style=${{ marginTop: 10 }}>
             <${LtOps} t=${t} size="default" onChanged=${(r) => { if (r && r.deleted != null) onBack(); else refresh(); }} />
             <span className="grow"></span>
             <${Button} icon=${html`<${Ic.IconArticle} />`} onClick=${toResults}>${img ? '看标注结果' : '看本任务的标注结果'}<//>
-            ${!img && html`<${Button} theme="borderless" onClick=${() => go('td', { ds: LT_TD[t.dataset] })}>看生成的样本<//>`}
+            ${!img && !sen && html`<${Button} theme="borderless" onClick=${() => go('td', { ds: LT_TD[t.dataset] })}>看生成的样本<//>`}
           </div>
         <//>
         <${Card} title="参数" bodyClass="scroll">
@@ -1613,12 +1630,13 @@
           <div style=${{ flex: 1, minHeight: 0, padding: '0 16px 14px', display: 'flex' }}><${LogBox} lines=${t.log} style=${{ flex: 1 }} /></div>
         <//>
       </div>
-      ${img ? html`<${LbRunSheet} url=${`/api/lt/tasks/${t.id}/item`} n=${cur} onClose=${() => setCur(0)} />`
+      ${sen ? html`<${SenItemSheet} url=${`/api/lt/tasks/${t.id}/item`} n=${cur} onClose=${() => setCur(0)} />`
+        : img ? html`<${LbRunSheet} url=${`/api/lt/tasks/${t.id}/item`} n=${cur} onClose=${() => setCur(0)} />`
         : html`<${CsItemSheet} url=${`/api/lt/tasks/${t.id}/item`} n=${cur} onClose=${() => setCur(0)} />`}
     </div>`;
   }
 
-  /** 新建标注任务：CS / GE / NAR 可以一次勾几个，各填生成条数（几通 / 几版自动配置），建好排队依次跑；IMG 直接标注；SEN 待接入 */
+  /** 新建标注任务：CS / GE / NAR 可以一次勾几个，各填生成条数（几通 / 几版自动配置），建好排队依次跑；IMG 直接标注；SEN 读评论表标注并写回 */
   function LtCreate({ ds, meta, cities, onClose, onDone }) {
     const gen = LT_GEN.includes(ds);
     const saved = (meta && meta.params) || {};
@@ -1633,6 +1651,8 @@
     });
     const [fill, setFill] = useState(() => ({ ...LT_FILL_DEF, ...(saved[`${ds}:fill`] || {}) }));
     const [im, setIm] = useState(() => ({ ...LB_DEF, ...(saved['img:label'] || {}) }));
+    const [sn, setSn] = useState(() => ({ ...SEN_DEF, ...(saved['sen:label'] || {}) }));
+    const setS = (f) => (v) => setSn((o) => ({ ...o, [f]: v }));
     const [name, setName] = useState('');
     const [pv, setPv] = useState({});
     const [busy, setBusy] = useState(false);
@@ -1642,7 +1662,7 @@
     const setI = (f) => (v) => setIm((o) => ({ ...o, [f]: v }));
     const picked = LT_GEN.filter((k) => rows[k].on);
     const genParams = (k) => ({ ...com, grade: com.grade.join(','), count: rows[k].count, ...(k === 'cs' ? { mode: rows.cs.mode, topics: rows.cs.topics.join(',') } : { kb: rows[k].kb.join(',') }) });
-    const tasks = () => (ds === 'img' ? [{ ds: 'img', action: 'label', params: im, name }]
+    const tasks = () => (ds === 'img' ? [{ ds: 'img', action: 'label', params: im, name }] : ds === 'sen' ? [{ ds: 'sen', action: 'label', params: sn, name }]
       : tab === 'fill' ? [{ ds, action: 'fill', params: fill, name }]
         : picked.map((k) => ({ ds: k, action: 'generate', params: genParams(k), name: picked.length === 1 ? name : '' })));
     const preview = async () => {
@@ -1675,18 +1695,44 @@
         : html`<${Select} value=${rows[k].kb} onChange=${setRow(k, 'kb')} multiple maxTagCount=${2} placeholder="全部知识来源" style=${{ flex: 1, minWidth: 160 }} optionList=${GD_KB} showClear disabled=${!rows[k].on} />`}
       ${pv[k] && units(k, pv[k])}
     </div>`;
-    const ipv = pv.img;
+    const ipv = pv.img, spv = pv.sen;
     return html`<${Modal} title=${`新建标注任务 · ${gen ? (tab === 'fill' ? LT_NAME[ds] : '生成训练数据 + 思维链') : LT_NAME[ds]}`} visible=${true} onCancel=${onClose} width=${820}
-      footer=${ds === 'sen' ? html`<${Button} onClick=${onClose}>关闭<//>` : html`<div style=${{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      footer=${html`<div style=${{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <${Button} onClick=${preview} loading=${busy} icon=${html`<${Ic.IconSearch} />`} disabled=${tab === 'fill' && gen}>预估（不调模型）<//>
         <span style=${{ flex: 1 }}></span>
         <${Button} onClick=${() => submit(false)} disabled=${busy}>只创建<//>
         <${Button} theme="solid" onClick=${() => submit(true)} loading=${busy} icon=${html`<${Ic.IconPlay} />`}>创建并开始<//></div>`}>
-      ${ds === 'sen' ? html`<${Banner} type="info" closeIcon=${null} description=${(meta && meta.datasets.sen.reason) || 'SEN 待接入'} />` : html`<div className="form">
-        ${meta && !meta.has_key && html`<${Banner} type="warning" closeIcon=${null} style=${{ marginBottom: 8 }} description="还没有 AI 的 API Key：先到「设置 → AI 判断」填写，否则任务会失败" />`}
+      <div className="form">
+        ${meta && !meta.has_key && html`<${Banner} type="warning" closeIcon=${null} description="还没有 AI 的 API Key：先到「设置 → AI 判断」填写，否则任务会失败" style=${{ gridColumn: '1 / -1', marginBottom: 0 }} />`}
         ${gen && html`<${Field} label="任务类型"><${RadioGroup} type="button" value=${tab} onChange=${(e) => setTab(e.target.value)}>
           <${Radio} value="generate">生成 + 思维链<//><${Radio} value="fill">给已有数据补写 / 复查思维链<//><//><//>`}
-        ${gen && tab === 'generate' ? html`
+        ${ds === 'sen' ? html`
+          <${Field} label="评论表"><span className="num sm">${(meta && meta.sen_table) || ''}</span>
+            <span className="muted sm">直接读表；标注结果写回同一行的 AI 结果列（情感、维度、实体、关键词、归集关键字、归因、label_review_flag）</span><//>
+          <${Field} label="范围">
+            <${Select} value=${sn.scope} onChange=${setS('scope')} style=${{ width: 230 }} optionList=${Object.entries(SEN_SCOPE).map(([value, label]) => ({ value, label }))} />
+            <span className="muted sm">人工复核过的（flag 1 / 2 / 3 / 5）不选、不改</span>
+          <//>
+          <${Field} label="筛选">
+            <${Input} value=${sn.scenic} onChange=${setS('scenic')} placeholder="景区 ID 或名称（空 = 全部）" style=${{ width: 200 }} showClear />
+            <${Select} value=${sn.channel} onChange=${setS('channel')} placeholder="全部渠道" style=${{ width: 140 }} showClear filter allowCreate
+              optionList=${SEN_CHANNELS.map((x) => ({ value: x, label: x }))} />
+            <${DatePicker} type="dateRange" density="compact" style=${{ width: 250 }} placeholder=${['发布日期起', '止']}
+              value=${sn.date_from && sn.date_to ? [parseYmd(sn.date_from.replace(/-/g, '')), parseYmd(sn.date_to.replace(/-/g, ''))] : undefined}
+              onChange=${(d) => setSn((o) => ({ ...o, date_from: d && d[0] ? senDay(d[0]) : '', date_to: d && d[1] ? senDay(d[1]) : '' }))} />
+          <//>
+          <${Field} label="数量">
+            <span className="lbl">本次最多</span><${InputNumber} hideButtons value=${sn.limit} onChange=${setS('limit')} min=${0} style=${{ width: 100 }} suffix="条" />
+            <span className="lbl">并发</span><${InputNumber} hideButtons value=${sn.workers} onChange=${setS('workers')} min=${1} max=${32} style=${{ width: 70 }} />
+            <span className="lbl">质检没过重写</span><${InputNumber} hideButtons value=${sn.retry} onChange=${setS('retry')} min=${0} max=${3} style=${{ width: 70 }} suffix="次" />
+            <span className="muted sm">0 = 全部</span>
+          <//>
+          <${Field} label="调用模型"><${Input} value=${sn.ai_model} onChange=${setS('ai_model')} placeholder=${meta ? `评论带图时要看图；空 = ${meta.vision_model || ''}` : ''} style=${{ flex: 1 }} showClear /><//>
+          <div className="muted sm" style=${{ lineHeight: 1.8, gridColumn: '1 / -1' }}>每条评论：看图（前 4 张）+ 文字 → 实体（实体标签表）、评价点（评价维度表 一 / 二 / 三级 + 极性 + 关键词 + 归因）、整体情感，
+            写多模态思维链（感知 + 五步推理），程序校验，没过带着问题重写；通过写回 flag 4，需复核写回 flag 6，调用失败的不写回（下次再跑）。</div>
+          ${spv && (spv.error ? html`<${Banner} type="danger" closeIcon=${null} description=${spv.error} style=${{ gridColumn: '1 / -1' }} />`
+            : html`<div className="cs-pv" style=${{ gridColumn: '1 / -1' }}><div className="hd2">预估：符合条件 <b>${fmt(spv.available)}</b> 条，本次标 <b>${fmt(spv.planned)}</b> 条</div></div>`)}`
+        : gen && tab === 'generate' ? html`
           <${Field} label="数据集 / 条数"><div style=${{ flex: 1 }}>${LT_GEN.map(genRow)}
             <div className="muted sm" style=${{ marginTop: 4 }}>只填生成条数：取几通 / 每份资料几版按可用资料量和已生成量自动配置，到条数就停。每条生成后接着写思维链，失败的最后补写。勾几个就建几个任务，排队依次跑。</div></div><//>
           <${Field} label="景区范围">
@@ -1732,7 +1778,7 @@
           ${ipv && (ipv.error ? html`<${Banner} type="danger" closeIcon=${null} description=${ipv.error} />` : html`<div className="cs-pv"><div className="hd2">预估：<b>${fmt(ipv.images)}</b> 张图（${fmt(ipv.pois)} 个 POI、${fmt(ipv.scenics)} 个景区），
             计划 <b>${fmt(ipv.planned)}</b> 条，已标 <b>${fmt(ipv.done)}</b>，还剩 <b>${fmt(ipv.left)}</b>；本次 <b>${fmt(im.limit ? Math.min(im.limit, ipv.left) : ipv.left)}</b> 条</div></div>`)}`}
         ${(!gen || tab === 'fill' || picked.length <= 1) && html`<${Field} label="任务名称"><${Input} value=${name} onChange=${setName} placeholder="空 = 自动起名（数据集 · 条数 · 时间）" style=${{ flex: 1 }} /><//>`}
-      </div>`}
+      </div>
     <//>`;
   }
 
@@ -1746,8 +1792,9 @@
       setN(null);
       if (!runs) api(`/api/lt/clear/count?${qs({ ds, scope, methods: ds === 'cs' ? methods.join(',') : '' })}`).then((r) => setN(r.count)).catch((e) => setN(e.message));
     }, [ds, scope, methods.join(',')]); // eslint-disable-line
-    const what = runs ? '运行记录' : { review: ds === 'img' ? '需复核的标注' : '需复核的（样本或思维链需复核）', legacy: '需按 T1 边界重标的标注', all: '全部标注结果' }[scope];
+    const what = runs ? '运行记录' : { review: ds === 'img' ? '需复核的标注' : ds === 'sen' ? 'AI 需复核的（flag 6）' : '需复核的（样本或思维链需复核）', legacy: '需按 T1 边界重标的标注', all: ds === 'sen' ? '全部 AI 标注（flag 4、6）' : '全部标注结果' }[scope];
     const desc = runs ? '删掉这个数据集所有不在跑、不在排队的任务记录（参数、进度、日志、处理明细）。标注结果不动。'
+      : ds === 'sen' ? '评论表里这些行的 AI 结果列（情感、维度、实体、关键词、归集关键字、归因）置空，label_review_flag 回 0，思维链表里对应的删掉；评论本身不动，人工复核过的（flag 1 / 2 / 3 / 5）不动。'
       : ds === 'img' ? '从四张表里删掉这些标注；下次跑标注任务会按引导标注重新标这些图。'
         : '删掉生成的样本和它们的思维链，并清断点水印；清掉的下次跑任务会重新生成、重新写思维链。';
     const ok = async () => {
@@ -1768,7 +1815,65 @@
     <//>`;
   }
 
-  /** CS / GE / NAR 的标注结果：思维链表（标准 JSON：感知 + 五步推理 + 结果 + 质检） */
+  /** SEN 标注结果：整体情感 + 实体 + 评价点（维度 / 极性 / 关键词 / 归因） */
+  function SenOutput({ out }) {
+    const o = out || {};
+    if (o.discard && o.discard !== '正常标注') return html`<div className="sm"><${Tag} color="grey">剔除 · ${o.discard}<//> <span className="muted">不出实体和评价点，写回情感标签「无效」</span></div>`;
+    return html`<div className="sm">
+      <div style=${{ marginBottom: 6 }}>整体情感 <${Tag} size="small" color=${SEN_POL[o.sentiment] || 'grey'}>${o.sentiment || '—'}<//></div>
+      <div style=${{ marginBottom: 6 }}>实体 ${(o.entities || []).map((e, i) => html`<${Tag} key=${i} size="small" color="blue" style=${{ marginRight: 4 }}>${e.type}${e.subtype ? ' / ' + e.subtype : ''} · ${e.value}<//>`)}</div>
+      <table className="kvt"><thead><tr><th>维度</th><th>极性</th><th>对象</th><th>关键词 → 归集</th><th>核心观点 / 归因</th><th>图证</th></tr></thead><tbody>
+        ${(o.feedbacks || []).map((f, i) => html`<tr key=${i}><td>${f.dim1} / ${f.dim2}${f.dim3 ? ' / ' + f.dim3 : ''}</td>
+          <td><${Tag} size="small" color=${SEN_POL[f.polarity] || 'grey'}>${f.polarity}<//></td><td>${f.entity || '—'}</td>
+          <td><b>${f.keyword}</b> → ${f.keyword_norm}</td><td>${f.opinion}<div className="muted">${f.reason}</div></td><td>${f.image_support}</td></tr>`)}
+      </tbody></table></div>`;
+  }
+
+  /** SEN 评论原文（不含评论用户信息）和写回评论表的值 */
+  function SenRaw({ std, wb, table }) {
+    const raw = (std && std.raw) || {}, hidden = new Set((std && std.raw_hidden) || []);
+    const ex = raw.extra_content || {};
+    const th = raw.thread || {};
+    return html`<div className="sm" style=${{ lineHeight: 1.8 }}>
+      <div className="muted">${raw.scenic_name} · ${raw.channel} · ${raw.comment_level} · 发布 ${raw.publish_time || '—'}${raw.location ? ' · ' + raw.location : ''} · <span className="num">${raw.comment_uk}</span></div>
+      ${(th.root || th.parent) && html`<div className="lb-text"><span className="muted sm">上级评论（只作背景）</span><div>${(th.parent || th.root).content}</div></div>`}
+      <div className="lb-text"><span className="muted sm">评论正文</span><div>${raw.content || html`<span className="muted">（空）</span>`}</div></div>
+      ${(raw.image_list || []).length ? html`<div style=${{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' }}>${raw.image_list.map((u, i) => html`<a key=${i} href=${u} target="_blank" rel="noreferrer"><img className="lb-thumb" src=${u} referrerpolicy="no-referrer" loading="lazy" alt="" /></a>`)}</div>` : ''}
+      ${Object.keys(ex).length ? html`<div className="muted">渠道附加：${Object.entries(ex).map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}</div>` : ''}
+      <div className="muted">不给模型看：${[...hidden].join('、')}（评论用户 ID / 昵称不存）</div>
+      ${wb && html`<h4>写回 ${table || '评论表'}</h4><div className="kv sm" style=${{ gridTemplateColumns: '200px minmax(0, 1fr)' }}>${Object.entries(wb).map(([k, v]) => html`<span key=${'k' + k} className="num">${k}</span><div key=${'v' + k} className="num" style=${{ wordBreak: 'break-all' }}>${v == null ? 'NULL' : String(v)}</div>`)}</div>`}
+    </div>`;
+  }
+
+  /** SEN 任务处理记录的一条：标准 JSON（感知 + 推理 + 结果）和写回值 */
+  function SenItemSheet({ url, n, onClose }) {
+    const [d, setD] = useState(null);
+    useEffect(() => { setD(null); if (n) api(`${url}/${n}`).then(setD).catch((e) => setD({ error: e.message })); }, [url, n]);
+    const std = d && d.std, q = (std && std.quality) || {};
+    const steps = (std && std.reasoning && std.reasoning.steps) || [];
+    return html`<${SideSheet} visible=${!!n} onCancel=${onClose} closeOnEsc width=${1000} title=${`SEN 评价情感 · 第 ${n} 条`}>
+      ${!d ? html`<${Spin} />` : !std ? html`<${Banner} type="danger" closeIcon=${null} description=${d.error || '没有结果'} />` : html`<div>
+        <div className="lb-res"><span className="muted sm">质检</span> <${Tag} size="small" color=${q.needs_review ? 'amber' : 'green'}>${q.needs_review ? '需复核' : '通过'}<//>
+          <span className="muted sm">${d.attempts ? `调用 ${d.attempts} 次 · ` : ''}${d.elapsed != null ? d.elapsed + 's' : ''}</span></div>
+        ${(q.flags || []).length ? html`<div className="lb-flags">${q.flags.map((x, i) => html`<div key=${i}>· ${x}</div>`)}</div>` : ''}
+        <${Tabs} type="line" size="small" defaultActiveKey="cot">
+          <${TabPane} tab="思维链" itemKey="cot">
+            <h4>① 感知 <span className="muted sm">${(std.perception || []).length} 条</span></h4>
+            ${(std.perception || []).length ? html`<div className="lb-feats">${std.perception.map((x) => html`<div key=${x.id}><b className="num muted">${x.id}</b><${Tag} size="small" color="blue">${x.aspect}<//><span>${x.desc}</span></div>`)}</div>`
+              : html`<div className="muted sm">没有配图，感知层为空</div>`}
+            <h4>② 推理</h4>
+            <ol className="lb-steps">${steps.map((x) => html`<li key=${x.no}><b>${x.stage}${x.title ? ' · ' + x.title : ''}</b><span>${x.content}</span></li>`)}</ol>
+            <div className="lb-text"><span className="muted sm">小结</span><div>${(std.reasoning || {}).summary || '—'}</div></div>
+            <h4>③ 标注结果</h4><${SenOutput} out=${std.output} />
+          <//>
+          <${TabPane} tab="评论与写回" itemKey="rec"><${SenRaw} std=${std} wb=${d.writeback} table=${d.table} /><//>
+          <${TabPane} tab="标准 JSON" itemKey="json"><pre className="log lb-pre">${JSON.stringify(std, null, 2)}</pre><//>
+        <//>
+      </div>`}
+    <//>`;
+  }
+
+  /** CS / GE / NAR / SEN 的标注结果：思维链表（标准 JSON：感知 + 五步推理 + 结果 + 质检） */
   function CotSheet({ ds, row, pos, onClose, onPrev, onNext }) {
     const [d, setD] = useState(null);
     useEffect(() => { setD(null); if (row) api(`/api/lt/result?${qs({ ds, id: row.record_id })}`).then(setD).catch((e) => setD({ error: e.message })); }, [ds, row && row.record_id]);
@@ -1791,7 +1896,7 @@
         <${Button} icon=${html`<${Ic.IconChevronDown} />`} onClick=${onNext} disabled=${!pos || (pos.i >= pos.n - 1 && !pos.more)}>下一条<//>
         <span className="muted sm">${pos ? `第 ${fmt(pos.i + 1)} / ${fmt(pos.total)} 条 · ↑↓ 翻页` : ''}</span>
         <span className="grow"></span>
-        <${Button} onClick=${() => go('td', { ds: LT_TD[ds], sid: row.record_id })}>在数据查看里打开样本<//>
+        ${ds !== 'sen' && html`<${Button} onClick=${() => go('td', { ds: LT_TD[ds], sid: row.record_id })}>在数据查看里打开样本<//>`}
       </div>`}>
       ${!d ? html`<${Spin} />` : d.error ? html`<${Banner} type="danger" closeIcon=${null} description=${d.error} />` : html`<div>
         <div className="lb-res"><span className="muted sm">质检</span> <${Tag} size="small" color=${q.needs_review ? 'amber' : 'green'}>${q.needs_review ? '需复核' : '通过'}<//>
@@ -1805,9 +1910,10 @@
             <h4>② 推理 <span className="muted sm">观察 → 提取 → 对照 → 排除 → 结论</span></h4>
             <ol className="lb-steps">${steps.map((x) => html`<li key=${x.no}><b>${x.stage}${x.title ? ' · ' + x.title : ''}</b><span>${x.content}</span></li>`)}</ol>
             <div className="lb-text"><span className="muted sm">小结</span><div>${(std.reasoning || {}).summary || '—'}</div></div>
-            <h4>③ 标注结果</h4><pre className="log lb-pre">${JSON.stringify(std.output, null, 2)}</pre>
+            <h4>③ 标注结果</h4>${ds === 'sen' ? html`<${SenOutput} out=${std.output} />` : html`<pre className="log lb-pre">${JSON.stringify(std.output, null, 2)}</pre>`}
           <//>
-          <${TabPane} tab="生成样本" itemKey="rec">${d.record ? html`<${RecordView} rec=${d.record} />` : html`<div className="muted" style=${{ padding: 12 }}>样本表里没有这条（可能已被清理）</div>`}<//>
+          ${ds === 'sen' ? html`<${TabPane} tab="评论与写回" itemKey="rec"><${SenRaw} std=${std} wb=${d.writeback} table=${d.table} /><//>`
+            : html`<${TabPane} tab="生成样本" itemKey="rec">${d.record ? html`<${RecordView} rec=${d.record} />` : html`<div className="muted" style=${{ padding: 12 }}>样本表里没有这条（可能已被清理）</div>`}<//>`}
           <${TabPane} tab="标准 JSON" itemKey="json"><pre className="log lb-pre">${JSON.stringify(std, null, 2)}</pre><//>
           <${TabPane} tab="微调样本" itemKey="sft">${d.sft ? html`<pre className="log lb-pre">${JSON.stringify(JSON.parse(d.sft), null, 2)}</pre>`
             : html`<div className="muted" style=${{ padding: 12 }}>需复核的不出微调样本</div>`}<//>
@@ -1840,7 +1946,8 @@
     ];
     const s = sum || {};
     return html`<${Card} title=${`${LT_NAME[ds]} · 标注结果`} className="fill" bodyClass="flush"
-        sub=${s.error ? s.error : s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 生成样本 ${fmt(s.samples)} 条（需复核 ${fmt(s.samples_review)}）${s.no_cot ? ` · 没有思维链 ${fmt(s.no_cot)} 条，可建「补写」任务` : ''}` : ''}
+        sub=${s.error ? s.error : ds === 'sen' && s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 评论表：${Object.entries(s.flags || {}).map(([k, v]) => `${k} ${fmt(v)}`).join('，')}`
+          : s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 生成样本 ${fmt(s.samples)} 条（需复核 ${fmt(s.samples_review)}）${s.no_cot ? ` · 没有思维链 ${fmt(s.no_cot)} 条，可建「补写」任务` : ''}` : ''}
         extra=${html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
           <${Dropdown} trigger="click" position="bottomRight" render=${html`<${Dropdown.Menu}>
@@ -1854,7 +1961,7 @@
         <${Select} value=${f.review} onChange=${(v) => setQ({ review: v || '' })} style=${{ width: 120 }}
           optionList=${[{ value: '', label: '全部质检' }, { value: 'ok', label: '质检通过' }, { value: 'review', label: '需复核' }]} />
         <${Input} value=${kw} onChange=${setKw} onEnterPress=${() => setQ({ q: kw.trim() })} onClear=${() => setQ({ q: '' })} showClear
-          placeholder="记录 ID，回车" prefix=${html`<${Ic.IconSearch} />`} style=${{ width: 220 }} />
+          placeholder=${ds === 'sen' ? 'comment_uk，回车' : '记录 ID，回车'} prefix=${html`<${Ic.IconSearch} />`} style=${{ width: 220 }} />
         <${Input} value=${rid} onChange=${setRid} onEnterPress=${() => setQ({ run_id: rid.trim() })} onClear=${() => setQ({ run_id: '' })} showClear
           placeholder="任务批次 run_id，回车" style=${{ width: 210 }} />
         ${filtered && html`<a className="sm" onClick=${() => go('label', { ds, view: 'results' })}>清空筛选</a>`}
@@ -1947,10 +2054,11 @@
     const info = meta && meta.datasets[ds];
     const ready = !info || info.ready;
     const clearItems = ds === 'img' ? [['review', '清理需复核的标注'], ['legacy', '清理需按 T1 边界重标的'], ['all', '清理全部标注结果']]
+      : ds === 'sen' ? [['review', '清理 AI 需复核的（flag 6）'], ['all', '清理全部 AI 标注（flag 4、6）']]
       : [['review', '清理需复核的（样本或思维链）'], ['all', '清理全部标注结果']];
     return html`<div className="page">
       <${Card} title="AI 标注" style=${{ flex: 'none' }}
-        help="按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 等原始语料表接入后直接写思维链。任务记录、进度、日志存 MySQL，服务重启后还在。"
+        help="按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 直接读客户评论表，看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列（人工复核过的不动）。任务记录、进度、日志存 MySQL，服务重启后还在。"
         sub=${info ? info.flow : ''}
         extra=${html`<span className="toolbar">
           <${RadioGroup} type="button" value=${tid ? '' : view} onChange=${(e) => go('label', { ds, view: e.target.value === 'results' ? 'results' : '' })}>
@@ -1971,7 +2079,7 @@
         </div>
       <//>
       ${!ready ? html`<${Card} title=${LT_NAME[ds]} className="fill"><${Banner} type="info" closeIcon=${null} description=${info.reason} />
-          <div className="muted sm" style=${{ marginTop: 10, lineHeight: 1.8 }}>接入后流程：新建标注任务 → 读原始评价语料 → 按 SEN 规则写多模态思维链（感知 + 五步推理 + 反馈列表）→ 程序校验（含核心观点照抄率）→ 存思维链表，可导出标准 JSON / 微调样本。</div><//>`
+<//>`
         : tid ? html`<${LtTaskDetail} id=${tid} onBack=${() => go('label', { ds })} />`
           : view === 'results' ? (ds === 'img' ? html`<${ImgResults} query=${query} cities=${cities} meta=${meta} tick=${tick} />` : html`<${CotResults} ds=${ds} meta=${meta} query=${query} tick=${tick} />`)
             : html`<${LtTaskList} ds=${ds} tick=${tick} onOpen=${(id) => go('label', { ds, task: id })} />`}

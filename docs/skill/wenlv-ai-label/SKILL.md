@@ -13,7 +13,7 @@ description: 文旅七个数据集（IMG 景点图像识别、CS 智能客服对
 |---|---|
 | 第一次用、讲结构 | `references/standard.md`（外层结构、感知、证据、MM1~MM7、导出） |
 | 标某个数据集 | `references/<代码>.md`：IMG / CS / GE / SEN / NAR / REC / PRI（raw 字段、五步写什么、output、规则条款、常见退回） |
-| 查码表、output 模板 | `references/codebook.md`（CS 意图分类表、SEN 实体码表、五步含义、各数据集 output 空白模板；自动生成） |
+| 查码表、output 模板 | `references/codebook.md`（CS 意图分类表、SEN 实体标签表与评价维度表、五步含义、各数据集 output 空白模板；自动生成） |
 | REC 的协议原文 | `references/rec_protocol.md`（《文旅 CoT 数据标注协议 v1.2，修订 1.2.1》） |
 | 哪些口径已按客户文档适配、哪些待客户确认 | `references/client_pending.md`（客户《标注规则 T1-T4》《AI 模型标注用例 v2.0》对照：已适配项 + 16 条待确认） |
 | 看完整样例 | `examples/<代码>.json`（15 条，七个数据集都有）、`examples/<代码>.think.jsonl`（渲染好的微调样本） |
@@ -35,7 +35,7 @@ description: 文旅七个数据集（IMG 景点图像识别、CS 智能客服对
 
 ## 标一条数据的流程
 
-1. **认数据集**：看原始记录的主键——`record_id`+`image_url` 是 IMG，`session_id` 是 CS，`eval_task_id` 是 GE，`review_id` 是 SEN，`request_id`+`visitor_profile` 是 NAR，`request_id`+`available_products` 是 REC，`pricing_task_id` 是 PRI。
+1. **认数据集**：看原始记录的主键——`record_id`+`image_url` 是 IMG，`session_id` 是 CS，`eval_task_id` 是 GE，`comment_uk`+`channel`+`content` 是 SEN（客户评论表一行），`request_id`+`visitor_profile` 是 NAR，`request_id`+`available_products` 是 REC，`pricing_task_id` 是 PRI。
 2. **生成骨架**：`new_sample.py`。raw 不改名、不压平、不补值；缺的字段保留为 null，写进 `meta.notes`（REC 写 `meta.data_flags`）。
 3. **写感知**（有媒体的 IMG / CS / GE / SEN）：每个媒体至少 1 条，编号 p1、p2…；图片写 bbox（0~1000），转写 / 语音 / 卡片写 `quote` 后跑 `fill_char.py`。只写看到 / 听到的：不认名字、不下结论、不写「显然」；看不清写 `clarity: 模糊`；图片失效也写一条「画面质量」。
 4. **写五步推理**：`stage` 固定为 观察、提取、对照、排除、结论；`title` 写本数据集这一步做什么（见 codebook）。每步 `content` 点名具体对象和数值；第 2~4 步必须有证据；有媒体时第 1、2 步必须引用感知；每条感知至少被引用一次。证据写法：
