@@ -182,7 +182,7 @@ llm-data-workbench/
 ├── tests/                  规则测试、结构测试（不连库、不调模型）
 ├── sql/                    建表语句、导出 SQL
 ├── docs/                   功能手册、数据表与导出 SQL、数据规则、样例（docs/样例）
-└── data/                   数据（不进仓库，见 data/README.md）
+└── data/                   数据（参考资料、客户景区表、交付数据，随仓库提交，见 data/README.md）
 ```
 
 **分层规则**：上层可以调用下层，下层不能 import 上层（config ← core ← repositories ← services ← api ← cli）。
@@ -205,5 +205,5 @@ python -m pytest -q tests
 ## 安全
 
 - 仓库是公开的：`config.yaml` 里不要写密码和 Key，用 `config.local.yaml`（已在 `.gitignore`）或环境变量。
-- `data/`、`out/`、`logs/`、浏览器目录都不进仓库。
+- `out/`、`logs/`、浏览器目录不进仓库；`data/` 的数据是公开渠道获取的，随仓库提交。
 - 设置页里填的 API Key 以明文存在数据库表 `hq_app_settings`，数据库账号权限请自己把控。

@@ -1,10 +1,10 @@
-# data/：参考资料与交付数据（不进仓库）
+# data/：参考资料与交付数据（随仓库提交）
 
-本仓库是公开的，**数据一律不提交**（`.gitignore` 只放行这个说明文件）。目录位置在 `config.yaml` 的 `paths` 段可改：
+这里的数据都是公开渠道获取的，**随仓库提交**：克隆下来就能用，不用再从 `hq_data` 拷。目录位置在 `config.yaml` 的 `paths` 段可改：
 `paths.data_dir`（默认 `data/`）放参考资料，`paths.delivery_dir`（默认 `data/delivery/`）放客户交付数据。
 
-从原仓库 `hq_data` 拷过来即可：`tools/ctrip_poi_review/data/*` → `data/`，`tools/q_data/*` → `data/delivery/`。
-拷好后 `python run.py ensure-tables` 一次把缺的表建好、数据写进去（参考资料、客户景区表、携程主档、交付数据），或者在工作台「数据地图」点「补齐缺的表」。
+来源是原仓库 `hq_data`：`tools/ctrip_poi_review/data/*` → `data/`，`tools/q_data/*` → `data/delivery/`（压缩包原样放，不用解压）。
+新环境 `python run.py ensure-tables` 一次把缺的表建好、数据写进去（参考资料、客户景区表、携程主档、交付数据），或者在工作台「数据地图」点「补齐缺的表」。
 
 ```
 data/
