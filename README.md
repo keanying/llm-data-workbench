@@ -204,6 +204,6 @@ python -m pytest -q tests
 
 ## 安全
 
-- 仓库是公开的：`config.yaml` 里不要写密码和 Key，用 `config.local.yaml`（已在 `.gitignore`）或环境变量。
+- 仓库已设为私有，但 `config.yaml` 里仍不要写密码和 Key，用 `config.local.yaml`（已在 `.gitignore`）或环境变量。
 - `out/`、`logs/`、浏览器目录不进仓库；`data/` 的数据是公开渠道获取的，随仓库提交。
 - 设置页里填的 API Key 以明文存在数据库表 `hq_app_settings`，数据库账号权限请自己把控。
