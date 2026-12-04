@@ -98,12 +98,13 @@ def test_check_flags_rule_violations():
     assert any("没有点名排除" in f for f in flags)
 
 
-def test_guided_prompt_names_the_source_and_drops_unsure():
+def test_guided_prompt_names_the_source_and_keeps_t1_boundaries():
+    """v4：告诉模型来源，看得出就选它；T1 边界（遮挡 >60%、同框面积相近、串图）照规则标无法判断 / 错配，不硬给答案。"""
     cands = ai_label.make_candidates(IMG, POOL, 7, 1)
     src = next(c for c in cands if c["role"] == "来源")
     p = ai_label.build_prompt(cands)
-    assert f"这张图来自 {src['no']}（{src['scenic_name']}）" in p and f'"result":"{src["no"]}"' in p
-    assert "无法判断" not in p and "错配" not in p
+    assert f"这张图来自 {src['no']}（{src['scenic_name']}）" in p and f'"result":"{src["no"]}|无法判断|错配|无效"' in p
+    assert "遮挡 >60%" in p and "面积差 <20%" in p and "信息不足" in p and "3%~8%" in p and ai_label.PROMPT_VERSION == "img_label_v4"
 
 
 def test_check_requires_the_source_candidate():
@@ -111,11 +112,25 @@ def test_check_requires_the_source_candidate():
     src = src_no(cands)
     wrong = next(c["no"] for c in cands if c["role"] == "干扰项")
     _, flags = ai_label.check(good(cands, wrong), cands)
-    assert any(f.startswith(f"result 必须是 {src}") for f in flags)
+    assert any(f.startswith(f"选中的只能是 {src}") for f in flags)
     js = good(cands)
     js.update(result="无法判断", candidates=[{"no": c["no"], "decision": "无法区分", "reason": "只拍到局部，无法与该候选对比"} for c in cands])
+    js["reasoning"] = js["reasoning"][:60] + "只拍到檐角，信息不足，标无法判断。" + "缺少整体轮廓与层数。" * 2
+    _, flags = ai_label.check(js, cands)  # 边界写「无」却答无法判断：边界和结果对不上
+    assert any("boundary「无」" in f for f in flags)
+    js["boundary"] = "局部特写或遮挡"
+    norm, flags = ai_label.check(js, cands)
+    assert flags == [] and norm["result_type"] == "unsure", flags
+    js = good(cands)
+    js["boundary"] = "局部特写或遮挡"  # 遮挡 >60% 还硬选来源：T1 错误示例「硬给答案」
     _, flags = ai_label.check(js, cands)
-    assert any(f.startswith(f"result 必须是 {src}") for f in flags)
+    assert any("边界与丢弃" in f for f in flags)
+    js = good(cands)
+    js.update(result="错配", boundary="主体与候选不符", candidates=[{"no": c["no"], "decision": "不符", "reason": "图中是一盘菜，不是景区"} for c in cands])
+    norm, flags = ai_label.check(js, cands)
+    assert norm["result_type"] == "mismatch" and flags == [], flags
+    rows = ai_label.build_rows(IMG, 1, cands, norm=norm, flags=flags, model="m")
+    assert rows["task"]["label_result"] == "错配" and rows["task"]["is_consistent"] is None
 
 
 def test_check_flags_answer_leak():

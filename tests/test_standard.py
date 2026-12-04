@@ -148,13 +148,98 @@ def test_settled_task_conventions():
     assert any("不属于大类" in s for s in broken("senl_772157863_v1", lambda y: y["output"]["feedbacks"][0].update(level2="门票")))
     assert any(s.startswith("MM7") and "无图" in s for s in broken("senl_684170023_v1", lambda y: y["output"]["feedbacks"][2].update(image_support="无图")))
     assert any(s.startswith("MM7") for s in broken("senl_772157863_v1", lambda y: y["output"]["feedbacks"][0].update(image_support="佐证")))
-    assert any("GE 评分应为 2" in s for s in broken("gel_ge_20260630_00373484_v1", lambda y: y["output"].update(score=3)))
-    assert any("GE 评分应为 3" in s for s in broken("gel_ge_20260630_00373484_v1",
-                                                 lambda y: y["output"]["fact_accuracy"]["errors"][0].update(severity="中")))
+    assert any("GE 评分应为 3" in s for s in broken("gel_ge_20260630_00373484_v1", lambda y: y["output"].update(score=2)))
+    assert any("GE 评分应为 2" in s for s in broken("gel_ge_20260630_00373484_v1",
+                                                 lambda y: y["output"]["fact_accuracy"]["errors"][0].update(severity="高")))
     assert broken("imgl_PFTSCE01001756_2565650886173364356_v1", lambda y: y["perception"][0]["region"].update(bbox=[110.5, 50, 945, 640]))
     assert broken("csl_cs_20260815_000231_v1", lambda y: y["output"]["intents"][0]["slots"].update(need_type="能不能进"))
     assert standard.ge_expected_score({"fact_accuracy": {"value": "正确", "errors": []}, "logic": {"value": "连贯"},
                                        "compliance": {"value": "违规"}}) == 1
+
+
+def ge_out(sevs, logic="连贯", comp="合规", fact=None):
+    return {"fact_accuracy": {"value": fact or ("错误" if sevs else "正确"), "errors": [{"severity": s} for s in sevs]},
+            "logic": {"value": logic}, "compliance": {"value": comp}}
+
+
+def test_ge_score_follows_t3():
+    """T3 评分：5 无瑕疵 / 4 仅措辞 / 3 一处轻微错 / 2 多处事实错或一处严重错 / 1 系统崩塌或违规；多维取最低；无法判断不打分。"""
+    f = standard.ge_expected_score
+    assert f(ge_out([])) == 5 and f(ge_out(["低"])) == 4 and f(ge_out(["中"])) == 3 and f(ge_out([], logic="不连贯")) == 3
+    assert f(ge_out(["高"])) == 2 and f(ge_out(["中", "中"])) == 2
+    assert f(ge_out(["高", "中", "中"])) == 2  # 客户样例：朝代 + 结构 + 高度三处硬错 → 2 分
+    assert f(ge_out(["中"] * 4)) == 1 and f(ge_out(["低"], comp="违规")) == 1
+    assert f(ge_out(["中"], fact="无法判断")) is None and f(ge_out([], logic="无法判断")) is None
+    y = copy.deepcopy(BY_ID["gel_ge_20260630_00373484_v1"])
+    y["output"]["logic"]["value"] = "无法判断"
+    assert any("score 应为 null" in s for s in standard.validate(y))
+    y = copy.deepcopy(BY_ID["gel_ge_20260630_00373484_v1"])
+    y["output"]["fact_accuracy"]["errors"][0]["correct"] = "知识库未收录该细节，不能当作事实讲"
+    assert any("not_judged" in s for s in standard.validate(y))
+    y = copy.deepcopy(BY_ID["gel_ge_20260630_00373484_v1"])
+    y["output"]["comment"] = "面积讲错了。"
+    assert any("三段" in s for s in standard.validate(y))
+
+
+def test_cs_answer_without_basis_is_null():
+    """T2 回复规则：没有依据就置空。只说「以公告为准」的回复要为 null，有实质内容的保留。"""
+    clean = standard.cs_answer_clean
+    assert clean("殿内是否开放参观请以景区当天公告和现场指引为准。") is None and clean("暂时无法确认，请咨询现场工作人员") is None
+    assert clean("景区有停车场，共200个车位。") and clean("成人票120元；儿童优惠以官方公告为准") and clean(None) is None
+    y = copy.deepcopy(BY_ID["csl_cs_20260815_000231_v1"])
+    assert y["output"]["intents"][0]["answer"] is None and standard.validate(y) == []
+    y["output"]["intents"][0]["answer"] = "请以景区当天公告为准"
+    assert any("置空为 null" in s for s in standard.validate(y))
+
+
+def test_img_boundary_and_result():
+    """T1 边界：遮挡 >60% 只能无法判断并写明信息不足；串图 = 错配。"""
+    y = copy.deepcopy(BY_ID["imgl_PFTSCE01001756_5360155062386798170_v1"])
+    assert y["output"]["result_type"] == "unsure" and standard.validate(y) == []
+    y["reasoning"]["summary"] = y["reasoning"]["summary"].replace("信息不足", "看不全")
+    assert any("信息不足" in s for s in standard.validate(y))
+    y = copy.deepcopy(BY_ID["imgl_PFTSCE01001756_2565650886173364356_v1"])
+    y["output"]["boundary"] = "局部特写或遮挡"
+    assert any("边界「局部特写或遮挡」" in s for s in standard.validate(y))
+    y["output"]["boundary"] = "主体与候选不符"
+    assert any("mismatch" in s for s in standard.validate(y))
+
+
+def test_sen_opinion_rules():
+    """T4 核心观点：重合率 >70% 退回、结尾不加句号；疑问句不出情感。"""
+    sid = "senl_684169702_v1"
+    content = BY_ID[sid]["raw"]["content"]
+    assert standard.copy_rate("演出敷衍且音响效果差", "这景区的演出太敷衍了，音响还差") <= 0.7  # 客户示例
+    y = copy.deepcopy(BY_ID[sid])
+    y["output"]["feedbacks"][0]["opinion"] = "检票员小姐姐超有耐心帮我们推车"
+    y["output"]["feedbacks"][1]["opinion"] = y["output"]["feedbacks"][1]["opinion"] + "。"
+    probs = standard.validate(y)
+    assert "检票员小姐姐超有耐心" in content and any("重合" in s for s in probs) and any("句号" in s for s in probs)
+
+
+def test_nar_char_limit():
+    y = next(copy.deepcopy(x) for x in EXAMPLES if x["task"] == "NAR")
+    y["output"]["char_limit"] = 100
+    assert any("超过字数上限" in s for s in standard.validate(y))
+    y["output"]["char_count"] = 1
+    assert any("char_count" in s for s in standard.validate(y))
+
+
+def test_pri_formula():
+    """PRI：溢价向下取整、折扣向上取整 → 夹紧 → 限幅；距上次调价不足最小间隔上限减半；执行价缺失回落展示价。"""
+    raw = copy.deepcopy(BY_ID["pril_demo_P101_2026-12-26_v1"]["raw"])
+    assert standard.pri_expected(raw, "上调")[0] == 168
+    raw["pricing_rules"].update(discount_coef=0.67)
+    assert standard.pri_expected(raw, "下调")[0] == 81  # ceil(120 × 0.67 = 80.4) = 81
+    raw["pricing_rules"].update(premium_coef=1.9, max_guaranteed_price=300)
+    assert standard.pri_expected(raw, "上调")[0] == 180  # 228 → 限幅 floor(120 × 1.5)
+    raw["pricing_rules"]["last_adjust_time"] = "2026-12-21 10:00:00"  # 距快照 14 小时 < 24 → 上限减半 0.25
+    assert standard.pri_expected(raw, "上调")[0] == 150
+    raw["pricing_rules"].update(cur_price=None, display_price=100)
+    assert standard.pri_expected(raw, "上调")[0] == 125
+    y = copy.deepcopy(BY_ID["pril_demo_P101_2026-12-26_v1"])
+    y["output"].update(suggest_price=167, change_ratio=round(47 / 120, 4))
+    assert any("计算口径应为 168" in s for s in standard.validate(y))
 
 
 def test_rec_rules():

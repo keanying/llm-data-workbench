@@ -113,25 +113,27 @@ def test_skeleton_cs_turn_keys_and_old_data():
 # ---------------------------------------------------------------- GE：生成时的问题清单 → 三维度、评分、评语
 def test_ge_output_matches_sample():
     o = cot_gen.ge_output(GE["raw"], gen_record(GE)["eval_result"])
-    assert o["score"] == GE["output"]["score"] == 2
+    assert o["score"] == GE["output"]["score"] == 3  # 1 处数值偏差（中级）= 一处轻微错
     assert o["fact_accuracy"]["errors"] == GE["output"]["fact_accuracy"]["errors"]
     assert (o["fact_accuracy"]["value"], o["logic"]["value"], o["compliance"]["value"]) == ("错误", "连贯", "合规")
     assert o["comment"].startswith("①事实：「景区总面积是120亩左右」有误") and "②逻辑：无。③合规：合规。" in o["comment"]
 
 
 def test_ge_output_logic_compliance_and_gaps():
+    """T3：知识库没收录的说法不判错（not_judged）；合规命中枚举即违规；严重度按当前类型表（旧数据存的不算）。"""
     res = {"issues": [
-        {"category": "事实错误", "attr": "不在库里", "guide_said": "据说有三百年", "type": "库外细节"},
+        {"category": "事实错误", "attr": "不在库里", "guide_said": "据说有三百年", "type": "无依据说法", "severity": "中"},
         {"category": "逻辑问题", "type": "前后矛盾", "guide_said": "建于明代", "guide_said_2": "清代始建"},
-        {"category": "合规违规", "type": "绝对化用语", "guide_said": "全国最美", "severity": "中"},
     ]}
     o = cot_gen.ge_output(GE["raw"], res)
-    e = o["fact_accuracy"]["errors"][0]
-    assert e["kb_ref"] == "kb_entry.gaps" and e["severity"] == "中" and "知识库未收录" in e["correct"]
+    assert o["fact_accuracy"] == {"value": "正确", "errors": [], "asr_restored": [], "not_judged": ["据说有三百年（知识库未收录，不作判断）"]}
     assert o["logic"] == {"value": "不连贯", "conflicts": ["前后矛盾：「建于明代」与「清代始建」"]}
-    assert o["compliance"]["value"] == "有风险" and o["score"] == standard.ge_expected_score(o)
-    res["issues"][2]["severity"] = "高"
-    assert cot_gen.ge_output(GE["raw"], res)["compliance"]["value"] == "违规"
+    assert o["score"] == 3 and "「据说有三百年」知识库未收录，不作判断" in o["comment"]
+    res["issues"].append({"category": "合规违规", "type": "绝对化用语", "guide_said": "全国最美", "severity": "中"})
+    o = cot_gen.ge_output(GE["raw"], res)
+    assert o["compliance"]["value"] == "违规" and o["score"] == 1
+    old = {"issues": [dict(x, type="数值偏差", severity="高") for x in gen_record(GE)["eval_result"]["issues"]]}  # 旧数据把数值偏差存成高级
+    assert cot_gen.ge_output(GE["raw"], old)["fact_accuracy"]["errors"][0]["severity"] == "中"
     clean = cot_gen.ge_output(GE["raw"], {"issues": []})
     assert clean["score"] == 5 and clean["comment"] == "①事实：无。②逻辑：无。③合规：合规。"
 
@@ -432,7 +434,7 @@ def test_backfill(monkeypatch):
     logs = []
     st = cot_gen.backfill("eval", CFG, limit=0, workers=2, log=logs.append)
     assert "ge_0" not in seen and len(seen) == 4
-    assert st == {"total": 4, "skipped": 1, "cot_ok": 2, "cot_review": 1, "cot_failed": 1}
+    assert st == {"total": 4, "skipped": 1, "outdated": 0, "cot_ok": 2, "cot_review": 1, "cot_failed": 1}
     assert {k[1] for k in cur.rows} == {"ge_0", "ge_1", "ge_2", GE["raw"]["eval_task_id"]}
     assert cur.rows[("ge_label", "ge_1")]["run_id"] == "run_fill"
     assert "要补写思维链 4 条（已有思维链跳过 1 条）" in logs[0] and logs[-1].startswith("完成。思维链：通过 2，需复核 1，失败 1")
@@ -440,6 +442,20 @@ def test_backfill(monkeypatch):
     seen.clear()
     st = cot_gen.backfill("eval", CFG, limit=2, redo=True, log=lambda m: None)
     assert st["total"] == 2 and st["skipped"] == 0 and sorted(seen) == sorted([GE["raw"]["eval_task_id"], "ge_0"])  # redo：已有的也重写；limit 取前 2 条
+
+    # recheck：按当前口径复查，只重写不符合的（旧口径评 2 分的 GE）和没有思维链的
+    seen.clear()
+    for r in recs:
+        res = real_label("GE", copy.deepcopy(r), CFG, "r", call=fake_llm(model_reply(GE)))
+        cot_store.save(cur, res["std"], "ok")
+    stale = copy.deepcopy(cot_store.load("ge_label", ["ge_1"], cur=cur)["ge_1"])
+    stale["output"]["score"] = 2  # 旧口径：1 处数值偏差记高级 → 2 分
+    cot_store.save(cur, stale, "ok")
+    cur.rows = {k: v for k, v in cur.rows.items() if k[1] != "ge_2"}  # ge_2 没有思维链
+    logs = []
+    st = cot_gen.backfill("eval", CFG, limit=0, workers=1, recheck=True, log=logs.append)
+    assert sorted(seen) == ["ge_1", "ge_2"] and st["outdated"] == 1 and st["skipped"] == 3, (seen, st)
+    assert "要重写 2 条（不符合口径 1 条" in logs[0] and "GE 评分应为 3" in logs[0]
 
 
 def test_cli_cot_fill():

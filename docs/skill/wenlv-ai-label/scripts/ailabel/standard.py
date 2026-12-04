@@ -67,6 +67,22 @@ SEN_CODES = {
     "地理位置": ["出入口", "区域", "路段"],
     "票务类型": ["门票", "套票", "其他"],
 }
+# IMG 边界 → 允许的结果类型（《标注规则 T1》边界与丢弃）：局部特写或遮挡（>60%）只能无法判断；同框多主体面积差 <20% 无法判断、一主一次照常选；
+# 主体与候选不符（串图）= 错配；纯色或文字截图 / 链接失效 = 无效；夜景雾天逆光但轮廓可辨照常选
+IMG_BOUNDARY_RESULT = {"无": {"match"}, "局部特写或遮挡": {"unsure"}, "同框多主体": {"match", "unsure"}, "夜景雾天逆光": {"match"},
+                       "主体与候选不符": {"mismatch"}, "纯色或文字截图": {"invalid"}}
+SEN_COPY_MAX = 0.7  # T4 核心观点：与原文重合率 >70% 退回
+
+
+def copy_rate(opinion, content):
+    """核心观点照抄原文的比例：观点里落在和原文相同的连续片段（≥2 字）上的字数 / 观点字数。"""
+    from difflib import SequenceMatcher
+    if not opinion:
+        return 0.0
+    m = SequenceMatcher(None, opinion, content, autojunk=False)
+    return sum(b.size for b in m.get_matching_blocks() if b.size >= 2) / len(opinion)
+
+
 IMG_VERIFIABLE = {"主体形态", "层数", "顶部造型", "颜色", "材质结构", "参照物", "倒影", "文字标识"}
 ASSERT_RE = re.compile(r"显然|一看就是|一眼就(能|可)?(看出|认出)|毫无疑问|众所周知|肯定是")
 MM_RULES = {"MM1": "模态声明与媒体索引", "MM2": "媒体全覆盖（每个媒体都有感知）", "MM3": "定位合法（bbox / 字符区间 / 时间）",
@@ -88,12 +104,12 @@ SFT_SYSTEM_TAIL = {
 }
 SFT_SYSTEM_TASK = {
     "IMG": "任务：景点图像识别。从 3 个候选景区中选出图中景点：至少 2 个带 bbox 的可验证视觉特征，选中 1 个，逐个点名排除另外 2 个并给出图中依据；局部特写、逆光等画面条件如实写进推理。",
-    "CS": "任务：智能客服对话标注。游客发的图片 / 语音、客服发的卡片先感知，再和文字里的指代（这个、那张）对上；识别诉求意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖），同一对象同一诉求不拆，最多 3 个；每个诉求按业务对象记一级 / 二级分类（如 价格咨询 / 门票价格），整段记 intent_class（多个诉求记多意图复合，无诉求记无业务意图）；槽位用英文 key，取不到就不写；回复只用对话里有依据的内容。",
-    "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；判错的点按严重度（高 / 中 / 低）记，评分按口径：5 无问题、4 只有低级、3 有中级、2 有 1 处高级、1 有 ≥2 处高级或违规；评语固定三段。",
+    "CS": "任务：智能客服对话标注。游客发的图片 / 语音、客服发的卡片先感知，再和文字里的指代（这个、那张）对上；识别诉求意图（政策 / 状态 / 收费 / 导览 / 办理 / 未覆盖），同一对象同一诉求不拆，最多 3 个；每个诉求按业务对象记一级 / 二级分类（如 价格咨询 / 门票价格），整段记 intent_class（多个诉求记多意图复合，无诉求记无业务意图）；槽位用英文 key，取不到就不写；回复只用对话里有依据的内容，没有依据（客服没给确切答复、缺关键槽位）置为 null，不写「以公告为准」。",
+    "GE": "任务：讲解内容评价。先听录音转写：看识别置信度，逐句找事实陈述并标出字符区间；再按事实准确性 → 逻辑连贯性 → 服务合规性评价；只比知识库已有属性，数值容差 ±2%，ASR 同音错字先还原，未提及不算错，盲区不下结论；知识库没收录的说法记「未判定」、不算错；判错的点按严重度记（年代 / 朝代错误为高，数值、结构等为中，措辞为低）；合规只认硬推销、绝对化、低俗、歧视、缺安全提示 5 类，命中即违规；评分 1~5：5 无瑕疵、4 只有措辞可优化、3 一处轻微错（或逻辑不连贯）、2 多处事实错或一处严重错、1 事实系统崩塌或违规，多维度命中取最低分；拒答或任一维度无法判断时评分为 null；评语固定三段。",
     "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；实体按通用实体标签表（8 大类 / 29 子类）归一，一个实体的一个评价点一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
     "NAR": "任务：个性化讲解。风格由画像推出（出游客群优先），只用知识库里的内容，宁可讲得薄、不可讲得假；不超过字数上限。",
     "REC": "任务：票务组合推荐（按 CoT 协议 v1.2，导出时用协议模板的系统提示）。先读画像，再逐个遍历可售产品：重复消费、已含权益、客群不符、售罄、年龄不符一票否决，其余按客群 40 + 痛点 30 + 库存 15 + 价格 15 打分，只推 1 个，写出次优与分差；全部不合适就不推。话术 80~150 字，价格与列表一致，权益只取产品说明，不用绝对化用语、不虚构稀缺、不暴露画像字段，最后一句行动召唤。",
-    "PRI": "任务：票务动态定价。先读时空特征，再核对预订数据（剩余库存 = 总库存 − 已售，差异 ≤5%）；按决策树自上而下命中即停；建议价 = 当前价 × 系数，向下取整为整数元，夹在保底价与封顶价之间，单次涨跌不超过限幅；C1~C4 合规自检逐条写数值。口径缺失或规则没定义时停标上报，不自行定算法。",
+    "PRI": "任务：票务动态定价。先读时空特征，再核对预订数据（剩余库存 = 总库存 − 已售，差异 ≤5%）；按决策树自上而下命中即停；库存水位按票数算；当前执行价优先，缺失回落展示价，同一批不混用；建议价：溢价 = 当前价 × 溢价系数向下取整、折扣 = 当前价 × 折扣系数向上取整 → 夹在保底价与最高限价之间 → 最后限幅（默认 0.5，距上次调价不足最小间隔时上限减半），整数元、不给区间；C1~C4 合规自检逐条写数值；不用实际入园、实际销量等事后数据。口径缺失或规则没定义时停标上报，不自行定算法。",
 }
 
 
@@ -213,12 +229,30 @@ def _quote_ok(val, quote):
     return True
 
 
+# CS 回复「没有依据」的说法：以…为准、请咨询 / 留意公告、无法确认……；复述问题（是否 / 能否……）也不算答案
+CS_DEFER_RE = re.compile(r"以.{0,30}为准|(咨询|联系|致电|留意|关注|询问).{0,20}(公告|通知|客服|工作人员|官方|现场|景区)|(暂时?|目前)?(无法|不能|没法)(确认|确定|回答|答复)|不(太)?清楚|"
+                         r"^(亲|您好|你好|哈+|呢|哦|嗯)$|^.{0,20}(是否|能否|能不能|有没有|可不可以).{0,20}$")
+
+
+def cs_answer_clean(ans):
+    """T2 回复规则：没有依据就置空。回复里每一句都是「以…为准 / 请咨询 / 无法确认」或复述问题 → None；有一句实质内容就原样保留。"""
+    if ans is None:
+        return None
+    s = str(ans).strip()
+    parts = [x.strip(" ～~、") for x in re.split(r"[，。；！？,;!?\n]+", s) if x.strip(" ～~、")]
+    if not parts or all(CS_DEFER_RE.search(x) and not re.search(r"\d", x) for x in parts):
+        return None
+    return s
+
+
 def _cs_problems(out):
     """CS 意图分类：每个诉求的二级要属于一级；整段的 intent_class 要和诉求个数、无业务意图、超限对得上（码表 cs_intents.TAXONOMY）。"""
     problems, intents = [], out.get("intents") or []
     for i, x in enumerate(intents):
         if x.get("category") in (cs_intents.MULTI, cs_intents.NO_INTENT) or not cs_intents.valid(x.get("category"), x.get("subcategory")):
             problems.append(f"CS intents[{i}] 二级「{x.get('subcategory')}」不属于一级「{x.get('category')}」（意图分类表）")
+        if x.get("answer") is not None and cs_answer_clean(x.get("answer")) is None:
+            problems.append(f"CS intents[{i}].answer「{str(x['answer'])[:30]}」没有实质依据（以…为准 / 请咨询），按 T2 回复规则置空为 null")
     c = out.get("intent_class") or {}
     if out.get("no_business_intent"):
         want = None if intents else cs_intents.NO_INTENT
@@ -332,6 +366,12 @@ def validate(std):
 
     # MM7 任务约束
     out = std.get("output") or {}
+    if task == "IMG":
+        rt, bd = out.get("result_type"), out.get("boundary") or "无"
+        if rt not in IMG_BOUNDARY_RESULT.get(bd, {rt}):
+            problems.append(f"MM7 IMG 边界「{bd}」时结果类型应为 {'/'.join(sorted(IMG_BOUNDARY_RESULT[bd]))}，现在是 {rt}（T1 边界与丢弃：遮挡 >60% 标无法判断，不硬给答案）")
+        if rt == "unsure" and "信息不足" not in str((std.get("reasoning") or {}).get("summary") or ""):
+            problems.append("MM7 IMG 无法判断时推理描述要写明「信息不足」")
     if task == "IMG" and out.get("result_type") == "match":
         grounded = [p for p in percs if p.get("aspect") in IMG_VERIFIABLE and "bbox" in (p.get("region") or {})]
         if len(grounded) < 2:
@@ -349,12 +389,34 @@ def validate(std):
                                 + ("有配图不能写「无图」" if has_img else "没有配图只能写「无图」"))
             if f.get("quote") and f["quote"] not in str(raw.get("content") or ""):
                 problems.append(f"SEN feedbacks[{i}].quote 不是评论原文片段")
+            op = str(f.get("opinion") or "")
+            if re.search(r"[。．.！!]$", op):
+                problems.append(f"SEN feedbacks[{i}].opinion 结尾不加句号（T4 核心观点）")
+            rate = copy_rate(op, str(raw.get("content") or ""))
+            if rate > SEN_COPY_MAX:
+                problems.append(f"SEN feedbacks[{i}].opinion 与原文重合 {rate:.0%}，超过 {SEN_COPY_MAX:.0%}：要概括成「对象 + 评价点」，不复述原句（T4 核心观点）")
+            if re.search(r"[？?]\s*$|吗\s*$", str(f.get("quote") or "")):
+                problems.append(f"SEN feedbacks[{i}] 引的是疑问句：疑问句不算评价，不产出情感（T4 情感判定）")
     if task == "GE":
         exp = ge_expected_score(out)
-        if exp is not None and out.get("score") != exp:
-            problems.append(f"GE 评分应为 {exp}（按严重度口径），现在是 {out.get('score')}")
-        if out.get("refused") and out.get("score") is not None:
-            problems.append("GE 拒答时 score 应为 null")
+        if exp is None and out.get("score") is not None:
+            problems.append("GE 拒答或有维度无法判断时 score 应为 null（T3：给了无法判断就不打总分）")
+        elif exp is not None and out.get("score") != exp:
+            problems.append(f"GE 评分应为 {exp}（T3 评分口径，多维度取最低），现在是 {out.get('score')}")
+        fa = out.get("fact_accuracy") or {}
+        if (fa.get("value") == "错误") != bool(fa.get("errors")):
+            problems.append("GE 事实准确性为「错误」时要列出 errors，没有错误点时不能判「错误」（知识库未收录的写进 not_judged）")
+        for i, e in enumerate(fa.get("errors") or []):
+            if not str(e.get("correct") or "").strip() or "未收录" in str(e.get("correct")):
+                problems.append(f"GE errors[{i}] 要给出知识库里的正确信息；知识库没收录的说法不算错，写进 not_judged")
+        if not re.match(r"^①事实[：:].+②逻辑[：:].+③合规[：:].+", str(out.get("comment") or ""), re.S) and not out.get("refused"):
+            problems.append("GE 评语要固定三段：①事实 ②逻辑 ③合规")
+    if task == "NAR":
+        n = len(re.sub(r"\s", "", str(out.get("text") or "")))
+        if out.get("char_count") != n:
+            problems.append(f"NAR char_count 应为正文去空白后的字数 {n}")
+        if out.get("char_limit") and n > out["char_limit"]:
+            problems.append(f"NAR 正文 {n} 字，超过字数上限 {out['char_limit']}（篇幅是硬约束，超字数退回）")
     if task == "CS":
         problems += _cs_problems(out)
     if task == "REC":
@@ -375,6 +437,46 @@ def _cot_problems(std):
     return [f"{std['task']} {e}" for e in errs]
 
 
+def _hours(a, b):
+    from datetime import datetime
+    try:
+        f = lambda v: datetime.strptime(str(v)[:19], "%Y-%m-%d %H:%M:%S")  # noqa: E731
+        return (f(a) - f(b)).total_seconds() / 3600
+    except (TypeError, ValueError):
+        return None
+
+
+def pri_expected(raw, action):
+    """PRI 计算口径（《AI 模型标注用例 v2.0》PRI「计算与约束」）：
+    ① 先算价：溢价 = 当前执行价 × 溢价系数，向下取整；折扣 = 当前执行价 × 折扣系数，向上取整；
+    ② 再夹紧：max(最低保底价, min(最高限价, 计算价))；
+    ③ 最后限幅：|建议价 − 当前价| / 当前价 ≤ 幅度上限（默认 0.5）；距上次调价不足最小间隔时上限再减半。
+    当前执行价缺失时回落展示价（raw.pricing_rules.display_price，同一批不得混用）。返回 (建议价, 算式列表)；缺口径返回 (None, [])。"""
+    import math
+    r = raw.get("pricing_rules") or {}
+    cur = r.get("cur_price") or r.get("display_price")
+    coef = r.get("premium_coef") if action == "上调" else r.get("discount_coef") if action == "下调" else None
+    if not cur or coef is None:
+        return None, []
+    x = round(cur * coef, 6)
+    p = math.floor(x) if action == "上调" else math.ceil(x)
+    calc = [f"计算价 = {'floor' if action == '上调' else 'ceil'}({cur:g} × {coef:g}) = {p}"]
+    lo, hi = r.get("min_guaranteed_price"), r.get("max_guaranteed_price")
+    if lo is not None or hi is not None:
+        q = max(lo if lo is not None else p, min(hi if hi is not None else p, p))
+        calc.append(f"夹紧 max({lo}, min({hi}, {p})) = {q}")
+        p = q
+    cap = r.get("max_change_ratio") if r.get("max_change_ratio") is not None else 0.5
+    gap = _hours(raw.get("snapshot_time"), r.get("last_adjust_time"))
+    if gap is not None and r.get("min_interval_hours") is not None and gap < r["min_interval_hours"]:
+        cap /= 2
+        calc.append(f"距上次调价 {gap:.0f} 小时 < {r['min_interval_hours']} 小时 → 幅度上限减半为 {cap:g}")
+    up, down = math.floor(round(cur * (1 + cap), 6)), math.ceil(round(cur * (1 - cap), 6))
+    q = min(up, max(down, p))
+    calc.append(f"限幅 [{down}, {up}] → {q}")
+    return q, calc
+
+
 def _pri_problems(raw, out):
     ps = []
     rules = raw.get("pricing_rules") or {}
@@ -386,8 +488,9 @@ def _pri_problems(raw, out):
             ps.append("PRI 停标上报要在 missing 里写缺的口径 / 字段")
         return ps
     cur, sug = out.get("current_price"), out.get("suggest_price")
-    if cur != rules.get("cur_price"):
-        ps.append(f"PRI current_price 应等于 raw.pricing_rules.cur_price（{rules.get('cur_price')}）")
+    want_cur = rules.get("cur_price") or rules.get("display_price")
+    if cur != want_cur:
+        ps.append(f"PRI current_price 应等于当前执行价 raw.pricing_rules.cur_price（缺失时回落展示价 display_price）：{want_cur}")
     if not isinstance(sug, int):
         ps.append("PRI 建议价必须是整数元")
         return ps
@@ -404,6 +507,10 @@ def _pri_problems(raw, out):
         want = "上调" if sug > cur else "下调" if sug < cur else "维持"
         if act != want:
             ps.append(f"PRI action 应为「{want}」")
+    if act in ("上调", "下调"):
+        exp, calc = pri_expected(raw, act)
+        if exp is not None and sug != exp:
+            ps.append(f"PRI 建议价按计算口径应为 {exp}（{'；'.join(calc)}；溢价向下取整、折扣向上取整 → 夹紧 → 限幅，间隔不足上限减半）")
     ids = {c.get("id") for c in out.get("checks") or []}
     for c in ("C1", "C2", "C3", "C4"):
         if c not in ids:
@@ -414,21 +521,26 @@ def _pri_problems(raw, out):
     return ps
 
 
+GE_COLLAPSE = 4  # 「事实系统崩塌」：事实错误（中、高级）≥ 4 处（暂定，待客户确认；客户样例 3 处硬错评 2 分）
+
+
 def ge_expected_score(out):
-    """GE 评分口径：5 无问题；4 只有低级；3 有中级、无高级；2 有 1 处高级；1 有 ≥2 处高级或合规「违规」。拒答 / 有维度无法判断时返回 None（不强制）。"""
+    """GE 评分口径（《标注规则 T3》评分与评语）：5 无瑕疵；4 仅措辞可优化（只有低级问题）；3 一处轻微错（1 处中级事实错，或逻辑不连贯、合规有风险）；
+    2 多处事实错（≥2 处中 / 高级）或 1 处严重错（高级：年代 / 朝代等时代归属错误）；1 事实系统崩塌（≥ GE_COLLAPSE 处）或合规违规。
+    多个维度同时命中取最低分。拒答、或任一维度「无法判断」时评分必须为 null，返回 None。"""
     fa, lg, cp = out.get("fact_accuracy") or {}, out.get("logic") or {}, out.get("compliance") or {}
     if out.get("refused") or "无法判断" in (fa.get("value"), lg.get("value"), cp.get("value")):
         return None
     sev = [e.get("severity") for e in fa.get("errors") or []]
-    high = sev.count("高")
-    mid = sev.count("中") + (lg.get("value") == "不连贯") + (cp.get("value") == "有风险")
-    if cp.get("value") == "违规" or high >= 2:
-        return 1
-    if high:
-        return 2
-    if mid:
-        return 3
-    return 4 if sev.count("低") else 5
+    errs = [s for s in sev if s != "低"]
+    score = 4 if "低" in sev else 5
+    if len(errs) == 1 or lg.get("value") == "不连贯" or cp.get("value") == "有风险":
+        score = min(score, 3)
+    if len(errs) >= 2 or "高" in errs:
+        score = min(score, 2)
+    if len(errs) >= GE_COLLAPSE or cp.get("value") == "违规":
+        score = 1
+    return score
 
 
 def mm_checks(std):

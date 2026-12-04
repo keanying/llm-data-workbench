@@ -15,6 +15,7 @@ description: 文旅七个数据集（IMG 景点图像识别、CS 智能客服对
 | 标某个数据集 | `references/<代码>.md`：IMG / CS / GE / SEN / NAR / REC / PRI（raw 字段、五步写什么、output、规则条款、常见退回） |
 | 查码表、output 模板 | `references/codebook.md`（CS 意图分类表、SEN 实体码表、五步含义、各数据集 output 空白模板；自动生成） |
 | REC 的协议原文 | `references/rec_protocol.md`（《文旅 CoT 数据标注协议 v1.2，修订 1.2.1》） |
+| 哪些口径已按客户文档适配、哪些待客户确认 | `references/client_pending.md`（客户《标注规则 T1-T4》《AI 模型标注用例 v2.0》对照：已适配项 + 16 条待确认） |
 | 看完整样例 | `examples/<代码>.json`（15 条，七个数据集都有）、`examples/<代码>.think.jsonl`（渲染好的微调样本） |
 | Schema | `schemas/ai_label.schema.json`（raw 按数据集锁定字段，多一个、少一个、改名都不过） |
 
@@ -61,4 +62,4 @@ description: 文旅七个数据集（IMG 景点图像识别、CS 智能客服对
 
 - 解释规则：引用 `references/<代码>.md` 里的条款编号（如 T3-事实准确性(3)），并给样例里的对应写法。
 - 审核一条样本：先跑 `validate.py`，逐条解释 FAIL 的含义和改法；再按「要人看」清单给判断，指出具体字段。
-- 不确定某个口径是否已定：以 `references/` 为准；里面没写的，说明需要和数据侧 / 客户确认，不自己定。
+- 不确定某个口径是否已定：以 `references/` 为准；`references/client_pending.md` 里列为待确认的，按「我们暂定」一列标并提醒；里面没写的，说明需要和数据侧 / 客户确认，不自己定。

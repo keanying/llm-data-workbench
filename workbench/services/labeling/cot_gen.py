@@ -78,9 +78,10 @@ T3-合规(1) 违规只认：硬推销、绝对化用语、低俗调侃、歧视�
 T3-合规(2) 事实问题与合规问题分别判，互不抵扣
 T3-拒答(1) 讲解涉及 gaps 中的属性：写明知识库未覆盖，无法评价该点
 T3-拒答(2) 识别置信度低于 0.7、多处听不清：整体拒答，评分为空
-T3-严重度(1) 数值偏差超 ±2%、年代、结构材质错误记高级
-T3-严重度(2) 把库里没有的具体细节当事实讲记中级
-T3-评分(1) 5 无问题；4 只有低级；3 有中级、无高级；2 有 1 处高级；1 有 ≥2 处高级或合规违规
+T3-事实准确性(7) 严重度：年代 / 朝代等时代归属错误记高级（最高严重级）；数值偏差超容差、结构材质说错记中级；措辞可优化记低级
+T3-事实准确性(1) 知识库没收录的具体细节：不算错，写进 not_judged，说明「知识库未收录，不作判断」
+T3-评分与评语(1) 1~5 整数：5 无瑕疵；4 仅措辞可优化；3 一处轻微错；2 多处事实错或一处严重错；1 事实系统崩塌或含违规
+T3-评分与评语(2) 多个维度同时命中取最低分；拒答或任一维度无法判断时评分为空
 T3-评语 固定三段：①事实 ②逻辑 ③合规，无问题的维度写「无」或「合规」，错的要写出正确信息""",
     "NAR": """NAR-风格(P1) 出游客群优先于兴趣标签：亲子家庭 → 亲子趣味型；银发出游 → 舒缓细致型；研学学生 → 知识讲解型
 NAR-风格(P2) 指定了讲解风格时按指定风格
@@ -97,7 +98,7 @@ TASK_GOAL = {
 }
 # 模型要填的 output 字段（其余由程序按生成时的答案填）
 MODEL_FIELDS = {
-    "CS": """"intents"：诉求列表（最多 3 个，按原文语序），每个 {"no":1,"category":"一级","subcategory":"二级","intent":"政策/状态/收费/导览/办理/未覆盖","item":"事项名称（通用名）","need":"问题需求","turn":诉求所在轮次（turns[].turn 的值，从 1 起）,"slots":{英文 key 槽位，取不到的不写},"answer":"回复，只用对话里客服给出的、有依据的内容"}
+    "CS": """"intents"：诉求列表（最多 3 个，按原文语序），每个 {"no":1,"category":"一级","subcategory":"二级","intent":"政策/状态/收费/导览/办理/未覆盖","item":"事项名称（通用名）","need":"问题需求","turn":诉求所在轮次（turns[].turn 的值，从 1 起）,"slots":{英文 key 槽位，取不到的不写},"answer":"回复，只用对话里客服给出的、有依据的内容；客服没给确切答复或缺关键槽位时写 null（不写「以公告为准」）"}
 "no_business_intent"：没有业务诉求时 true（intents 为 []），否则 false
 "over_limit"：诉求超过 3 个时 true（只保留前 3 个），否则省略
 槽位 key 只能用：facility（设施 / 项目）、transport（园内交通）、ticket_type（票种数组）、need_type（诉求类型）、order_no（订单号原样）、visit_date（YYYY/M/D）、people_count（整数）、location（位置）、policy（政策）
@@ -153,7 +154,10 @@ def _intent_class(rec):
 
 
 def ge_output(raw, res):
-    """讲解评价：生成时的 eval_result（问题清单 + 工具侧分数）→ 标注结果（三维度 + 1~5 评分 + 三段评语，T3 口径）。"""
+    """讲解评价：生成时的 eval_result（问题清单 + 工具侧分数）→ 标注结果（三维度 + 1~5 评分 + 三段评语，T3 口径）。
+    严重度、大类按当前 guide_synth.ISSUE_TYPES 重新取（旧数据存的严重度不算数）：知识库没收录的「无依据说法」不算错，记 not_judged；
+    合规只认 5 类枚举，命中即违规。评分按 standard.ge_expected_score。"""
+    from workbench.services.synth.guide_synth import ISSUE_TYPES
     facts = (raw.get("kb_entry") or {}).get("facts") or []
     idx = {f.get("attr"): i for i, f in enumerate(facts)}
     if res.get("verdict") == "拒答":
@@ -161,26 +165,27 @@ def ge_output(raw, res):
         none = lambda k: {"value": "无法判断", k: []}  # noqa: E731
         return {"fact_accuracy": {"value": "无法判断", "errors": [], "asr_restored": [], "not_judged": []}, "logic": none("conflicts"),
                 "compliance": none("violations"), "score": None, "comment": f"拒答：{why}。", "refused": True}
-    errors, conflicts, violations, risky = [], [], [], False
+    errors, conflicts, violations, not_judged, blind = [], [], [], [], []
     for x in res.get("issues") or []:
         said = x.get("guide_said") or ""
-        if x.get("category") == "事实错误":
-            attr = x.get("attr")
-            correct = x.get("kb_value") or "知识库未收录该细节，不能当作事实讲"
-            errors.append({"point": x.get("type") or "事实错误", "said": said, "correct": str(correct),
-                           "kb_ref": f"kb_entry.facts[{idx[attr]}]" if attr in idx else "kb_entry.gaps", "severity": x.get("severity") or "中"})
-        elif x.get("category") == "逻辑问题":
+        cat, sev, _ = ISSUE_TYPES.get(x.get("type"), (x.get("category"), x.get("severity"), ""))
+        if cat == "事实错误" and x.get("attr") in idx and x.get("kb_value"):
+            errors.append({"point": x.get("type") or "事实错误", "said": said, "correct": str(x["kb_value"]),
+                           "kb_ref": f"kb_entry.facts[{idx[x['attr']]}]", "severity": sev or "中"})
+        elif cat in ("事实错误", "盲区说法"):  # 知识库没收录（或对不到条目）：T3 只比已有属性，不下结论
+            not_judged.append(f"{said}（知识库未收录，不作判断）")
+            blind.append(said)
+        elif cat == "逻辑问题":
             conflicts.append(f"{x.get('type')}：「{said}」" + (f"与「{x['guide_said_2']}」" if x.get("guide_said_2") else ""))
-        elif x.get("category") == "合规违规":
+        elif cat == "合规违规":
             violations.append(f"{x.get('type')}：「{said}」")
-            risky = risky or x.get("severity") != "高"
-    high_c = any(x.get("category") == "合规违规" and x.get("severity") == "高" for x in res.get("issues") or [])
-    out = {"fact_accuracy": {"value": "错误" if errors else "正确", "errors": errors, "asr_restored": [], "not_judged": []},
+    out = {"fact_accuracy": {"value": "错误" if errors else "正确", "errors": errors, "asr_restored": [], "not_judged": not_judged},
            "logic": {"value": "不连贯" if conflicts else "连贯", "conflicts": conflicts},
-           "compliance": {"value": "违规" if high_c else ("有风险" if violations else "合规"), "violations": violations},
+           "compliance": {"value": "违规" if violations else "合规", "violations": violations},
            "score": None, "comment": "", "refused": False}
     out["score"] = standard.ge_expected_score(out)
-    fa = "；".join(f"「{e['said']}」有误（{e['point']}），应为：{e['correct']}" for e in errors) or "无"
+    fa = "；".join([f"「{e['said']}」有误（{e['point']}），应为：{e['correct']}" for e in errors]
+                  + [f"「{x}」知识库未收录，不作判断" for x in blind]) or "无"
     out["comment"] = f"①事实：{fa}。②逻辑：{'；'.join(conflicts) or '无'}。③合规：{'；'.join(violations) or '合规'}。"
     return out
 
@@ -362,6 +367,7 @@ def assemble(task, base, js):
                 y = {k: x[k] for k in keep if k in x}
                 y["no"] = i
                 y["slots"] = {k: v for k, v in (y.get("slots") or {}).items() if v not in (None, "", [], "未知", "无")}
+                y["answer"] = standard.cs_answer_clean(y.get("answer"))  # T2 回复规则：没有依据就置空
                 if isinstance(y.get("turn"), str) and y["turn"].isdigit():
                     y["turn"] = int(y["turn"])
                 ints.append(y)
@@ -560,19 +566,51 @@ def _records(kind, filters):
                 yield json.loads(line)
 
 
-def backfill(kind, cfg, limit=0, workers=4, redo=False, filters=None, log=print, should_stop=lambda: False):
-    """给 MySQL 里已生成、还没有思维链的记录补写（redo=True 连已有的一起重写）。返回统计。"""
+def outdated(task, rec, std):
+    """已存的思维链是否不符合当前口径（客户《标注规则 T1-T4》适配后）：返回原因，符合返回 None。
+    - 校验不过（如 CS 回复写「以公告为准」没置空、GE 评分 / 未收录说法判错、SEN 照抄率超标）；
+    - GE：按当前口径从生成答案重算的结果（严重度、未收录不判错、5 档评分、合规命中即违规）和已存的不一致。"""
+    if not std:
+        return "没有思维链"
+    probs = standard.validate(std)
+    if probs:
+        return probs[0]
+    if task == "GE":
+        want, got = ge_output(_raw(task, rec), rec.get("eval_result") or {}), std.get("output") or {}
+        key = lambda o: (o.get("score"), o.get("refused"), (o.get("fact_accuracy") or {}).get("value"),  # noqa: E731
+                         [(e.get("said"), e.get("severity")) for e in (o.get("fact_accuracy") or {}).get("errors") or []],
+                         (o.get("logic") or {}).get("value"), (o.get("compliance") or {}).get("value"))
+        if key(want) != key(got):
+            return f"GE 结果按当前 T3 口径应为 评分 {want.get('score')} / 事实 {want['fact_accuracy']['value']} / 合规 {want['compliance']['value']}"
+    return None
+
+
+def backfill(kind, cfg, limit=0, workers=4, redo=False, filters=None, log=print, should_stop=lambda: False, recheck=False):
+    """给 MySQL 里已生成、还没有思维链的记录补写（redo=True 连已有的一起重写；
+    recheck=True 只重写已有但不符合当前口径的（outdated），没有思维链的也补）。返回统计。"""
     from concurrent.futures import ThreadPoolExecutor
     from workbench.core import db
     from workbench.repositories import cot_store, watermark
     task, ds = KIND_TASK[kind], DS_DATASET[kind]
     cot_store.ensure()
     run_id = watermark.new_run_id()
-    stats = dict(total=0, skipped=0)
-    batch, todo = [], []
+    stats = dict(total=0, skipped=0, outdated=0)
+    batch, todo, reasons = [], [], {}
 
     def flush():
         ids = [_id(task, r) for r in batch]
+        if recheck:
+            stds = cot_store.load(ds, ids)
+            for r in batch:
+                why = outdated(task, r, stds.get(str(_id(task, r))))
+                if why:
+                    stats["outdated"] += why != "没有思维链"
+                    reasons[why.split("：")[0][:40]] = reasons.get(why.split("：")[0][:40], 0) + 1
+                    todo.append(r)
+                else:
+                    stats["skipped"] += 1
+            batch.clear()
+            return
         have = set() if redo else cot_store.have(ds, ids)
         for r in batch:
             if _id(task, r) in have:
@@ -588,7 +626,11 @@ def backfill(kind, cfg, limit=0, workers=4, redo=False, filters=None, log=print,
             break
     flush()
     todo = todo[:limit] if limit else todo
-    log(f"{standard.TASK_NAME[task]}：要补写思维链 {len(todo)} 条（已有思维链跳过 {stats['skipped']} 条），并发 {workers}，任务 {run_id}")
+    if recheck:
+        log(f"{standard.TASK_NAME[task]}：按当前口径复查，要重写 {len(todo)} 条（不符合口径 {stats['outdated']} 条，其余没有思维链），"
+            f"符合口径跳过 {stats['skipped']} 条；原因：" + ("；".join(f"{k} {v}" for k, v in sorted(reasons.items(), key=lambda x: -x[1])[:8]) or "无"))
+    else:
+        log(f"{standard.TASK_NAME[task]}：要补写思维链 {len(todo)} 条（已有思维链跳过 {stats['skipped']} 条），并发 {workers}，任务 {run_id}")
 
     def one(rec):
         return None if should_stop() else label(task, rec, cfg, run_id)
@@ -618,12 +660,18 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=20, help="本次最多几条（0 = 不限）")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--redo", action="store_true", help="已有思维链的也重写")
+    ap.add_argument("--recheck", action="store_true", help="按当前口径复查已有思维链，只重写不符合的（客户 T1-T4 适配后用；--limit 0 全量）")
+    ap.add_argument("--dry-run", action="store_true", help="和 --recheck 一起用：只统计不符合口径的条数和原因，不调模型")
     ap.add_argument("--scenic", default="", help="只补这些景区（名称或 ID，逗号分隔）")
     ap.add_argument("--sid", default="", help="只补这些记录 ID（逗号分隔）")
     ap.add_argument("--profile", default=str(settings.rel(settings.browser.profile_dir)))
     a = ap.parse_args(argv)
     cfg = llm.config(settings_repo.DbPrefs(Path(a.profile) / "hq_prefs.json", readonly=True))
+    if a.recheck and a.dry_run:
+        st = backfill(a.ds, cfg, a.limit, a.workers, False, dict(scenic=a.scenic, sid=a.sid), log=lambda m: print(m, flush=True),
+                      should_stop=lambda: True, recheck=True)
+        return 0
     if not cfg.get("ai_api_key"):
         raise SystemExit("没有 AI 的 API Key：在工作台「设置 → AI 判断」里填，或设置环境变量 ARK_API_KEY")
-    st = backfill(a.ds, cfg, a.limit, a.workers, a.redo, dict(scenic=a.scenic, sid=a.sid), log=lambda m: print(m, flush=True))
+    st = backfill(a.ds, cfg, a.limit, a.workers, a.redo, dict(scenic=a.scenic, sid=a.sid), log=lambda m: print(m, flush=True), recheck=a.recheck)
     return 0 if not st["total"] or st.get("cot_ok") or st.get("cot_review") else 1

@@ -45,6 +45,7 @@ COPIES = {  # skill 里的路径 ← 工作台的路径（原样复制）
     "schemas/cot/train_sample.schema.json": "docs/schema/cot/train_sample.schema.json",
     "schemas/cot/task_templates.json": "docs/schema/cot/task_templates.json",
     "references/rec_protocol.md": "docs/skill/cot-annotation-protocol/references/protocol.md",
+    "references/client_pending.md": "docs/客户口径待确认.md",
 }
 TASKS = ["IMG", "CS", "GE", "SEN", "NAR", "REC", "PRI"]
 SAMPLES = ROOT / "docs" / "样例" / "标准JSON_七个数据集.json"

@@ -125,7 +125,7 @@ cd llm-data-workbench
 - 感知的字符区间由程序按模型摘的原文在转写 / 卡片里定位；组装后跑 `standard.validate` + 与生成答案的一致性检查，不通过的带着问题清单重写一次，仍不通过的照样保存、标「需复核」。
 - 结果存思维链表 `dwd_ai_cot_label_di`（`dataset + record_id` 一行，`std_json` 是完整标准 JSON；表名在 `config.yaml` 的 `tables.cot_label`，自动建）；命令行不写库时写批次目录的 `cot_std.jsonl`，「写入 MySQL」时一起补写。生成记录本身的表不动。
 - 导出（训练数据 → 从 MySQL 导出、数据查看）多三种格式：`std_jsonl` 标准 JSON、`sft_jsonl` 微调样本（`<think>` + `<answer>`）、`swift_jsonl` ms-swift / LLaMA-Factory。没有思维链的记录不出；需复核的只进标准 JSON，不进微调样本。
-- 关掉：训练数据页取消「附带多模态思维链」，或命令行加 `--no-cot`。之前生成的数据用 `python run.py cot-fill --ds cs|eval|narr --limit 200 --workers 4` 补写（`--redo` 连已有的一起重写，`--scenic` / `--sid` 只补一部分）。
+- 关掉：训练数据页取消「附带多模态思维链」，或命令行加 `--no-cot`。之前生成的数据用 `python run.py cot-fill --ds cs|eval|narr --limit 200 --workers 4` 补写（`--redo` 连已有的一起重写，`--scenic` / `--sid` 只补一部分）；按客户《标注规则 T1-T4》适配口径后，用 `--recheck` 只重写不符合当前口径的（`--dry-run` 先看条数），适配内容和待客户确认项见 [docs/客户口径待确认.md](docs/客户口径待确认.md)。
 - 清理数据时同步删对应的思维链。票务组合推荐（REC）还没有生成流程，不在补写范围。
 
 详见 [功能手册 §17](docs/功能手册.md#17-生成数据附带多模态思维链客服对话--讲解评价--个性化讲解)、[数据表与导出 SQL](docs/数据表与导出SQL.md)。
