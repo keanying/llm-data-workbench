@@ -16,6 +16,7 @@ ORIG = json.loads((DIR / "REC_000001_协议原例.json").read_text(encoding="utf
 STD = {x["sample_id"]: x for x in json.loads((ROOT / "docs" / "样例" / "标准JSON_七个数据集.json").read_text(encoding="utf-8"))}
 CORPUS = STD["recl_5a97da24f924f00a642e32fb0b5e3c4e_v1"]
 DEMO = STD["recl_demo_V90010101_P102_v1"]
+NONE = STD["recl_demo_V90010101_none_v1"]
 
 
 def errs(s):
@@ -64,6 +65,21 @@ def test_demo_without_ticket_ids():
     assert any(f["code"] == "字段缺失" and "travel_date" in f["note"] for f in a["meta"]["data_flags"])
 
 
+def test_no_recommendation():
+    """全部否决 → 没有推荐：第 4 步可不打分；不能有「推」、runner_up 为 null，话术要引导基础票或下次再来。"""
+    s = cot.from_standard(NONE)
+    assert errs(s) == ""
+    assert s["reasoning_content"]["steps"][3]["calc"] is None
+    bad = copy.deepcopy(s)
+    bad["content"]["pitch"] = "亲子研学套票这次没有余量了，它含儿童讲解和2小时导师带领的手工制作，适合6到12岁的孩子动手体验故宫文化，家长也能轻松一些，孩子更坐得住。点击收藏这个页面吧。"
+    bad["content"]["runner_up"] = {"product_id": "P103", "ticket_id": None, "score": 69, "gap": 0}
+    e = errs(bad)
+    assert "引导买基础票或下次再来" in e and "runner_up 须为 null" in e
+    bad = copy.deepcopy(s)
+    bad["content"]["decision"] = "推荐"
+    assert "缺少 calc" in errs(bad)
+
+
 def test_broken_samples_are_caught():
     base = cot.from_standard(DEMO)
 
@@ -102,7 +118,7 @@ def test_standard_sft_uses_protocol_rendering():
     assert standard.to_sft(CORPUS, "split")["messages"] == cot.render_train(cot.from_standard(CORPUS), "field")["messages"]
     assert standard.answer_json(t["messages"][2]["content"]) == CORPUS["output"]
     files = {m: [json.loads(x) for x in (DIR / f"REC_训练样本.{m}.jsonl").read_text(encoding="utf-8").splitlines()] for m in ("inline", "field")}
-    assert [x["sample_id"] for x in files["inline"]] == [CORPUS["sample_id"], DEMO["sample_id"]]
+    assert [x["sample_id"] for x in files["inline"]] == [CORPUS["sample_id"], DEMO["sample_id"], NONE["sample_id"]]
     assert all(cot.check_train(x) == [] for xs in files.values() for x in xs)
 
 

@@ -3,6 +3,8 @@
     python scripts/render.py 审核通过.jsonl -o train.jsonl                    # 默认 think：<think>感知 + 五步推理</think><answer>结果</answer>
     python scripts/render.py 审核通过.jsonl -o train.jsonl --style split      # 方舟 / DeepSeek：reasoning_content 单独一个字段
     python scripts/render.py 审核通过.jsonl -o train.jsonl --format swift     # ms-swift / LLaMA-Factory：<image> 占位 + images 列表
+    python scripts/render.py 审核通过.jsonl -o train.jsonl --format sharegpt  # ShareGPT：{system, conversations[{from, value}], images}
+    python scripts/render.py 审核通过.jsonl -o train.jsonl --format alpaca    # Alpaca：{system, instruction, input, output, images}
     python scripts/render.py 审核通过.jsonl -o train.jsonl --bbox abs         # Qwen2.5-VL 等像素坐标模型：bbox 换算成像素
 
 跳过：校验不通过的、quality.needs_review = true 的、meta.review_status 为 rejected 的（--include-review 连需复核的一起出，只用于试训）。
@@ -25,13 +27,14 @@ def main(argv=None):
     ap.add_argument("-o", "--out", required=True, help="输出 .jsonl")
     ap.add_argument("--style", choices=["think", "split", "json"], default="think",
                     help="think（默认，LLaMA-Factory / ms-swift / 百炼）、split（方舟 / DeepSeek）、json（评测、程序解析，不用于训练）")
-    ap.add_argument("--format", choices=["messages", "swift"], default="messages", help="messages：OpenAI / 方舟 content parts；swift：ms-swift / LLaMA-Factory")
+    ap.add_argument("--format", choices=["messages", "swift", "sharegpt", "alpaca"], default="messages",
+                    help="messages：OpenAI / 方舟 content parts；swift：ms-swift / LLaMA-Factory；sharegpt / alpaca：LLaMA-Factory 的两种数据格式（都用 think）")
     ap.add_argument("--bbox", choices=["norm", "abs"], default="norm", help="norm：0~1000（Qwen3-VL、豆包）；abs：像素坐标（要 media.width / height）")
     ap.add_argument("--no-audio", action="store_true", help="不附音频文件，只用转写（目标模型不能听音频时）")
     ap.add_argument("--include-review", action="store_true", help="需复核的也渲染（只用于试训）")
     a = ap.parse_args(argv)
-    if a.format == "swift" and a.style == "split":
-        ap.error("swift 格式不支持 split（ms-swift / LLaMA-Factory 把思维链写在 assistant 回复里，用 think）")
+    if a.format != "messages" and a.style != "think":
+        ap.error(f"{a.format} 格式只支持 think（思维链写在 assistant 回复里）")
 
     rows, skipped = [], []
     for f in a.files:
@@ -47,7 +50,11 @@ def main(argv=None):
             if (x.get("meta") or {}).get("review_status") == "rejected":
                 skipped.append(f"{sid}：审核退回")
                 continue
-            if a.format == "swift":
+            if a.format == "sharegpt":
+                row = standard.to_sharegpt(x, audio=not a.no_audio, bbox=a.bbox)
+            elif a.format == "alpaca":
+                row = standard.to_alpaca(x, audio=not a.no_audio, bbox=a.bbox)
+            elif a.format == "swift":
                 row = standard.to_swift(x, a.style, audio=not a.no_audio, bbox=a.bbox)
             else:
                 row = standard.to_sft(x, a.style, audio=not a.no_audio, bbox=a.bbox)

@@ -67,7 +67,7 @@ def test_validate_examples_and_broken(tmp_path):
     files = [SKILL / "examples" / f"{t}.json" for t in TASKS]
     code, out = run("validate.py", *files, "-q", cwd=tmp_path)
     assert code == 0, out
-    assert "共 15 条：通过 15，不通过 0" in out
+    assert "共 17 条：通过 17，不通过 0" in out
     bad = examples("CS")[1]
     bad["perception"][2]["quote"] = "原文里没有这句"
     bad["reasoning"]["steps"][0]["evidence"] = []
@@ -144,4 +144,4 @@ def test_rec_protocol(tmp_path):
     code, out = run("rec_protocol.py", "from-standard", SKILL / "examples" / "REC.json", "-o", tmp_path / "p.json", cwd=tmp_path)
     assert code == 0, out
     code, out = run("rec_protocol.py", "check", tmp_path / "p.json", cwd=tmp_path)
-    assert code == 0 and out.count("[PASS]") == 2, out
+    assert code == 0 and out.count("[PASS]") == 3, out

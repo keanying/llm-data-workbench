@@ -525,7 +525,10 @@ EXPORT_FORMATS = {
     "std_jsonl": "标准 JSON（ai-label/2.0：感知 + 五步推理 + 结果，一行一条）",
     "sft_jsonl": "微调样本（<think>感知 + 五步推理</think><answer>结果</answer>）",
     "swift_jsonl": "微调样本（ms-swift / LLaMA-Factory 格式）",
+    "sharegpt_jsonl": "微调样本（ShareGPT：conversations + images）",
+    "alpaca_jsonl": "微调样本（Alpaca：instruction / input / output）",
 }
+TRAIN_STYLE = {"sft_jsonl": "think", "swift_jsonl": "swift", "sharegpt_jsonl": "sharegpt", "alpaca_jsonl": "alpaca"}
 
 
 def export_line(std, fmt, include_review=True):
@@ -537,7 +540,7 @@ def export_line(std, fmt, include_review=True):
         return json.dumps(std, ensure_ascii=False) + "\n" if include_review or not review else None
     if review:
         return None
-    row = standard.to_sft(std, "think") if fmt == "sft_jsonl" else standard.to_swift(std, "think")
+    row = standard.to_train(std, TRAIN_STYLE[fmt])
     return json.dumps(row, ensure_ascii=False) + "\n"
 
 
@@ -585,7 +588,8 @@ def outdated(task, rec, std):
     return None
 
 
-def backfill(kind, cfg, limit=0, workers=4, redo=False, filters=None, log=print, should_stop=lambda: False, recheck=False):
+def backfill(kind, cfg, limit=0, workers=4, redo=False, filters=None, log=print, should_stop=lambda: False, recheck=False,
+             progress=lambda done, total: None):
     """给 MySQL 里已生成、还没有思维链的记录补写（redo=True 连已有的一起重写；
     recheck=True 只重写已有但不符合当前口径的（outdated），没有思维链的也补）。返回统计。"""
     from concurrent.futures import ThreadPoolExecutor
@@ -634,9 +638,13 @@ def backfill(kind, cfg, limit=0, workers=4, redo=False, filters=None, log=print,
 
     def one(rec):
         return None if should_stop() else label(task, rec, cfg, run_id)
+    stats["todo"] = len(todo)
+    progress(0, len(todo))
     with ThreadPoolExecutor(max_workers=max(1, int(workers))) as ex, db.cursor() as cur:
         for n, res in enumerate(ex.map(one, todo), 1):
+            progress(n, len(todo))
             if res is None:
+                stats["cancelled"] = stats.get("cancelled", 0) + 1
                 continue
             stats["total"] += 1
             count(stats, res)

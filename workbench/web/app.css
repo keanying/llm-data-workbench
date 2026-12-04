@@ -461,3 +461,13 @@ a:hover { color: var(--semi-color-link-hover); }
 .fg-tip-links { margin-top: 6px; border-top: 1px solid #3f3f46; padding-top: 6px; display: flex; flex-direction: column; gap: 2px; color: #d4d4d8; }
 .fg-tip-links i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
 .fg-tip-links b { font-weight: 500; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: #fff; }
+
+/* AI 标注任务：阶段条、新建任务里的数据集行 */
+.lt-steps { display: flex; gap: 8px; flex-wrap: wrap; }
+.lt-step { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px 5px 6px; border-radius: 999px; background: var(--soft); color: var(--ink-3); font-size: 13px; }
+.lt-step b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #e3e5ea; color: var(--ink-3); font-size: 12px; }
+.lt-step.on { background: #efeaff; color: #4b3aa8; } .lt-step.on b { background: #6c4dff; color: #fff; }
+.lt-step.done { color: #1f7a3a; } .lt-step.done b { background: #2e9e57; color: #fff; }
+.lt-step.stop { background: #fff4e5; color: #9a5b00; } .lt-step.stop b { background: #e0a030; color: #fff; }
+.lt-gen-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px dashed var(--line, #eceef2); }
+.lt-gen-row .semi-checkbox { width: 170px; }

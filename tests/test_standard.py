@@ -285,6 +285,62 @@ def test_pri_rules():
     assert "停标上报时 suggest_price" in probs and "missing" in probs
 
 
+def test_pri_decision_tree():
+    """PRI 决策树 T1~T5（工作台定稿）：自上而下命中即停；缺字段的分支跳过；rule_id 对不上、维持分支改价都退回。"""
+    raw = copy.deepcopy(BY_ID["pril_demo_P101_2026-12-26_v1"]["raw"])
+    assert standard.pri_branch(raw)[:2] == ("T2", "上调")
+    raw["current_day_booking_count"] = 5200
+    assert standard.pri_branch(raw)[:2] == ("T1", "上调")
+    raw["current_day_booking_count"] = 4800
+    raw["region_feature"]["tmp_info"] = "中雨"  # 户外遇恶劣天气不涨价 → 落到 T3 维持
+    assert standard.pri_branch(raw)[:2] == ("T3", "维持")
+    raw["supply"]["max_capacity"] = None
+    assert "跳过" in standard.pri_branch(raw)[2][0]
+    t4 = BY_ID["pril_demo_T4_2026-11-20_v1"]
+    assert standard.pri_branch(t4["raw"])[:2] == ("T4", "下调") and standard.validate(t4) == []
+    raw = copy.deepcopy(t4["raw"])
+    raw["booking_data"]["last_3_day_count"] = 60  # 需求在回升 → 不清库存
+    assert standard.pri_branch(raw)[:2] == ("T5", "维持")
+    x = copy.deepcopy(BY_ID["pril_demo_P101_2026-12-26_v1"])
+    x["output"]["rule_id"] = "T3"
+    assert any("决策树应命中 T2" in p for p in standard.validate(x))
+
+
+def test_pri_window_and_interval():
+    """限价 ∩ 限幅：区间为空停标；间隔不足上限减半，C3 按减半后的上限判。"""
+    t4 = BY_ID["pril_demo_T4_2026-11-20_v1"]
+    assert standard.pri_window(t4["raw"], 120)[:3] == (90, 150, 0.25)
+    assert standard.pri_expected(t4["raw"], "下调")[0] == 90  # ceil(84) 被减半后的限幅下限抬到 90
+    raw = copy.deepcopy(t4["raw"])
+    raw["pricing_rules"].update(cur_price=300, max_guaranteed_price=200)  # 限幅 [225, 375] 与限价 [80, 200] 不相交
+    exp, calc = standard.pri_expected(raw, "下调")
+    assert exp is None and calc[-1].startswith("冲突")
+    y = copy.deepcopy(t4)
+    y["output"].update(suggest_price=84, change_ratio=-0.3)
+    probs = " | ".join(standard.validate(y))
+    assert "超过限幅 25%" in probs and "计算口径应为 90" in probs
+
+
+def test_pri_reason_and_no_lookahead():
+    """PRI：理由要引用具体数字；客流预测时间晚于快照时点 = 数据穿越。"""
+    x = copy.deepcopy(BY_ID["pril_demo_P101_2026-12-26_v1"])
+    x["output"]["reason"] = "感觉偏低，建议上调"
+    x["raw"]["forecast"]["predict_time"] = "2026-12-27 02:00:00"
+    probs = " | ".join(standard.validate(x))
+    assert "理由要引用具体数字" in probs and "数据穿越" in probs
+
+
+def test_train_formats():
+    """ShareGPT / Alpaca：内容与 ms-swift 一致，只换外层字段；<image> 占位数 = images 数。"""
+    for x in BY_ID.values():
+        sw, sg, al = standard.to_swift(x, "think"), standard.to_sharegpt(x), standard.to_alpaca(x)
+        msgs = [m for m in sw["messages"] if m["role"] != "system"]
+        assert [(c["from"], c["value"]) for c in sg["conversations"]] == [("human" if m["role"] == "user" else "gpt", m["content"]) for m in msgs]
+        assert sg.get("images", []) == sw.get("images", []) and sg["conversations"][0]["value"].count("<image>") == len(sg.get("images", []))
+        assert (al["instruction"], al["output"], al["input"]) == (msgs[0]["content"], msgs[-1]["content"], "")
+        assert standard.to_train(x, "sharegpt") == sg
+
+
 def test_field_guide():
     """字段手册：每个样例字段都有说明；每条非规则证据都画得出连线；七个数据集都有样例。"""
     from workbench.services.labeling import field_guide

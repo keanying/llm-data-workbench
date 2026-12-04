@@ -13,7 +13,7 @@ from workbench.repositories import settings as settings_repo
 from workbench.services.poi import review
 
 
-JOB_TYPES = {"auto_review": "自动审核", "images": "采集点评图片", "cs_synth": "客服对话生成", "cs_load": "训练数据写入 MySQL", "ai_label": "AI 标注"}
+JOB_TYPES = {"auto_review": "自动审核", "images": "采集点评图片", "cs_synth": "客服对话生成", "cs_load": "训练数据写入 MySQL", "ai_label": "AI 标注", "label_task": "AI 标注任务"}
 CS_MODE_NAMES = {"rewrite": "客服对话改写", "expand": "客服对话扩展", "guide_eval": "讲解内容评价生成", "guide_narr": "个性化讲解生成"}
 
 

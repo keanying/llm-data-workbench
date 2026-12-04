@@ -265,6 +265,8 @@ def check_template(sample, tpl):
             errs.append(f"{tag} 应为 no={t['no']} key={t['key']} name={t['name']}")
             continue
         for part in t.get("require", []):
+            if part == "calc" and sample["content"].get("decision") == "没有推荐":
+                continue  # 全部否决 / 不匹配时没有可打分的候选（REC 规则「无推荐也是答案」）
             if not s[part]:
                 errs.append(f"{tag}「{t['name']}」缺少 {part}")
         if len(s["evidence"]) < t.get("min_evidence", 0):
@@ -311,6 +313,7 @@ REC_BANNED = ["第一", "唯一", "独家", "顶级", "限时", "仅剩", "抢�
 REC_ABSOLUTE = re.compile(r"最(便宜|低价?|划算|美|好|佳|全|强|优|热门?|火|大|值|棒|受欢迎|超值)|最后\d*(张|个|名|份|天)")
 REC_PROFILE_LEAK = ["价格敏感", "会员等级", "V1", "V2", "V3", "画像", "标签"]
 REC_CTA = ["加入行程", "下单", "点击", "预订", "购买", "立即", "现在就", "加购"]
+REC_NONE_GUIDE = ["基础票", "门票", "下次", "再来", "改天", "下回"]  # 没有推荐时话术要引导买基础票或下次再来
 REC_COEF = {"客群": {1.0, 0.6}, "痛点": {1.0, 0.5, 0.0}}
 
 
@@ -376,8 +379,13 @@ def check_rec(sample, tpl):
                     errs.append("推荐品名称与库存不一致")
                 if not same_value(p.get("ticket_price"), rcm.get("price_anchor")):
                     errs.append("价格锚点与列表价不一致")
-    elif rcm is not None or yes:
-        errs.append("没有推荐时 recommend 须为 null，第 2 步不得有「推」")
+    else:
+        if rcm is not None or yes:
+            errs.append("没有推荐时 recommend 须为 null，第 2 步不得有「推」")
+        if ans.get("runner_up") is not None:
+            errs.append("没有推荐时 runner_up 须为 null")
+        if not any(w in (ans.get("pitch") or "") for w in REC_NONE_GUIDE):
+            errs.append("没有推荐时话术要引导买基础票或下次再来")
 
     calc = steps["score"]["calc"]
     if ans.get("decision") == "推荐" and calc and rcm:

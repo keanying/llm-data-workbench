@@ -888,5 +888,416 @@
         }
       ]
     }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "recl_demo_V90010101_none_v1",
+    "task": "REC",
+    "task_name": "票务产品组合推荐",
+    "modalities": [
+      "text"
+    ],
+    "raw": {
+      "request_id": "rec_demo_V90010101_soldout",
+      "request_time": null,
+      "trigger_event": "已购",
+      "scenic": {
+        "scenic_id": "PFTSCB01001668",
+        "scenic_name": "故宫博物院",
+        "scenic_province": "北京市",
+        "scenic_city": "北京市"
+      },
+      "user_profile": {
+        "visitor_id": "V90010101",
+        "visitor_sex": "女",
+        "visitor_age": 33,
+        "visitor_age_group": "31-40",
+        "visitor_province": "广东省",
+        "visitor_city": "深圳市",
+        "visitor_city_tier": "一线",
+        "visitor_group_code": "G01",
+        "visitor_group_name": "亲子家庭",
+        "companion_desc": "2大1小",
+        "companion_adult_num": 2,
+        "companion_child_num": 1,
+        "companion_elder_num": 0,
+        "companion_child_age": [
+          7
+        ],
+        "price_sensitivity": "低",
+        "member_level": "V3",
+        "prefer_sales_channel": "小程序",
+        "prefer_pre_booking_habit": "提前1-3天",
+        "prefer_scenic_type_top3": [
+          "人文景观",
+          "博物馆",
+          "自然风光"
+        ],
+        "interest_tags_top3": [
+          "亲子研学",
+          "手工体验"
+        ],
+        "income_level": "高",
+        "customer_value_tier": "高价值"
+      },
+      "available_products": [
+        {
+          "product_id": "P101",
+          "product_name": "故宫博物院成人大门票",
+          "product_desc": "仅含基础入园",
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 60,
+          "ticket_stock": 4200,
+          "applicable_tourist_group_name": "全客群",
+          "fee_include": "首道门票"
+        },
+        {
+          "product_id": "P102",
+          "product_name": "亲子研学套票（含手工体验+儿童讲解）",
+          "product_desc": "专为6-12岁儿童设计，含2小时导师带领的手工制作",
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 150,
+          "ticket_stock": 0,
+          "applicable_tourist_group_name": "亲子家庭",
+          "fee_include": "门票+儿童讲解+手工材料"
+        },
+        {
+          "product_id": "P103",
+          "product_name": "全景深度游联票",
+          "product_desc": "含所有展馆，无讲解",
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 100,
+          "ticket_stock": 3100,
+          "applicable_tourist_group_name": "成人",
+          "fee_include": "全馆通票"
+        },
+        {
+          "product_id": "P104",
+          "product_name": "夕阳红长者优惠票",
+          "product_desc": "限60岁以上，需持身份证",
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 30,
+          "ticket_stock": 900,
+          "applicable_tourist_group_name": "银发游",
+          "fee_include": "首道门票"
+        },
+        {
+          "product_id": "P105",
+          "product_name": "夜场灯光秀专场票",
+          "product_desc": "19:30入场，含灯光秀观演位",
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 180,
+          "ticket_stock": 12,
+          "applicable_tourist_group_name": "情侣/朋友",
+          "fee_include": "夜场入场+观演"
+        },
+        {
+          "product_id": "P106",
+          "product_name": "电子讲解器租赁",
+          "product_desc": "押金100元，需归还",
+          "ticket_id": null,
+          "ticket_name": null,
+          "ticket_price": 20,
+          "ticket_stock": 0,
+          "applicable_tourist_group_name": "全客群",
+          "fee_include": "讲解器1台"
+        }
+      ],
+      "purchased_orders": [
+        {
+          "order_id": "DD20261126000101",
+          "product_id": "P101",
+          "product_name": "故宫博物院成人大门票",
+          "ticket_qty": 2,
+          "paid_amount": 120,
+          "visit_date": "2026-12-05",
+          "order_status": "已支付"
+        }
+      ]
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "分析用户画像",
+          "content": "深圳 33 岁妈妈带 7 岁孩子（2 大 1 小），兴趣亲子研学 + 手工体验，价格敏感度低。已买 2 张成人大门票，痛点是孩子看不懂古建、家长讲解累。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "user_profile.visitor_group_name",
+              "quote": "亲子家庭"
+            },
+            {
+              "type": "raw",
+              "ref": "user_profile.companion_desc",
+              "quote": "2大1小"
+            },
+            {
+              "type": "raw",
+              "ref": "user_profile.companion_child_age",
+              "quote": "7"
+            },
+            {
+              "type": "raw",
+              "ref": "user_profile.interest_tags_top3",
+              "quote": "亲子研学、手工体验"
+            },
+            {
+              "type": "raw",
+              "ref": "trigger_event",
+              "quote": "已购"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "遍历可用库存",
+          "content": "6 个产品逐个判定完毕，0 个推、6 个不推。",
+          "evidence": [],
+          "items": [
+            {
+              "target_id": "P101",
+              "target_name": "故宫博物院成人大门票",
+              "facts": "¥60 / 余4200",
+              "verdict": "不推",
+              "reason_code": "重复消费",
+              "reason": "已购订单里已有 P101（2 张）",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "purchased_orders[0].product_id",
+                  "quote": "P101"
+                }
+              ]
+            },
+            {
+              "target_id": "P102",
+              "target_name": "亲子研学套票（含手工体验+儿童讲解）",
+              "facts": "¥150 / 余0",
+              "verdict": "不推",
+              "reason_code": "售罄",
+              "reason": "客群、年龄、兴趣都对得上，但库存为 0",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P102].ticket_stock",
+                  "quote": "0"
+                }
+              ]
+            },
+            {
+              "target_id": "P103",
+              "target_name": "全景深度游联票",
+              "facts": "¥100 / 余3100",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「成人」，本次带 7 岁孩子；说明写明无讲解",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P103].applicable_tourist_group_name",
+                  "quote": "成人"
+                }
+              ]
+            },
+            {
+              "target_id": "P104",
+              "target_name": "夕阳红长者优惠票",
+              "facts": "¥30 / 余900",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「银发游」，同行无长者",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P104].applicable_tourist_group_name",
+                  "quote": "银发游"
+                }
+              ]
+            },
+            {
+              "target_id": "P105",
+              "target_name": "夜场灯光秀专场票",
+              "facts": "¥180 / 余12",
+              "verdict": "不推",
+              "reason_code": "客群不符",
+              "reason": "适配客群「情侣/朋友」，本次亲子家庭",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P105].applicable_tourist_group_name",
+                  "quote": "情侣/朋友"
+                }
+              ]
+            },
+            {
+              "target_id": "P106",
+              "target_name": "电子讲解器租赁",
+              "facts": "¥20 / 余0",
+              "verdict": "不推",
+              "reason_code": "售罄",
+              "reason": "库存为 0",
+              "evidence": [
+                {
+                  "type": "raw",
+                  "ref": "available_products[product_id=P106].ticket_stock",
+                  "quote": "0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "排除项归因",
+          "content": "重复消费：P101。售罄：P102、P106。客群不符：P103、P104、P105。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "REC-一票否决",
+              "quote": "重复消费、已含权益、客群不符、售罄、年龄不符，占一条就不推"
+            },
+            {
+              "type": "raw",
+              "ref": "purchased_orders[0].product_id",
+              "quote": "P101"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "确定推荐项（四维评分）",
+          "content": "6 个产品全部被一票否决，没有可打分的候选：没有推荐，无次优。不拿已否决的产品凑一个推荐。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "REC-无推荐",
+              "quote": "全售罄或全不匹配 → 标没有推荐，话术改为引导基础票或下次再来"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "构思话术",
+          "content": "没有推荐品，话术不报价、不推任何产品下单：先肯定已买的门票够这次游览，如实说亲子研学套票这次没有余量（库存 0，不是虚构稀缺），权益只引 P102 说明与费用包含，结尾引导下次再来时提前预订。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "available_products[product_id=P102].product_desc",
+              "quote": "专为6-12岁儿童设计，含2小时导师带领的手工制作"
+            },
+            {
+              "type": "rule",
+              "ref": "REC-无推荐",
+              "quote": "全售罄或全不匹配 → 标没有推荐，话术改为引导基础票或下次再来"
+            },
+            {
+              "type": "rule",
+              "ref": "REC-话术",
+              "quote": "价格锚点与列表一致；权益只来自说明 / 费用包含；禁绝对化、禁虚构稀缺；80~150 字，最后一句行动召唤"
+            }
+          ]
+        }
+      ],
+      "summary": "同一户深圳亲子家庭，已买2张成人大门票。遍历6个产品：P101已购重复消费，最契合的亲子研学套票P102和讲解器P106库存为0售罄，P103、P104、P105客群不符，全部一票否决，没有可打分的候选，输出没有推荐、无次优。话术不报价，如实说明套票这次没有余量，引导下次带孩子再来时提前预订。"
+    },
+    "output": {
+      "decision": "没有推荐",
+      "recommend": null,
+      "runner_up": null,
+      "pitch": "门票已经买好，这次带孩子按自己的节奏慢慢逛故宫就好。专为6-12岁孩子设计的亲子研学套票这次没有余量了，它含儿童讲解和2小时导师带领的手工制作。下次带孩子再来故宫，出发前记得提前预订亲子研学套票。"
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "没有推荐：第 2 步没有「推」，recommend、runner_up 为 null",
+          "pass": true
+        },
+        {
+          "rule": "第 2 步逐项覆盖全部产品，否定结论带归因码和字段引用，至少排除 2 个",
+          "pass": true
+        },
+        {
+          "rule": "话术 80~150 字、不报价、引导基础票或下次再来、最后一句行动召唤、不暴露画像",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "rec_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "rec_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.9,
+      "watermark": {
+        "dataset": "rec_label",
+        "key": "rec_demo_V90010101_soldout|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "rec_demo_V90010101_soldout",
+      "origin": "构造",
+      "difficulty": "中",
+      "tags": [
+        "没有推荐",
+        "全部否决",
+        "售罄",
+        "已购去重"
+      ],
+      "notes": "由产品文档 REC 示例改造：只把 P102 库存改为 0，演示规则页「全售罄或全不匹配 → 没有推荐，话术引导基础票或下次再来」。request_id 为构造值。",
+      "annotator_id": "样例",
+      "reviewer_id": "样例",
+      "review_status": "approved",
+      "data_flags": [
+        {
+          "code": "字段缺失",
+          "target_id": null,
+          "note": "travel_date 未提供"
+        }
+      ]
+    }
   }
 ]

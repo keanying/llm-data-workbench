@@ -632,6 +632,10 @@ NO_RUNNER = {"runner_up_id": None, "runner_up_score": None, "gap": None, "status
 REC_RULE_VETO = rule("REC-一票否决", "重复消费、已含权益、客群不符、售罄、年龄不符，占一条就不推")
 REC_RULE_SCORE = rule("REC-四维评分", "客群 40 + 痛点 30 + 库存 15 + 价格 15，每项 = 权重 × 系数")
 REC_RULE_PITCH = rule("REC-话术", "价格锚点与列表一致；权益只来自说明 / 费用包含；禁绝对化、禁虚构稀缺；80~150 字，最后一句行动召唤")
+REC_RULE_NONE = rule("REC-无推荐", "全售罄或全不匹配 → 标没有推荐，话术改为引导基础票或下次再来")
+REC_CHECKS_NONE = [{"rule": "没有推荐：第 2 步没有「推」，recommend、runner_up 为 null", "pass": True},
+                   {"rule": "第 2 步逐项覆盖全部产品，否定结论带归因码和字段引用，至少排除 2 个", "pass": True},
+                   {"rule": "话术 80~150 字、不报价、引导基础票或下次再来、最后一句行动召唤、不暴露画像", "pass": True}]
 REC_CHECKS = [{"rule": "唯一推荐，与第 2 步「推」一致，在列表内、库存 > 0", "pass": True},
               {"rule": "第 2 步逐项覆盖全部产品，否定结论带归因码和字段引用，至少排除 2 个", "pass": True},
               {"rule": "四维权重固定、每项 = 权重 × 系数、总分 = 推荐分；次优不含已否决产品", "pass": True},
@@ -687,13 +691,12 @@ def rec_corpus():
     return finish(x, REC_CHECKS)
 
 
-def rec_demo():
-    """产品文档示例：6 个可选产品里只推 P102 亲子研学套票（示例只有产品没有票，按 product_id 认产品）。"""
-    x = base("REC", "recl_demo_V90010101_P102_v1")
+def rec_demo_raw():
+    """产品文档 REC 示例的原始数据：故宫亲子家庭、6 个可选产品、已购 2 张成人大门票。"""
     prod = lambda pid, name, price, stock, desc, fee, grp: {"product_id": pid, "product_name": name, "product_desc": desc, "ticket_id": None,  # noqa: E731
                                                            "ticket_name": None, "ticket_price": price, "ticket_stock": stock,
                                                            "applicable_tourist_group_name": grp, "fee_include": fee}
-    x["raw"] = {
+    return {
         "request_id": "rec_demo_V90010101", "request_time": None, "trigger_event": "已购",
         "scenic": {"scenic_id": "PFTSCB01001668", "scenic_name": "故宫博物院", "scenic_province": "北京市", "scenic_city": "北京市"},
         "user_profile": {**rec_profile(visitor_id="V90010101", visitor_sex="女", visitor_age=33, visitor_age_group="31-40", visitor_province="广东省",
@@ -711,6 +714,12 @@ def rec_demo():
             prod("P106", "电子讲解器租赁", 20, 0, "押金100元，需归还", "讲解器1台", "全客群")],
         "purchased_orders": [{"order_id": "DD20261126000101", "product_id": "P101", "product_name": "故宫博物院成人大门票", "ticket_qty": 2,
                               "paid_amount": 120, "visit_date": "2026-12-05", "order_status": "已支付"}]}
+
+
+def rec_demo():
+    """产品文档示例：6 个可选产品里只推 P102 亲子研学套票（示例只有产品没有票，按 product_id 认产品）。"""
+    x = base("REC", "recl_demo_V90010101_P102_v1")
+    x["raw"] = rec_demo_raw()
     A = "available_products"
     sel = lambda pid, k: f"{A}[product_id={pid}].{k}"  # noqa: E731
     grp = lambda pid, g: [ev("raw", sel(pid, "applicable_tourist_group_name"), g)]  # noqa: E731
@@ -752,6 +761,49 @@ def rec_demo():
     return finish(x, REC_CHECKS)
 
 
+def rec_none():
+    """「无推荐也是答案」：同一户亲子家庭，亲子研学套票 P102 售罄，其余产品重复消费 / 客群不符 / 售罄 → 没有推荐，话术引导下次再来。
+    产品文档 REC 规则页「全售罄或全不匹配 → 标没有推荐，话术改为引导基础票或下次再来」，文档没有给样例，这里用示例库存改 1 个库存值构造。"""
+    x = base("REC", "recl_demo_V90010101_none_v1")
+    x["raw"] = rec_demo_raw()
+    x["raw"]["request_id"] = "rec_demo_V90010101_soldout"
+    p102 = next(p for p in x["raw"]["available_products"] if p["product_id"] == "P102")
+    p102["ticket_stock"] = 0
+    A = "available_products"
+    sel = lambda pid, k: f"{A}[product_id={pid}].{k}"  # noqa: E731
+    grp = lambda pid, g: [ev("raw", sel(pid, "applicable_tourist_group_name"), g)]  # noqa: E731
+    pitch = ("门票已经买好，这次带孩子按自己的节奏慢慢逛故宫就好。专为6-12岁孩子设计的亲子研学套票这次没有余量了，它含儿童讲解和2小时导师带领的手工制作。"
+             "下次带孩子再来故宫，出发前记得提前预订亲子研学套票。")
+    up = "user_profile."
+    s2 = step(2, "遍历可用库存", "6 个产品逐个判定完毕，0 个推、6 个不推。", [])
+    s2["items"] = [
+        item("P101", "故宫博物院成人大门票", "¥60 / 余4200", "不推", "已购订单里已有 P101（2 张）", [ev("raw", "purchased_orders[0].product_id", "P101")], "重复消费"),
+        item("P102", "亲子研学套票（含手工体验+儿童讲解）", "¥150 / 余0", "不推", "客群、年龄、兴趣都对得上，但库存为 0", [ev("raw", sel("P102", "ticket_stock"), "0")], "售罄"),
+        item("P103", "全景深度游联票", "¥100 / 余3100", "不推", "适配客群「成人」，本次带 7 岁孩子；说明写明无讲解", grp("P103", "成人"), "客群不符"),
+        item("P104", "夕阳红长者优惠票", "¥30 / 余900", "不推", "适配客群「银发游」，同行无长者", grp("P104", "银发游"), "客群不符"),
+        item("P105", "夜场灯光秀专场票", "¥180 / 余12", "不推", "适配客群「情侣/朋友」，本次亲子家庭", grp("P105", "情侣/朋友"), "客群不符"),
+        item("P106", "电子讲解器租赁", "¥20 / 余0", "不推", "库存为 0", [ev("raw", sel("P106", "ticket_stock"), "0")], "售罄")]
+    s4 = step(4, "确定推荐项（四维评分）", "6 个产品全部被一票否决，没有可打分的候选：没有推荐，无次优。不拿已否决的产品凑一个推荐。", [REC_RULE_NONE])
+    x["reasoning"] = {"steps": [
+        step(1, "分析用户画像", "深圳 33 岁妈妈带 7 岁孩子（2 大 1 小），兴趣亲子研学 + 手工体验，价格敏感度低。已买 2 张成人大门票，痛点是孩子看不懂古建、家长讲解累。",
+             [ev("raw", up + "visitor_group_name", "亲子家庭"), ev("raw", up + "companion_desc", "2大1小"), ev("raw", up + "companion_child_age", "7"),
+              ev("raw", up + "interest_tags_top3", "亲子研学、手工体验"), ev("raw", "trigger_event", "已购")]),
+        s2,
+        step(3, "排除项归因", "重复消费：P101。售罄：P102、P106。客群不符：P103、P104、P105。", [REC_RULE_VETO, ev("raw", "purchased_orders[0].product_id", "P101")]),
+        s4,
+        step(5, "构思话术", "没有推荐品，话术不报价、不推任何产品下单：先肯定已买的门票够这次游览，如实说亲子研学套票这次没有余量（库存 0，不是虚构稀缺），"
+             "权益只引 P102 说明与费用包含，结尾引导下次再来时提前预订。",
+             [ev("raw", sel("P102", "product_desc"), "专为6-12岁儿童设计，含2小时导师带领的手工制作"), REC_RULE_NONE, REC_RULE_PITCH])],
+        "summary": "同一户深圳亲子家庭，已买2张成人大门票。遍历6个产品：P101已购重复消费，最契合的亲子研学套票P102和讲解器P106库存为0售罄，P103、P104、P105客群不符，"
+                   "全部一票否决，没有可打分的候选，输出没有推荐、无次优。话术不报价，如实说明套票这次没有余量，引导下次带孩子再来时提前预订。"}
+    x["output"] = {"decision": "没有推荐", "recommend": None, "runner_up": None, "pitch": pitch}
+    x["meta"] = meta("REC", "rec_demo_V90010101_soldout|1", x["raw"]["request_id"], "构造", 0.9, "中", ["没有推荐", "全部否决", "售罄", "已购去重"],
+                     notes="由产品文档 REC 示例改造：只把 P102 库存改为 0，演示规则页「全售罄或全不匹配 → 没有推荐，话术引导基础票或下次再来」。request_id 为构造值。")
+    x["meta"].update(annotator_id="样例", reviewer_id="样例", review_status="approved", data_flags=[
+        {"code": "字段缺失", "target_id": None, "note": "travel_date 未提供"}])
+    return finish(x, REC_CHECKS_NONE)
+
+
 # ================================================================ PRI 票务动态定价
 def pri_demo():
     """产品文档示例：强需求叠加库存过线，票价 120 → 168 元。"""
@@ -779,12 +831,12 @@ def pri_demo():
         step(2, "评估预订数据与预测客流", "已售 = 昨日累计 3500 + 今日实时 800 = 4300；库存水位 4300 / 5000 = 86.00%。一致性校验：5000 − 4300 = 700，与剩余库存 700 一致，偏差 0.0%（≤5%）。预测客流 4800，p90 上界 5350，日最大承载 5000；近 3 日日均 742 > 近 7 日日均 612，同比 +0.38，需求在爬坡。",
              [ev("raw", f"{B}.last_day_count", "3500"), ev("raw", f"{B}.today_count", "800"), ev("raw", f"{B}.last_stock_qty", "700"),
               ev("raw", "current_day_booking_count", "4800"), ev("raw", "supply.max_capacity", "5000"), ev("raw", f"{B}.last_3_day_count", "742")]),
-        step(3, "确定定价策略（决策树）", "T1：预测 4800 ≤ 承载 5000 → 不命中。T2：水位 86.00% > 80%，且是否节假日 = 是 → 命中 T2，停止比对；虽然也落在 T3 的 60~80% 表述附近，命中即停，不叠加。",
-             [rule("PRI-决策树 T2", "库存水位 > 80% 且是否节假日 = 是 → 按溢价系数上调"), rule("PRI-决策树", "自上而下，命中即停"),
+        step(3, "确定定价策略（决策树）", "T1：预测 4800 ≤ 承载 5000 → 不命中。T2：水位 86.00% > 80%，是否节假日 = 是，室外但天气晴朗、无恶劣天气 → 命中 T2，停止比对；水位也满足 T3（≥ 60% 维持），命中即停，不叠加。",
+             [rule("PRI-决策树 T2", S.PRI_TREE[1][1]), rule("PRI-决策树", "自上而下，命中即停"),
               ev("raw", "region_feature.is_holiday", "是")]),
-        step(4, "套用定价公式", "计算价 = 向下取整(120 × 1.4) = 168。间隔 134 小时 ≥ 24 小时，幅度上限保持 0.5，允许上限 = 向下取整(120 × 1.5) = 180，取较小值 168；再按保底 80、最高限价 200 夹紧，仍为 168。",
+        step(4, "套用定价公式", "计算价 = 向下取整(120 × 1.4) = 168。间隔 134 小时 ≥ 24 小时，幅度上限保持 0.5，限幅区间 [60, 180]；与限价区间 [80, 200] 取交集为 [80, 180]，168 在区间内，建议价 168。",
              [ev("raw", f"{R}.cur_price", "120"), ev("raw", f"{R}.premium_coef", "1.4"), ev("raw", f"{R}.max_change_ratio", "0.5"),
-              ev("raw", f"{R}.last_adjust_time", "2026-12-16 10:00:00"), rule("PRI-计算", "先算价（溢价向下取整）→ 再夹紧 → 最后限幅")]),
+              ev("raw", f"{R}.last_adjust_time", "2026-12-16 10:00:00"), PRI_RULE_CALC]),
         step(5, "合规性自检，确定最终建议", "C1 168 ≤ 200（余量 32 元）；C2 168 ≥ 80（高出 88 元）；C3 |168 − 120| / 120 = 40.0% ≤ 50%；C4 134 小时 ≥ 24 小时。将票价由 120 元上调至 168 元，涨幅 40%，未触及任何上限。",
              [ev("raw", f"{R}.max_guaranteed_price", "200"), ev("raw", f"{R}.min_guaranteed_price", "80"), ev("raw", f"{R}.min_interval_hours", "24"),
               rule("PRI-输出", "合规自检要写数值，只写已合规不算")])],
@@ -792,19 +844,76 @@ def pri_demo():
     x["output"] = {
         "action": "上调", "rule_id": "T2", "current_price": 120, "suggest_price": 168, "change_ratio": 0.4, "confidence": 0.9,
         "calc": ["已售 = 3500 + 800 = 4300；水位 = 4300 / 5000 = 86.00%", "计算价 = floor(120 × 1.4) = 168",
-                 "间隔 = 2026-12-21 23:59:59 − 2026-12-16 10:00:00 = 134 小时 ≥ 24 → 幅度上限 0.5，允许上限 floor(120 × 1.5) = 180 → min(168, 180) = 168",
-                 "夹紧 max(80, min(200, 168)) = 168"],
+                 "间隔 = 2026-12-21 23:59:59 − 2026-12-16 10:00:00 = 134 小时 ≥ 24 → 幅度上限保持 0.5",
+                 "允许区间 = 限价 [80, 200] ∩ 限幅 [ceil(120 × 0.5) = 60, floor(120 × 1.5) = 180] = [80, 180]", "夹进区间 min(180, max(80, 168)) = 168"],
         "checks": [{"id": "D1", "rule": "数据一致性：总库存 − 已售 = 剩余库存，偏差 ≤ 5%", "value": "5000 − 4300 = 700，剩余 700，偏差 0.0%", "pass": True},
                    {"id": "C1", "rule": "建议价 ≤ 最高限价", "value": "168 ≤ 200，余量 32 元", "pass": True},
                    {"id": "C2", "rule": "建议价 ≥ 最低保底价", "value": "168 ≥ 80，高出 88 元", "pass": True},
                    {"id": "C3", "rule": "调价幅度 ≤ 幅度上限", "value": "|168 − 120| / 120 = 40.0% ≤ 50%", "pass": True},
-                   {"id": "C4", "rule": "距上次调价 ≥ 最小间隔", "value": "134 小时 ≥ 24 小时", "pass": True}],
+                   {"id": "C4", "rule": "调价频率：距上次调价 ≥ 最小间隔；不足时调幅 ≤ 减半后的上限", "value": "134 小时 ≥ 24 小时", "pass": True}],
         "reason": "元旦假期前连休叠加晴朗天气与冬季特展，预测客流 4800 人逼近承载量 5000；库存水位 86.00% 突破 80% 警戒线，已售 4300 = 3500 + 800 与剩余库存 700 完全自洽 → 命中 T2。按溢价系数 1.4 计算 120 × 1.4 = 168 元，涨幅 40%，未超 200 元最高限价、未破 80 元保底价，调价间隔 134 小时满足要求。"}
     x["meta"] = meta("PRI", "pri_demo_P101_2026-12-26|1", x["raw"]["pricing_task_id"], "构造", 0.9, "中", ["产品文档示例", "命中即停"],
-                     notes="照产品文档《AI 模型标注用例 v2.0》PRI 示例整理；pricing_task_id 为构造值。today_count、online_reserved_t7/t3、forecast、supply、snapshot_time 及 pricing_rules 里除 cur_price / max_guaranteed_price 外的字段是示例里有、客户语料暂无的字段，英文名暂定。决策树只写了示例里出现的 T1、T2，完整规则待产品补充。")
+                     notes="照产品文档《AI 模型标注用例 v2.0》PRI 示例整理；pricing_task_id 为构造值。today_count、online_reserved_t7/t3、forecast、supply、snapshot_time 及 pricing_rules 里除 cur_price / max_guaranteed_price 外的字段是示例里有、客户语料暂无的字段，英文名暂定。决策树按工作台定稿的 T1~T5（客户确认由我们按行业常规定）。")
     return finish(x, [{"rule": "建议价为整数元，不给区间", "pass": True}, {"rule": "合规自检 C1~C4 写数值", "pass": True},
                       {"rule": "不用事后真值（实际入园 / 实际销量）", "pass": True}])
 
+
+PRI_RULE_CALC = rule("PRI-计算", "先算价（溢价向下取整、折扣向上取整）→ 夹进限价 ∩ 限幅区间（间隔不足最小间隔时幅度上限减半）；区间为空停标上报")
+
+
+def pri_clearance():
+    """构造：秋冬淡季工作日滞销，命中 T4 按折扣下调；距上次调价 12 小时不足 24 小时，幅度上限减半，84 被限幅抬到 90。"""
+    x = base("PRI", "pril_demo_T4_2026-11-20_v1")
+    x["raw"] = {
+        "pricing_task_id": "pri_demo_T4_2026-11-20", "snapshot_time": "2026-11-17 20:00:00",
+        "product": {"ticket_id": "D201", "ticket_name": "云栖山森林公园成人票", "scenic_id": "DEMO_SCENIC_201", "scenic_name": "云栖山森林公园",
+                    "province": "浙江省", "city": "杭州市", "is_indoor": "否"},
+        "target_date": "2026-11-20", "weekday": "周四",
+        "booking_data": {"today_count": 60, "last_day_count": 420, "total_stock_qty": 3000, "last_stock_qty": 2520, "last_3_day_count": 35,
+                         "last_7_day_count": 48, "yoy_last_3_day_count": -0.22, "last_7_day_refund_count": 9, "online_reserved_t7": 210,
+                         "online_reserved_t3": 380},
+        "current_day_booking_count": 900,
+        "forecast": {"model_name": "客流预测 v2.3", "predict_time": "2026-11-17 02:00:00", "p90_upper": 1150},
+        "region_feature": {"is_holiday": "否", "holiday_name": None, "business_season": "秋冬淡季", "cold_or_summer_vacation": "无",
+                           "tmp_info": "多云", "min_tmp": 4, "max_tmp": 13, "actity_name": None},
+        "supply": {"max_capacity": 6000, "competitor_avg_price": 95, "channel_prices": {"官网": 120, "OTA-A": 115, "线下窗口": 120}},
+        "pricing_rules": {"cur_price": 120, "max_guaranteed_price": 200, "min_guaranteed_price": 80, "premium_coef": 1.3, "discount_coef": 0.7,
+                          "max_change_ratio": 0.5, "min_interval_hours": 24, "last_adjust_time": "2026-11-17 08:00:00"}}
+    B, R = "booking_data", "pricing_rules"
+    x["reasoning"] = {"steps": [
+        step(1, "读取外部时空特征", "是否节假日 = 否，业务季节秋冬淡季，不在寒暑假，目标日周四；天气多云 4~13℃，户外景区但不是恶劣天气；没有节庆活动 → 弱需求场景。",
+             [ev("raw", "region_feature.is_holiday", "否"), ev("raw", "region_feature.business_season", "秋冬淡季"), ev("raw", "region_feature.tmp_info", "多云")]),
+        step(2, "评估预订数据与预测客流", "已售 = 昨日累计 420 + 今日实时 60 = 480；库存水位 480 / 3000 = 16.00%。一致性校验：3000 − 480 = 2520，与剩余库存 2520 一致，偏差 0.0%（≤5%）。"
+             "预测客流 900，远低于承载 6000；近 3 日日均 35 < 近 7 日日均 48，同比 −0.22，需求在走弱。距目标日 3 天。",
+             [ev("raw", f"{B}.last_day_count", "420"), ev("raw", f"{B}.today_count", "60"), ev("raw", f"{B}.last_stock_qty", "2520"),
+              ev("raw", "current_day_booking_count", "900"), ev("raw", f"{B}.last_3_day_count", "35"), ev("raw", f"{B}.last_7_day_count", "48")]),
+        step(3, "确定定价策略（决策树）", "T1：预测 900 ≤ 承载 6000 → 不命中。T2：水位 16.00% 不到 80%，且非节假日 → 不命中。T3：水位 16.00% < 60% → 不命中。"
+             "T4：水位 16.00% < 30%，非节假日，距目标日 3 天 ≤ 7，近 3 日 35 ≤ 近 7 日 48 → 命中 T4，停止比对。",
+             [rule("PRI-决策树 T4", S.PRI_TREE[3][1]), rule("PRI-决策树", "自上而下，命中即停"), ev("raw", "target_date", "2026-11-20")]),
+        step(4, "套用定价公式", "计算价 = 向上取整(120 × 0.7) = 84。距上次调价 12 小时 < 最小间隔 24 小时，幅度上限 0.5 减半为 0.25，限幅区间 [90, 150]；"
+             "与限价区间 [80, 200] 取交集为 [90, 150]，84 低于下限，取 90。",
+             [ev("raw", f"{R}.cur_price", "120"), ev("raw", f"{R}.discount_coef", "0.7"), ev("raw", f"{R}.last_adjust_time", "2026-11-17 08:00:00"),
+              ev("raw", f"{R}.min_interval_hours", "24"), PRI_RULE_CALC]),
+        step(5, "合规性自检，确定最终建议", "C1 90 ≤ 200；C2 90 ≥ 80（高出 10 元）；C3 |90 − 120| / 120 = 25.0% ≤ 减半后上限 25%；C4 距上次调价 12 小时 < 24 小时，已按减半上限执行，"
+             "调幅 25.0% ≤ 25%。将票价由 120 元下调至 90 元，降幅 25%。",
+             [ev("raw", f"{R}.max_guaranteed_price", "200"), ev("raw", f"{R}.min_guaranteed_price", "80"), rule("PRI-输出", "合规自检要写数值，只写已合规不算")])],
+        "summary": "秋冬淡季工作日、非节假日，已售420加60共480，与剩余2520自洽，水位仅16%，近3日日均35低于近7日48，需求走弱，距目标日3天，命中决策树T4滞销清库存。按折扣系数0.7向上取整得84元；距上次调价仅12小时不足24小时，幅度上限减半为25%，限幅下限90元，建议下调到90元，降幅25%，未破80元保底。"}
+    x["output"] = {
+        "action": "下调", "rule_id": "T4", "current_price": 120, "suggest_price": 90, "change_ratio": -0.25, "confidence": 0.8,
+        "calc": ["已售 = 420 + 60 = 480；水位 = 480 / 3000 = 16.00%", "计算价 = ceil(120 × 0.7) = 84",
+                 "间隔 = 2026-11-17 20:00:00 − 2026-11-17 08:00:00 = 12 小时 < 24 → 幅度上限减半为 0.25",
+                 "允许区间 = 限价 [80, 200] ∩ 限幅 [ceil(120 × 0.75) = 90, floor(120 × 1.25) = 150] = [90, 150]", "夹进区间 min(150, max(90, 84)) = 90"],
+        "checks": [{"id": "D1", "rule": "数据一致性：总库存 − 已售 = 剩余库存，偏差 ≤ 5%", "value": "3000 − 480 = 2520，剩余 2520，偏差 0.0%", "pass": True},
+                   {"id": "C1", "rule": "建议价 ≤ 最高限价", "value": "90 ≤ 200，余量 110 元", "pass": True},
+                   {"id": "C2", "rule": "建议价 ≥ 最低保底价", "value": "90 ≥ 80，高出 10 元", "pass": True},
+                   {"id": "C3", "rule": "调价幅度 ≤ 幅度上限（间隔不足时为减半后的上限）", "value": "|90 − 120| / 120 = 25.0% ≤ 25%", "pass": True},
+                   {"id": "C4", "rule": "调价频率：距上次调价 ≥ 最小间隔；不足时调幅 ≤ 减半后的上限", "value": "12 小时 < 24 小时 → 上限减半为 25%，调幅 25.0% ≤ 25%", "pass": True}],
+        "reason": "非节假日淡季工作日，库存水位 16.00%（480 / 3000），近 3 日日均 35 低于近 7 日日均 48，距目标日 3 天 → 命中 T4 滞销清库存。按折扣系数 0.7 向上取整得 84 元；"
+                  "距上次调价 12 小时不足 24 小时，幅度上限减半为 25%，取限幅下限 90 元，降幅 25%，未破 80 元保底。"}
+    x["meta"] = meta("PRI", "pri_demo_T4_2026-11-20|1", x["raw"]["pricing_task_id"], "构造", 0.85, "中", ["滞销清库存", "折扣向上取整", "间隔不足上限减半"],
+                     notes="构造样例（景区、ID 均为虚构），演示工作台定稿的决策树 T4、折扣向上取整、距上次调价不足最小间隔时幅度上限减半与限幅兜底。")
+    return finish(x, [{"rule": "建议价为整数元，不给区间", "pass": True}, {"rule": "合规自检 C1~C4 写数值", "pass": True},
+                      {"rule": "不用事后真值（实际入园 / 实际销量）", "pass": True}])
 
 def pri_corpus():
     """客户语料：当前价、限价都是 0，气温上下限颠倒 → 口径缺失，停标上报。"""
@@ -922,7 +1031,7 @@ def rec_cot(samples):
 
 def main():
     samples = [img_match(), img_closeup(), cs_card(), cs_image_voice(), ge_audio(), nar_text(), sen_show(), sen_rating(), sen_review(), sen_text(),
-               sen_image(), rec_corpus(), rec_demo(), pri_demo(), pri_corpus()]
+               sen_image(), rec_corpus(), rec_demo(), rec_none(), pri_demo(), pri_clearance(), pri_corpus()]
     bad = {x["sample_id"]: S.validate(x) for x in samples}
     bad = {k: v for k, v in bad.items() if v}
     if bad:

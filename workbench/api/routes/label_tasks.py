@@ -1,0 +1,405 @@
+"""接口层 · AI 标注任务（/api/lt/*）：每个数据集新建标注任务 → 后台跑（CS / GE / NAR 从生成训练数据到思维链一套做完，
+IMG 直接标注）；任务记录、进度、详情、处理明细；标注结果列表 / 详情 / 导出；清理标注结果和运行记录。"""
+import asyncio
+import collections
+import time
+
+from fastapi import Body, HTTPException
+from fastapi.responses import StreamingResponse
+
+from workbench.api.service import Job
+from workbench.core import llm
+from workbench.config import settings
+from workbench.repositories import label_runs
+from workbench.services.labeling import cot_gen, label_tasks as lt
+
+LIVE = ("queued", "running")
+
+
+def _now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def register(app, svc, store=None):
+    store = store or label_runs.MysqlStore()
+    svc.label_store = store
+    live = {}  # 任务 ID → 内存里的 Job（处理明细、日志、实时进度）
+
+    def err(e):
+        return HTTPException(400, f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e))
+
+    def busy(ds):
+        """这个数据集有没有在跑的任务（AI 标注任务，或旧接口起的生成 / 图像标注任务）。"""
+        if any(j.status in LIVE and j.params["dataset"] == ds for j in live.values()):
+            return True
+        legacy = {"img": ("ai_label",), "cs": ("cs_synth",), "ge": ("cs_synth",), "nar": ("cs_synth",)}.get(ds, ())
+        modes = {"cs": ("rewrite", "expand"), "ge": ("guide_eval",), "nar": ("guide_narr",)}.get(ds)
+        return any(j.type in legacy and j.status in LIVE and (modes is None or (j.params or {}).get("mode") in modes) for j in svc.jobs.values())
+
+    def merge(row):
+        """数据库里的记录 + 内存里的实时状态。"""
+        j = live.get(row["id"])
+        if j and j.status in LIVE:
+            row.update(done=j.done, total=j.total, stage=j.stage, stats=j.stats, error=j.error, cancel=j.cancel, status="running",
+                       last=j.log[-1] if j.log else "")
+        elif j:
+            row.update(last=j.log[-1] if j.log else "")
+        row["stage_name"] = dict(sum(lt.STAGES.values(), [])).get(row.get("stage") or "", "")
+        row["has_items"] = bool(j and j.items)
+        return row
+
+    def persist(tid, job, final=False):
+        now = time.time()
+        if not final and now - job.synced < 2:
+            return
+        job.synced = now
+        st = {"queued": "running", "running": "running"}.get(job.status, job.status)
+        try:
+            store.update(tid, status=st, stage=job.stage, done=job.done, total=job.total, stats=job.stats, log=list(job.log)[-300:],
+                         error=job.error, **({"finished_at": job.finished or _now()} if final else {}))
+        except Exception:  # noqa: BLE001  记录写不进去不影响任务本身
+            pass
+
+    async def run_one(row):
+        """跑一个任务直到结束（排队执行器调用）。"""
+        tid, ds, action, p = row["id"], row["dataset"], row["action"], row["params"] or {}
+        job = Job("label_task", dict(task_id=tid, dataset=ds, action=action, mode=p.get("mode")))
+        job.items, job.stats, job.stage, job.synced = collections.deque(maxlen=1000), {}, None, 0
+        if action == "generate" and row["status"] in ("cancelled", "interrupted", "failed"):
+            job.stats = dict(row.get("stats") or {})  # 继续：已生成的算在目标条数里，统计接着累加
+            job.stats.pop("repair", None)
+        live[tid] = job
+        log = job.write
+
+        def write(msg):
+            log(msg)
+            persist(tid, job)
+        job.write = write
+        base = llm.config(svc.prefs)
+        if not base.get("ai_api_key"):
+            job.status, job.error = "failed", "没有 AI 的 API Key：先在「设置 → AI 判断」里填"
+            job.write(job.error)
+            persist(tid, job, final=True)
+            return
+        cfg = lt.make_cfg(ds, action, p, base)
+
+        def fn(progress):
+            def prog(d, t):
+                progress(d, t)
+                persist(tid, job)
+
+            def on_item(it):
+                it["n"] = job.items[-1]["n"] + 1 if job.items else 1
+                it["time"] = time.strftime("%H:%M:%S")
+                job.items.append(it)
+                persist(tid, job)
+
+            def stage(key):
+                job.stage = key
+                job.done = job.total = 0
+                persist(tid, job)
+            ctx = lt.Ctx(log=write, should_stop=lambda: job.cancel, progress=prog, on_item=on_item, stage=stage)
+            ctx.stats = job.stats
+            return lt.execute(ds, action, p, cfg, ctx)
+        await asyncio.to_thread(store.update, tid, status="running", stage=None, done=0, total=0, error=None, started_at=_now(), finished_at=None)
+        write(f"开始：{row.get('name') or ''}（{lt.ACTIONS[action]}）· 模型 {cfg.get('ai_model')}")
+        await svc.launch(job, fn)
+        if job.status == "done":
+            job.write("全部完成")
+        job.stage = None
+        persist(tid, job, final=True)
+
+    wake = asyncio.Event()
+    runner = []
+
+    async def queue_loop():
+        """排队执行：按创建顺序一个一个跑；同一个数据集正被旧接口的任务占着就先跑后面的。"""
+        try:  # 服务刚起来：上次没跑完的记成中断（排队的接着排）
+            n = await asyncio.to_thread(store.interrupt_running)
+            if n:
+                print(f"AI 标注：上次没跑完的 {n} 个任务记成「中断」，可在页面上点「继续」", flush=True)
+        except Exception as e:  # noqa: BLE001  数据库暂时连不上不影响服务
+            print(f"AI 标注任务表检查失败：{type(e).__name__}: {e}", flush=True)
+        while True:
+            try:
+                await asyncio.wait_for(wake.wait(), 5)
+            except asyncio.TimeoutError:
+                pass
+            wake.clear()
+            try:
+                rows = await asyncio.to_thread(store.queued)
+            except Exception:  # noqa: BLE001  数据库暂时连不上：下一轮再试
+                continue
+            row = next((r for r in rows if not busy(r["dataset"])), None)
+            if row:
+                try:
+                    await run_one(row)
+                except Exception as e:  # noqa: BLE001
+                    await asyncio.to_thread(store.update, row["id"], status="failed", error=f"{type(e).__name__}: {e}", finished_at=_now())
+                wake.set()
+
+    def kick():
+        """确保排队执行器在跑，并叫醒它（只能在异步接口里调用）。"""
+        if not runner or runner[0].done():
+            runner[:] = [asyncio.get_running_loop().create_task(queue_loop())]
+        wake.set()
+
+    svc.label_kick = kick  # 服务启动时（app.py 的 lifespan）调用：重启前排着队的接着跑
+
+    # ---------------- 参数 / 预估
+    @app.get("/api/lt/meta")
+    def lt_meta():
+        cfg = llm.config(svc.prefs)
+        q = settings.path("delivery_dir")
+        files = sorted(x.name for x in q.glob("*") if x.suffix.lower() in (".zip", ".csv") and "图片" in x.name) if q.exists() else []
+        from workbench.services.labeling import img_label
+        from workbench.services.synth import cs_synth
+        return dict(datasets=lt.DATASETS, actions=lt.ACTIONS, stages=lt.STAGES, cs_modes=lt.CS_MODES, params=svc.prefs.get("lt_params") or {},
+                    data_dir=svc.prefs.get("cs_data_dir") or "", data_dir_default=str(cs_synth.DATA_DIR) if cs_synth.DATA_DIR.exists() else "",
+                    has_key=bool(cfg.get("ai_api_key")), default_model=cfg.get("ai_model"), vision_model=llm.vision_model(cfg), files=files,
+                    img_formats=img_label.EXPORT_FMTS, cot_formats=cot_gen.EXPORT_FORMATS,
+                    busy={ds: busy(ds) for ds in lt.DATASETS}, gen_caps=lt.CAP)
+
+    def remember(ds, action, p):
+        allp = dict(svc.prefs.get("lt_params") or {})
+        allp[f"{ds}:{action}" + (f":{p.get('mode')}" if ds == "cs" and action == "generate" else "")] = p
+        if ds == "cs" and action == "generate":
+            allp["cs:generate"] = p  # 最近一次用的方式
+        svc.prefs["lt_params"] = allp
+        if p.get("data_dir"):
+            svc.prefs["cs_data_dir"] = p["data_dir"]
+        svc.prefs.save()
+
+    @app.post("/api/lt/preview")
+    async def lt_preview(payload: dict = Body(default={})):
+        """不调模型：按参数估一下这次会处理多少条。"""
+        ds, action = payload.get("ds") or "", payload.get("action") or "generate"
+        try:
+            action, p = lt.normalize(ds, action, payload.get("params") or {}, svc.prefs.get("cs_data_dir") or "")
+        except Exception as e:  # noqa: BLE001
+            raise err(e) from e
+        logs = []
+        try:
+            if action == "label":
+                from workbench.services.labeling import img_label
+                res = await asyncio.to_thread(img_label.preview, lt.img_args(p), logs.append)
+            elif action == "generate":
+                res = await asyncio.to_thread(lt.gen_module(p["mode"]).preview, lt.gen_args(p), logs.append)
+            else:
+                res = {}
+        except Exception as e:  # noqa: BLE001
+            raise err(e) from e
+        remember(ds, action, p)
+        return dict(res, action=action, log=logs[-20:])
+
+    # ---------------- 任务
+    @app.get("/api/lt/tasks")
+    async def lt_tasks(ds: str = "", offset: int = 0, limit: int = 50):
+        kick()
+        try:
+            r = await asyncio.to_thread(store.list, ds, offset, min(limit, 200))
+        except Exception as e:  # noqa: BLE001
+            raise err(e) from e
+        r["items"] = [merge(x) for x in r["items"]]
+        return r
+
+    @app.post("/api/lt/tasks")
+    async def lt_create(payload: dict = Body(...)):
+        """新建标注任务（tasks=[...] 一次建多个，不同数据集也行）；start=true（默认）建好就排队，按创建顺序依次跑。"""
+        items = payload.get("tasks") or [payload]
+        made = []
+        for x in items:
+            ds, action = x.get("ds") or "", x.get("action") or "generate"
+            try:
+                action, p = lt.normalize(ds, action, x.get("params") or {}, svc.prefs.get("cs_data_dir") or "")
+            except Exception as e:  # noqa: BLE001
+                raise err(ValueError(f"{lt.DATASETS.get(ds, {}).get('name', ds)}：{e}")) from e
+            made.append((ds, action, p, (x.get("name") or "").strip()[:200]))
+        out = []
+        for ds, action, p, name in made:
+            remember(ds, action, p)
+            tid = await asyncio.to_thread(store.create, dataset=ds, action=action, name=name or lt.default_name(ds, action, p), params=p,
+                                          status="queued" if payload.get("start", True) else "created", stats={}, log=[],
+                                          created_by=svc.prefs.get("reviewer") or None)
+            out.append(merge(await asyncio.to_thread(store.get, tid)))
+        kick()
+        return dict(items=out, queued=sum(1 for x in out if x["status"] == "queued"))
+
+    def must(tid):
+        row = store.get(tid)
+        if not row:
+            raise HTTPException(404, f"没有任务 #{tid}（可能已删除）")
+        return row
+
+    @app.get("/api/lt/tasks/{tid}")
+    def lt_task(tid: int, offset: int = 0, limit: int = 100):
+        """任务详情：参数、状态、阶段、进度、统计、日志、处理明细（最近 1000 条，只在服务内存里）。"""
+        row = merge(must(tid))
+        j = live.get(tid)
+        items = list(j.items)[::-1] if j else []
+        light = lt.img_light if row["dataset"] == "img" else lt.gen_light
+        if j:
+            row["log"] = list(j.log)[-300:]
+        return dict(task=row, stages=lt.STAGES.get(row["action"], []), items=[light(x) for x in items[offset:offset + limit]],
+                    total_items=len(items), items_note="" if j else "处理明细只在服务内存里（最近 1000 条），服务重启后看不到；结果在「标注结果」里")
+
+    @app.get("/api/lt/tasks/{tid}/item/{n}")
+    def lt_item(tid: int, n: int):
+        j = live.get(tid)
+        it = next((x for x in (j.items if j else []) if x["n"] == n), None)
+        if not it:
+            raise HTTPException(404, "没有这条（只保留最近 1000 条，服务重启后清空）")
+        if j.params["dataset"] == "img":
+            return dict(kind=it["kind"], error=it.get("error"), img=it["img"], record=it.get("record"), exchange=it.get("exchange"))
+        return it
+
+    @app.post("/api/lt/tasks/{tid}/start")
+    async def lt_start(tid: int):
+        """开始 / 继续：按同样的参数排队再跑（有断点水印，已完成的不会重复调用模型；生成任务接着生成到目标条数）。"""
+        row = must(tid)
+        j = live.get(tid)
+        if (j and j.status in LIVE) or row["status"] in ("queued", "running"):
+            raise HTTPException(409, "这个任务已经在排队或在跑")
+        await asyncio.to_thread(store.update, tid, status="queued", error=None)
+        kick()
+        return merge(store.get(tid))
+
+    @app.post("/api/lt/tasks/{tid}/stop")
+    async def lt_stop(tid: int):
+        """停止：在跑的停下来；排队的移出队列。"""
+        j = live.get(tid)
+        if j and j.status in LIVE:
+            j.cancel = True
+            j.write("已请求停止：正在处理的几条返回后停止，没开始的不再请求")
+            return dict(ok=True)
+        row = must(tid)
+        if row["status"] == "queued":
+            await asyncio.to_thread(store.update, tid, status="cancelled", finished_at=_now())
+            return dict(ok=True, message="已移出队列")
+        return dict(ok=False, message="这个任务没有在跑")
+
+    @app.delete("/api/lt/tasks/{tid}")
+    def lt_delete(tid: int):
+        j = live.get(tid)
+        if j and j.status in LIVE:
+            raise HTTPException(409, "任务在跑，先停止")
+        live.pop(tid, None)
+        return dict(deleted=store.delete([tid]))
+
+    @app.post("/api/lt/tasks/clear")
+    def lt_clear_runs(payload: dict = Body(...)):
+        """清理运行记录：删这个数据集所有不在跑的任务记录（连同内存里的处理明细、日志）。标注结果不动。"""
+        ds = payload.get("ds") or ""
+        if ds not in lt.DATASETS:
+            raise HTTPException(400, "没选数据集")
+        ids = [i for i in store.finished_ids(ds) if not (live.get(i) and live[i].status in LIVE) and (store.get(i) or {}).get("status") != "queued"]
+        for i in ids:
+            live.pop(i, None)
+        return dict(deleted=store.delete(ids))
+
+    # ---------------- 标注结果（CS / GE / NAR：思维链表；IMG 用 /api/label/*）
+    def cot_ds(ds):
+        if ds not in lt.COT_DATASET:
+            raise HTTPException(400, f"{ds} 的标注结果不在思维链表里")
+        return lt.COT_DATASET[ds]
+
+    @app.get("/api/lt/results/summary")
+    def lt_results_summary(ds: str):
+        from workbench.repositories import cot_store
+        from workbench.services.fix import data_clean
+        try:
+            s = cot_store.stats(cot_ds(ds))
+            sets = lt.clean_sets(ds)
+            gen_all, gen_review = data_clean.count(sets, "all"), data_clean.count(sets, "review")
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise err(e) from e
+        num = lambda d: sum(v for v in d.values() if isinstance(v, int))  # noqa: E731
+        return dict(s, samples=num(gen_all), samples_review=num(gen_review), by_set=gen_all,
+                    no_cot=max(0, num(gen_all) - s["total"]))
+
+    @app.get("/api/lt/results")
+    def lt_results(ds: str, review: str = "", run_id: str = "", q: str = "", offset: int = 0, limit: int = 50):
+        from workbench.repositories import cot_store
+        try:
+            r = cot_store.page(cot_ds(ds), dict(review=review, run_id=run_id, q=q.strip()), offset, min(limit, 200))
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise err(e) from e
+        r["items"] = [lt.result_light(ds, x) for x in r["items"]]
+        return r
+
+    @app.get("/api/lt/result")
+    def lt_result(ds: str, id: str):  # noqa: A002
+        """一条标注结果：标准 JSON（感知 + 五步推理 + 结果 + 质检）+ 对应的生成样本。"""
+        from workbench.repositories import cot_store
+        from workbench.services.synth import td_view
+        std = cot_store.load(cot_ds(ds), [id]).get(id)
+        if not std:
+            raise HTTPException(404, f"没有 {id} 的标注结果（可能已被清理）")
+        try:
+            rec = td_view.get_record({"cs": "cs", "ge": "eval", "nar": "narr"}[ds], id, None)
+        except Exception:  # noqa: BLE001
+            rec = None
+        return dict(std=std, record=rec, sft=cot_gen.export_line(std, "sft_jsonl"))
+
+    @app.get("/api/lt/export")
+    def lt_export(ds: str, fmt: str = "std_jsonl", review: str = "", run_id: str = ""):
+        from workbench.repositories import cot_store
+        if fmt not in cot_gen.EXPORT_FORMATS:
+            raise HTTPException(400, f"不支持的格式 {fmt}")
+        dataset = cot_ds(ds)
+
+        def gen():
+            buf = []
+            for std in cot_store.iter_std(dataset, dict(review=review, run_id=run_id)):
+                line = cot_gen.export_line(std, fmt)
+                if line:
+                    buf.append(line)
+                if len(buf) >= 200:
+                    yield "".join(buf)
+                    buf = []
+            if buf:
+                yield "".join(buf)
+        name = f"{ds}_label_{fmt.replace('_jsonl', '')}_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"
+        return StreamingResponse(gen(), media_type="application/json; charset=utf-8", headers={"Content-Disposition": f"attachment; filename={name}"})
+
+    # ---------------- 清理标注结果
+    @app.get("/api/lt/clear/count")
+    def lt_clear_count(ds: str, scope: str = "all", methods: str = ""):
+        from workbench.services.fix import data_clean
+        if ds == "img":
+            from workbench.services.labeling import img_label
+            s = img_label.summary()
+            return dict(count={"review": s.get("review"), "legacy": s.get("legacy_n")}.get(scope, s.get("total")))
+        sets = lt.clean_sets(ds, [m for m in methods.split(",") if m])
+        if not sets:
+            raise HTTPException(400, "没选要清理的数据")
+        c = data_clean.count(sets, "review" if scope == "review" else "all")
+        return dict(count=sum(v for v in c.values() if isinstance(v, int)), by_set=c)
+
+    @app.post("/api/lt/clear")
+    async def lt_clear(payload: dict = Body(...)):
+        """清理标注结果。CS / GE / NAR：删生成的样本和它们的思维链，并清断点水印（清掉的下次重新生成）；
+        scope=review 只清样本或思维链需复核的。IMG：review / legacy / all，同原来的清理。"""
+        ds, scope = payload.get("ds") or "", payload.get("scope") or "all"
+        if ds not in lt.DATASETS or not lt.DATASETS[ds]["ready"]:
+            raise HTTPException(400, "这个数据集不能清理")
+        if busy(ds):
+            raise HTTPException(409, f"{lt.DATASETS[ds]['name']} 有任务在跑，先停止")
+        if ds == "img":
+            from workbench.services.labeling import img_label
+            scope = scope if scope in ("review", "legacy") else "all"
+            return dict(deleted=await asyncio.to_thread(img_label.clear, scope), scope=scope, log=[])
+        from workbench.services.fix import data_clean
+        sets = lt.clean_sets(ds, payload.get("methods") or None)
+        if not sets:
+            raise HTTPException(400, "没选要清理的数据")
+        logs = []
+        try:
+            res = await asyncio.to_thread(data_clean.clear, sets, "review" if scope == "review" else "all", logs.append)
+        except Exception as e:  # noqa: BLE001
+            raise err(e) from e
+        return dict(deleted=sum(v for v in res.values() if isinstance(v, int)), by_set=res, scope=scope, log=logs[-20:])

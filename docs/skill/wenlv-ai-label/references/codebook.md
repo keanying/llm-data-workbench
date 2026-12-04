@@ -11,8 +11,8 @@
 | GE | 讲解内容评价 | `ge_label` | `eval_task_id` | `examples/GE.json`（1 条） |
 | SEN | 游客反馈情感分析 | `sen_label` | `review_id` | `examples/SEN.json`（5 条） |
 | NAR | 智能叙事与个性化讲解 | `nar_label` | `request_id` | `examples/NAR.json`（1 条） |
-| REC | 票务产品组合推荐 | `rec_label` | `request_id` | `examples/REC.json`（2 条） |
-| PRI | 票务产品动态定价 | `pri_label` | `pricing_task_id` | `examples/PRI.json`（2 条） |
+| REC | 票务产品组合推荐 | `rec_label` | `request_id` | `examples/REC.json`（3 条） |
+| PRI | 票务产品动态定价 | `pri_label` | `pricing_task_id` | `examples/PRI.json`（3 条） |
 
 ## 五步推理在各数据集的含义
 
@@ -26,7 +26,7 @@
 | SEN | 看图与文字 | 抽取实体与评价点 | 对照码表归一 | 排除无依据情感 | 极性与条目 |
 | NAR | 读画像 | 推风格 | 选知识库内容 | 排除无依据内容 | 成稿与字数 |
 | REC | 分析用户画像 | 遍历可用库存 | 排除项归因（一票否决） | 四维评分定唯一推荐 | 构思话术 |
-| PRI | 读取外部时空特征 | 评估预订与预测客流（一致性校验） | 决策树命中即停 | 套用公式：取整、夹紧、限幅 | 合规自检 C1~C4，给出建议 |
+| PRI | 读取外部时空特征 | 评估预订与预测客流（一致性校验） | 决策树 T1~T5 命中即停 | 套用公式：取整，夹进限价 ∩ 限幅区间 | 合规自检 C1~C4，给出建议 |
 
 ## 多模态规则 MM1~MM7（validate 报错前缀）
 

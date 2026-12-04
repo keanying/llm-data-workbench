@@ -21,7 +21,7 @@ from workbench.repositories import migrations
 from workbench.repositories import schema
 from workbench.services.poi import review
 
-from workbench.api.routes import images, jobs, label, review as review_routes, settings as settings_routes, synth
+from workbench.api.routes import images, jobs, label, label_tasks, review as review_routes, settings as settings_routes, synth
 from workbench.api.service import Service
 from workbench.config import WEB_DIR, settings
 
@@ -35,6 +35,8 @@ def create_app(args, on_ready=None):
         loop.create_task(svc.worker())
         loop.create_task(svc.follow_worker())
         loop.create_task(svc.browser_scheduler())
+        if getattr(svc, "label_kick", None):
+            svc.label_kick()  # AI 标注任务排队执行器
         url = f"http://{args.host}:{args.port}"
         loop.call_later(0.5, lambda: print(f"服务已就绪：{url}  （浏览器打开即是工作台；Ctrl+C 停止）", flush=True))
         if on_ready:
@@ -104,7 +106,7 @@ def create_app(args, on_ready=None):
             svc.follow["paused"] = True
         return follow_state()
 
-    for mod in (review_routes, images, jobs, synth, label, settings_routes):
+    for mod in (review_routes, images, jobs, synth, label, label_tasks, settings_routes):
         mod.register(app, svc)
     return app
 

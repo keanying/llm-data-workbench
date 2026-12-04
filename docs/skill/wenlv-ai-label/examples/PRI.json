@@ -140,12 +140,12 @@
           "no": 3,
           "stage": "对照",
           "title": "确定定价策略（决策树）",
-          "content": "T1：预测 4800 ≤ 承载 5000 → 不命中。T2：水位 86.00% > 80%，且是否节假日 = 是 → 命中 T2，停止比对；虽然也落在 T3 的 60~80% 表述附近，命中即停，不叠加。",
+          "content": "T1：预测 4800 ≤ 承载 5000 → 不命中。T2：水位 86.00% > 80%，是否节假日 = 是，室外但天气晴朗、无恶劣天气 → 命中 T2，停止比对；水位也满足 T3（≥ 60% 维持），命中即停，不叠加。",
           "evidence": [
             {
               "type": "rule",
               "ref": "PRI-决策树 T2",
-              "quote": "库存水位 > 80% 且是否节假日 = 是 → 按溢价系数上调"
+              "quote": "旺季高水位：库存水位 > 80% 且是节假日，且不是户外景区遇恶劣天气 → 按溢价系数上调"
             },
             {
               "type": "rule",
@@ -163,7 +163,7 @@
           "no": 4,
           "stage": "排除",
           "title": "套用定价公式",
-          "content": "计算价 = 向下取整(120 × 1.4) = 168。间隔 134 小时 ≥ 24 小时，幅度上限保持 0.5，允许上限 = 向下取整(120 × 1.5) = 180，取较小值 168；再按保底 80、最高限价 200 夹紧，仍为 168。",
+          "content": "计算价 = 向下取整(120 × 1.4) = 168。间隔 134 小时 ≥ 24 小时，幅度上限保持 0.5，限幅区间 [60, 180]；与限价区间 [80, 200] 取交集为 [80, 180]，168 在区间内，建议价 168。",
           "evidence": [
             {
               "type": "raw",
@@ -188,7 +188,7 @@
             {
               "type": "rule",
               "ref": "PRI-计算",
-              "quote": "先算价（溢价向下取整）→ 再夹紧 → 最后限幅"
+              "quote": "先算价（溢价向下取整、折扣向上取整）→ 夹进限价 ∩ 限幅区间（间隔不足最小间隔时幅度上限减半）；区间为空停标上报"
             }
           ]
         },
@@ -233,8 +233,9 @@
       "calc": [
         "已售 = 3500 + 800 = 4300；水位 = 4300 / 5000 = 86.00%",
         "计算价 = floor(120 × 1.4) = 168",
-        "间隔 = 2026-12-21 23:59:59 − 2026-12-16 10:00:00 = 134 小时 ≥ 24 → 幅度上限 0.5，允许上限 floor(120 × 1.5) = 180 → min(168, 180) = 168",
-        "夹紧 max(80, min(200, 168)) = 168"
+        "间隔 = 2026-12-21 23:59:59 − 2026-12-16 10:00:00 = 134 小时 ≥ 24 → 幅度上限保持 0.5",
+        "允许区间 = 限价 [80, 200] ∩ 限幅 [ceil(120 × 0.5) = 60, floor(120 × 1.5) = 180] = [80, 180]",
+        "夹进区间 min(180, max(80, 168)) = 168"
       ],
       "checks": [
         {
@@ -263,7 +264,7 @@
         },
         {
           "id": "C4",
-          "rule": "距上次调价 ≥ 最小间隔",
+          "rule": "调价频率：距上次调价 ≥ 最小间隔；不足时调幅 ≤ 减半后的上限",
           "value": "134 小时 ≥ 24 小时",
           "pass": true
         }
@@ -334,7 +335,342 @@
         "产品文档示例",
         "命中即停"
       ],
-      "notes": "照产品文档《AI 模型标注用例 v2.0》PRI 示例整理；pricing_task_id 为构造值。today_count、online_reserved_t7/t3、forecast、supply、snapshot_time 及 pricing_rules 里除 cur_price / max_guaranteed_price 外的字段是示例里有、客户语料暂无的字段，英文名暂定。决策树只写了示例里出现的 T1、T2，完整规则待产品补充。"
+      "notes": "照产品文档《AI 模型标注用例 v2.0》PRI 示例整理；pricing_task_id 为构造值。today_count、online_reserved_t7/t3、forecast、supply、snapshot_time 及 pricing_rules 里除 cur_price / max_guaranteed_price 外的字段是示例里有、客户语料暂无的字段，英文名暂定。决策树按工作台定稿的 T1~T5（客户确认由我们按行业常规定）。"
+    }
+  },
+  {
+    "schema": "ai-label/2.0",
+    "sample_id": "pril_demo_T4_2026-11-20_v1",
+    "task": "PRI",
+    "task_name": "票务产品动态定价",
+    "modalities": [
+      "text"
+    ],
+    "raw": {
+      "pricing_task_id": "pri_demo_T4_2026-11-20",
+      "snapshot_time": "2026-11-17 20:00:00",
+      "product": {
+        "ticket_id": "D201",
+        "ticket_name": "云栖山森林公园成人票",
+        "scenic_id": "DEMO_SCENIC_201",
+        "scenic_name": "云栖山森林公园",
+        "province": "浙江省",
+        "city": "杭州市",
+        "is_indoor": "否"
+      },
+      "target_date": "2026-11-20",
+      "weekday": "周四",
+      "booking_data": {
+        "today_count": 60,
+        "last_day_count": 420,
+        "total_stock_qty": 3000,
+        "last_stock_qty": 2520,
+        "last_3_day_count": 35,
+        "last_7_day_count": 48,
+        "yoy_last_3_day_count": -0.22,
+        "last_7_day_refund_count": 9,
+        "online_reserved_t7": 210,
+        "online_reserved_t3": 380
+      },
+      "current_day_booking_count": 900,
+      "forecast": {
+        "model_name": "客流预测 v2.3",
+        "predict_time": "2026-11-17 02:00:00",
+        "p90_upper": 1150
+      },
+      "region_feature": {
+        "is_holiday": "否",
+        "holiday_name": null,
+        "business_season": "秋冬淡季",
+        "cold_or_summer_vacation": "无",
+        "tmp_info": "多云",
+        "min_tmp": 4,
+        "max_tmp": 13,
+        "actity_name": null
+      },
+      "supply": {
+        "max_capacity": 6000,
+        "competitor_avg_price": 95,
+        "channel_prices": {
+          "官网": 120,
+          "OTA-A": 115,
+          "线下窗口": 120
+        }
+      },
+      "pricing_rules": {
+        "cur_price": 120,
+        "max_guaranteed_price": 200,
+        "min_guaranteed_price": 80,
+        "premium_coef": 1.3,
+        "discount_coef": 0.7,
+        "max_change_ratio": 0.5,
+        "min_interval_hours": 24,
+        "last_adjust_time": "2026-11-17 08:00:00"
+      }
+    },
+    "raw_hidden": [],
+    "prelabel": null,
+    "media": [],
+    "perception": [],
+    "reasoning": {
+      "steps": [
+        {
+          "no": 1,
+          "stage": "观察",
+          "title": "读取外部时空特征",
+          "content": "是否节假日 = 否，业务季节秋冬淡季，不在寒暑假，目标日周四；天气多云 4~13℃，户外景区但不是恶劣天气；没有节庆活动 → 弱需求场景。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "region_feature.is_holiday",
+              "quote": "否"
+            },
+            {
+              "type": "raw",
+              "ref": "region_feature.business_season",
+              "quote": "秋冬淡季"
+            },
+            {
+              "type": "raw",
+              "ref": "region_feature.tmp_info",
+              "quote": "多云"
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "stage": "提取",
+          "title": "评估预订数据与预测客流",
+          "content": "已售 = 昨日累计 420 + 今日实时 60 = 480；库存水位 480 / 3000 = 16.00%。一致性校验：3000 − 480 = 2520，与剩余库存 2520 一致，偏差 0.0%（≤5%）。预测客流 900，远低于承载 6000；近 3 日日均 35 < 近 7 日日均 48，同比 −0.22，需求在走弱。距目标日 3 天。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "booking_data.last_day_count",
+              "quote": "420"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.today_count",
+              "quote": "60"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.last_stock_qty",
+              "quote": "2520"
+            },
+            {
+              "type": "raw",
+              "ref": "current_day_booking_count",
+              "quote": "900"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.last_3_day_count",
+              "quote": "35"
+            },
+            {
+              "type": "raw",
+              "ref": "booking_data.last_7_day_count",
+              "quote": "48"
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "stage": "对照",
+          "title": "确定定价策略（决策树）",
+          "content": "T1：预测 900 ≤ 承载 6000 → 不命中。T2：水位 16.00% 不到 80%，且非节假日 → 不命中。T3：水位 16.00% < 60% → 不命中。T4：水位 16.00% < 30%，非节假日，距目标日 3 天 ≤ 7，近 3 日 35 ≤ 近 7 日 48 → 命中 T4，停止比对。",
+          "evidence": [
+            {
+              "type": "rule",
+              "ref": "PRI-决策树 T4",
+              "quote": "滞销清库存：库存水位 < 30%、非节假日、距目标日 ≤ 7 天，且近 3 日日均 ≤ 近 7 日日均（需求没在回升）→ 按折扣系数下调"
+            },
+            {
+              "type": "rule",
+              "ref": "PRI-决策树",
+              "quote": "自上而下，命中即停"
+            },
+            {
+              "type": "raw",
+              "ref": "target_date",
+              "quote": "2026-11-20"
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "stage": "排除",
+          "title": "套用定价公式",
+          "content": "计算价 = 向上取整(120 × 0.7) = 84。距上次调价 12 小时 < 最小间隔 24 小时，幅度上限 0.5 减半为 0.25，限幅区间 [90, 150]；与限价区间 [80, 200] 取交集为 [90, 150]，84 低于下限，取 90。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "pricing_rules.cur_price",
+              "quote": "120"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.discount_coef",
+              "quote": "0.7"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.last_adjust_time",
+              "quote": "2026-11-17 08:00:00"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.min_interval_hours",
+              "quote": "24"
+            },
+            {
+              "type": "rule",
+              "ref": "PRI-计算",
+              "quote": "先算价（溢价向下取整、折扣向上取整）→ 夹进限价 ∩ 限幅区间（间隔不足最小间隔时幅度上限减半）；区间为空停标上报"
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "stage": "结论",
+          "title": "合规性自检，确定最终建议",
+          "content": "C1 90 ≤ 200；C2 90 ≥ 80（高出 10 元）；C3 |90 − 120| / 120 = 25.0% ≤ 减半后上限 25%；C4 距上次调价 12 小时 < 24 小时，已按减半上限执行，调幅 25.0% ≤ 25%。将票价由 120 元下调至 90 元，降幅 25%。",
+          "evidence": [
+            {
+              "type": "raw",
+              "ref": "pricing_rules.max_guaranteed_price",
+              "quote": "200"
+            },
+            {
+              "type": "raw",
+              "ref": "pricing_rules.min_guaranteed_price",
+              "quote": "80"
+            },
+            {
+              "type": "rule",
+              "ref": "PRI-输出",
+              "quote": "合规自检要写数值，只写已合规不算"
+            }
+          ]
+        }
+      ],
+      "summary": "秋冬淡季工作日、非节假日，已售420加60共480，与剩余2520自洽，水位仅16%，近3日日均35低于近7日48，需求走弱，距目标日3天，命中决策树T4滞销清库存。按折扣系数0.7向上取整得84元；距上次调价仅12小时不足24小时，幅度上限减半为25%，限幅下限90元，建议下调到90元，降幅25%，未破80元保底。"
+    },
+    "output": {
+      "action": "下调",
+      "rule_id": "T4",
+      "current_price": 120,
+      "suggest_price": 90,
+      "change_ratio": -0.25,
+      "confidence": 0.8,
+      "calc": [
+        "已售 = 420 + 60 = 480；水位 = 480 / 3000 = 16.00%",
+        "计算价 = ceil(120 × 0.7) = 84",
+        "间隔 = 2026-11-17 20:00:00 − 2026-11-17 08:00:00 = 12 小时 < 24 → 幅度上限减半为 0.25",
+        "允许区间 = 限价 [80, 200] ∩ 限幅 [ceil(120 × 0.75) = 90, floor(120 × 1.25) = 150] = [90, 150]",
+        "夹进区间 min(150, max(90, 84)) = 90"
+      ],
+      "checks": [
+        {
+          "id": "D1",
+          "rule": "数据一致性：总库存 − 已售 = 剩余库存，偏差 ≤ 5%",
+          "value": "3000 − 480 = 2520，剩余 2520，偏差 0.0%",
+          "pass": true
+        },
+        {
+          "id": "C1",
+          "rule": "建议价 ≤ 最高限价",
+          "value": "90 ≤ 200，余量 110 元",
+          "pass": true
+        },
+        {
+          "id": "C2",
+          "rule": "建议价 ≥ 最低保底价",
+          "value": "90 ≥ 80，高出 10 元",
+          "pass": true
+        },
+        {
+          "id": "C3",
+          "rule": "调价幅度 ≤ 幅度上限（间隔不足时为减半后的上限）",
+          "value": "|90 − 120| / 120 = 25.0% ≤ 25%",
+          "pass": true
+        },
+        {
+          "id": "C4",
+          "rule": "调价频率：距上次调价 ≥ 最小间隔；不足时调幅 ≤ 减半后的上限",
+          "value": "12 小时 < 24 小时 → 上限减半为 25%，调幅 25.0% ≤ 25%",
+          "pass": true
+        }
+      ],
+      "reason": "非节假日淡季工作日，库存水位 16.00%（480 / 3000），近 3 日日均 35 低于近 7 日日均 48，距目标日 3 天 → 命中 T4 滞销清库存。按折扣系数 0.7 向上取整得 84 元；距上次调价 12 小时不足 24 小时，幅度上限减半为 25%，取限幅下限 90 元，降幅 25%，未破 80 元保底。"
+    },
+    "quality": {
+      "needs_review": false,
+      "flags": [],
+      "checks": [
+        {
+          "rule": "建议价为整数元，不给区间",
+          "pass": true
+        },
+        {
+          "rule": "合规自检 C1~C4 写数值",
+          "pass": true
+        },
+        {
+          "rule": "不用事后真值（实际入园 / 实际销量）",
+          "pass": true
+        },
+        {
+          "rule": "MM1 模态声明与媒体索引",
+          "pass": true
+        },
+        {
+          "rule": "MM2 媒体全覆盖（每个媒体都有感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM3 定位合法（bbox / 字符区间 / 时间）",
+          "pass": true
+        },
+        {
+          "rule": "MM4 证据可追溯（感知被引用、raw 路径与原文一致）",
+          "pass": true
+        },
+        {
+          "rule": "MM5 推理落地（第 1、2 步引用感知）",
+          "pass": true
+        },
+        {
+          "rule": "MM6 感知中立（不认名字、不下断言）",
+          "pass": true
+        },
+        {
+          "rule": "MM7 任务约束与答案隔离",
+          "pass": true
+        }
+      ]
+    },
+    "meta": {
+      "dataset": "pri_label",
+      "model": "（样例：按标注规则人工撰写）",
+      "prompt_version": "pri_label_v2",
+      "labeled_at": "2026-12-03 10:00:00",
+      "confidence": 0.85,
+      "watermark": {
+        "dataset": "pri_label",
+        "key": "pri_demo_T4_2026-11-20|1",
+        "run_id": "样例"
+      },
+      "source_record_id": "pri_demo_T4_2026-11-20",
+      "origin": "构造",
+      "difficulty": "中",
+      "tags": [
+        "滞销清库存",
+        "折扣向上取整",
+        "间隔不足上限减半"
+      ],
+      "notes": "构造样例（景区、ID 均为虚构），演示工作台定稿的决策树 T4、折扣向上取整、距上次调价不足最小间隔时幅度上限减半与限幅兜底。"
     }
   },
   {

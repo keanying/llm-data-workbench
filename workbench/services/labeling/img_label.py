@@ -608,7 +608,7 @@ def _f(v):
 def sft_sample(rec, style="think"):
     """微调样本：完整结构 → 标准 JSON（ai-label/2.0）→ messages。和七个数据集同一套转换，候选来源 / 干扰项身份不进样本。"""
     std = standard.from_img_record(rec)
-    return standard.to_swift(std, "think") if style == "swift" else standard.to_sft(std, style)
+    return standard.to_train(std, style)
 
 
 # ---------------------------------------------------------------- 标注一张
@@ -887,11 +887,13 @@ def summary():
     return r
 
 
-SFT_FMTS = {"sft_jsonl": "think", "sft_split_jsonl": "split", "sft_swift_jsonl": "swift"}  # 微调样本：只出调过模型、质检通过、标准校验通过的
+SFT_FMTS = {"sft_jsonl": "think", "sft_split_jsonl": "split", "sft_swift_jsonl": "swift", "sft_sharegpt_jsonl": "sharegpt", "sft_alpaca_jsonl": "alpaca"}  # 微调样本：只出调过模型、质检通过、标准校验通过的
 EXPORT_FMTS = {"std_jsonl": "标准 JSON（ai-label/2.0 多模态思维链，原始记录原样）",
                "sft_jsonl": "微调样本 · think（<think>感知 + 五步推理</think><answer>结果</answer>）",
                "sft_split_jsonl": "微调样本 · reasoning_content 与结果分开",
                "sft_swift_jsonl": "微调样本 · ms-swift / LLaMA-Factory（<image> 占位）",
+               "sft_sharegpt_jsonl": "微调样本 · ShareGPT（conversations + images）",
+               "sft_alpaca_jsonl": "微调样本 · Alpaca（instruction / input / output + images）",
                "full_jsonl": "完整结构 JSONL", "full_json": "完整结构 JSON",
                "csv_task": f"CSV · {TASK_TABLE}", "csv_candidate": f"CSV · {CAND_TABLE}", "csv_feature": f"CSV · {FEATURE_TABLE}", "csv_step": f"CSV · {STEP_TABLE}"}
 
@@ -967,7 +969,7 @@ def export_iter(f, fmt="full_jsonl"):
                 std = standard.from_img_record(rec)
                 if std["quality"]["needs_review"]:  # 标准校验没过（如 v1 旧数据没有 bbox）不进微调样本
                     continue
-                obj = standard.to_swift(std, "think") if SFT_FMTS[fmt] == "swift" else standard.to_sft(std, SFT_FMTS[fmt])
+                obj = standard.to_train(std, SFT_FMTS[fmt])
             else:
                 obj = rec
             s = json.dumps(obj, ensure_ascii=False)

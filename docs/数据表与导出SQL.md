@@ -51,7 +51,7 @@
 | `dwd_img_label_reason_step_di` | `label_task_id` + `step_no` | 推理链：主体形态 → 材质结构 → 环境光线 → 逐一排除 → 结论 |
 
 - `dwd_img_label_task_di.record_id` = 交付图片的 `record_id`（`ods_prd_poi_image_di` / `scenic_poi_image`）；`scenic_id` 是图片来源景区，候选表的 `scenic_id` 对客户景区表。
-- 导出（`GET /api/label/export?fmt=…`，筛选同「AI 标注」页）：`std_jsonl` 标准 JSON（ai-label/2.0）；`sft_jsonl` / `sft_split_jsonl` / `sft_swift_jsonl` 微调样本（只出 `model_called = 1 AND needs_review = 0`，且标准校验通过）；`full_jsonl` / `full_json` 四张表拼好的完整结构；
+- 导出（`GET /api/label/export?fmt=…`，筛选同「AI 标注」页）：`std_jsonl` 标准 JSON（ai-label/2.0）；`sft_jsonl` / `sft_split_jsonl` / `sft_swift_jsonl` / `sft_sharegpt_jsonl` / `sft_alpaca_jsonl` 微调样本（只出 `model_called = 1 AND needs_review = 0`，且标准校验通过）；`full_jsonl` / `full_json` 四张表拼好的完整结构；
   `csv_task` / `csv_candidate` / `csv_feature` / `csv_step` 各表原样（明细表按任务表的筛选条件 JOIN）。
 
 ### 4c. 生成水印（断点续跑）
@@ -106,7 +106,26 @@
 | `created_at` / `updated_at` | 第一次写入 / 最后覆盖的时间 |
 
 - 生成记录本身的表不动（客服会话的 `source` 每轮都存一份，把思维链塞进去太占空间），导出时按记录 ID 来这张表取；生成记录的 `source.cot` 记状态。
-- 清理数据（训练数据页「清理数据」）删样本时同步删这张表的对应行。
+- 清理标注结果（「AI 标注」页右上角「清理」）删样本时同步删这张表的对应行。
+
+### 4e. AI 标注任务记录（工具自建，`repositories/label_runs.py`，第一次用时自动建）
+
+| 表 | 主键 | 内容 |
+|---|---|---|
+| `dwd_ai_label_run` | `id`（自增） | 「AI 标注」页每个标注任务一行：数据集、任务类型、参数、状态、阶段、进度、统计、最近 300 行日志。服务重启后还在。表名默认 `dwd_ai_label_run`，要改在 `config.yaml` 的 `tables.label_run` 加一行（或环境变量 `LABEL_RUN_TABLE`） |
+
+| 列 | 说明 |
+|---|---|
+| `dataset` | `img` / `cs` / `ge` / `nar`（`sen` 等原始语料表接入） |
+| `action` | `generate` 生成 + 思维链（CS / GE / NAR）/ `fill` 给已有数据补写 / 复查思维链 / `label` 直接标注（IMG） |
+| `params` | 任务参数（JSON）。生成任务的 `count` 是目标条数，几通 / 几版运行时自动配置，记在 `stats.plan` |
+| `status` | `created` 未开始 / `queued` 排队 / `running` / `done` / `failed` / `cancelled` 已停止 / `interrupted` 服务重启时没跑完 |
+| `stage` / `done` / `total` | 当前阶段（`gen` 生成 + 思维链、`repair` 补写失败的思维链、`fill`、`label`）和进度 |
+| `stats` | 统计（JSON）：成功 / 需复核 / 不合格 / 调用失败、思维链通过 / 需复核 / 失败、`run_id`（这次任务的生成批次，逗号分隔）、`plan`（自动配置）、`repair`（补写结果） |
+| `log` / `error` | 最近 300 行日志、失败原因 |
+
+- 逐条的处理明细（提示词、模型返回）只在服务内存里（最近 1000 条），不入表。
+- 「清理 → 清理运行记录」删这个数据集所有不在跑、不在排队的行；标注结果不动。
 
 ## 二、表之间怎么关联
 

@@ -46,7 +46,7 @@ STAGE_HINT = {
     "SEN": ["看图与文字", "抽取实体与评价点", "对照码表归一", "排除无依据情感", "极性与条目"],
     "NAR": ["读画像", "推风格", "选知识库内容", "排除无依据内容", "成稿与字数"],
     "REC": ["分析用户画像", "遍历可用库存", "排除项归因（一票否决）", "四维评分定唯一推荐", "构思话术"],
-    "PRI": ["读取外部时空特征", "评估预订与预测客流（一致性校验）", "决策树命中即停", "套用公式：取整、夹紧、限幅", "合规自检 C1~C4，给出建议"],
+    "PRI": ["读取外部时空特征", "评估预订与预测客流（一致性校验）", "决策树 T1~T5 命中即停", "套用公式：取整，夹进限价 ∩ 限幅区间", "合规自检 C1~C4，给出建议"],
 }
 # REC 按《文旅 CoT 标注协议 v1.2》（docs/CoT标注协议v1.2.md）：校验、渲染都走 labeling/cot.py，这里不另写一套规则
 COT_TASKS = {"REC"}
@@ -108,7 +108,7 @@ SFT_SYSTEM_TASK = {
     "SEN": "任务：游客反馈情感分析。评论配图先感知，再和文字对齐：图能佐证、无关或与文字矛盾都要写明；情感以文字为准，图只作佐证，不单凭图新增情感；实体按通用实体标签表（8 大类 / 29 子类）归一，一个实体的一个评价点一条，褒贬分开，最多 5 条；极性只用正面 / 中性 / 负面，评分不作依据。",
     "NAR": "任务：个性化讲解。风格由画像推出（出游客群优先），只用知识库里的内容，宁可讲得薄、不可讲得假；不超过字数上限。",
     "REC": "任务：票务组合推荐（按 CoT 协议 v1.2，导出时用协议模板的系统提示）。先读画像，再逐个遍历可售产品：重复消费、已含权益、客群不符、售罄、年龄不符一票否决，其余按客群 40 + 痛点 30 + 库存 15 + 价格 15 打分，只推 1 个，写出次优与分差；全部不合适就不推。话术 80~150 字，价格与列表一致，权益只取产品说明，不用绝对化用语、不虚构稀缺、不暴露画像字段，最后一句行动召唤。",
-    "PRI": "任务：票务动态定价。先读时空特征，再核对预订数据（剩余库存 = 总库存 − 已售，差异 ≤5%）；按决策树自上而下命中即停；库存水位按票数算；当前执行价优先，缺失回落展示价，同一批不混用；建议价：溢价 = 当前价 × 溢价系数向下取整、折扣 = 当前价 × 折扣系数向上取整 → 夹在保底价与最高限价之间 → 最后限幅（默认 0.5，距上次调价不足最小间隔时上限减半），整数元、不给区间；C1~C4 合规自检逐条写数值；不用实际入园、实际销量等事后数据。口径缺失或规则没定义时停标上报，不自行定算法。",
+    "PRI": "任务：票务动态定价。先读时空特征，再核对预订数据（剩余库存 = 总库存 − 已售，差异 ≤5%）；按决策树自上而下命中即停（T1 预测客流 > 承载 → 溢价上调；T2 水位 > 80% 且节假日、非户外恶劣天气 → 溢价上调；T3 水位 ≥ 60% → 维持；T4 水位 < 30%、非节假日、距目标日 ≤ 7 天且近 3 日日均 ≤ 近 7 日 → 折扣下调；T5 其余维持）；库存水位按票数算；当前执行价优先，缺失回落展示价，同一批不混用；建议价：溢价 = 当前价 × 溢价系数向下取整、折扣 = 当前价 × 折扣系数向上取整 → 夹进「限价 ∩ 限幅」区间（限幅默认 0.5，距上次调价不足最小间隔时上限减半；区间为空停标上报），整数元、不给区间；C1~C4 合规自检逐条写数值；不用实际入园、实际销量等事后数据。口径缺失或规则没定义时停标上报，不自行定算法。",
 }
 
 
@@ -445,12 +445,81 @@ def _hours(a, b):
         return None
 
 
+# PRI 决策树（工作台定稿：客户文档只给了 T2 全文和 T1 / T3 的片段，客户确认按行业常规由我们定）。自上而下，命中即停。
+# 水位 = (昨日累计 + 今日实时) / 总库存（按票数）；预测客流 = current_day_booking_count；距目标日 = target_date − snapshot_time 的日期差。
+PRI_TREE = [
+    ("T1", "超载风险：预测客流 > 日最大承载量 → 按溢价系数上调（同时提示限流 / 分时预约）", "上调"),
+    ("T2", "旺季高水位：库存水位 > 80% 且是节假日，且不是户外景区遇恶劣天气 → 按溢价系数上调", "上调"),
+    ("T3", "需求健康：库存水位 ≥ 60%（未命中 T1、T2）→ 维持，不追价", "维持"),
+    ("T4", "滞销清库存：库存水位 < 30%、非节假日、距目标日 ≤ 7 天，且近 3 日日均 ≤ 近 7 日日均（需求没在回升）→ 按折扣系数下调", "下调"),
+    ("T5", "其余 → 维持", "维持"),
+]
+PRI_BAD_WEATHER = re.compile(r"雨|雪|雷|暴|大风|沙尘|冰雹|台风|寒潮|高温|雾霾|预警")
+
+
+def _days(a, b):
+    from datetime import date
+    try:
+        f = lambda v: date.fromisoformat(str(v)[:10])  # noqa: E731
+        return (f(a) - f(b)).days
+    except (TypeError, ValueError):
+        return None
+
+
+def pri_branch(raw):
+    """按 PRI_TREE 判定命中分支 → (rule_id, 动作, 逐支比对记录)。缺某一支要用的字段时该支记「跳过」，不算命中。"""
+    b, rf, sup = raw.get("booking_data") or {}, raw.get("region_feature") or {}, raw.get("supply") or {}
+    sold = (b.get("last_day_count") or 0) + (b.get("today_count") or 0)
+    stock = b.get("total_stock_qty")
+    w = sold / stock if stock else None
+    fc, cap = raw.get("current_day_booking_count"), sup.get("max_capacity")
+    holiday = rf.get("is_holiday") == "是"
+    outdoor_bad = (raw.get("product") or {}).get("is_indoor") == "否" and bool(PRI_BAD_WEATHER.search(str(rf.get("tmp_info") or "")))
+    d = _days(raw.get("target_date"), raw.get("snapshot_time"))
+    r3, r7 = b.get("last_3_day_count"), b.get("last_7_day_count")
+    ws = "—" if w is None else f"{w:.2%}"
+    tests = [
+        ("T1", None if fc is None or cap is None else fc > cap,
+         f"预测 {fc}，缺日最大承载量" if cap is None else f"预测 {fc} {'>' if fc is not None and fc > cap else '≤'} 承载 {cap}"),
+        ("T2", None if w is None else (w > 0.8 and holiday and not outdoor_bad),
+         f"水位 {ws}，节假日 = {rf.get('is_holiday')}" + ("，户外恶劣天气" if outdoor_bad else "")),
+        ("T3", None if w is None else w >= 0.6, f"水位 {ws}"),
+        ("T4", None if w is None or d is None or r3 is None or r7 is None else (w < 0.3 and not holiday and d <= 7 and r3 <= r7),
+         f"水位 {ws}，节假日 = {rf.get('is_holiday')}，距目标日 {d} 天，近 3 日 {r3} / 近 7 日 {r7}"),
+        ("T5", True, "兜底"),
+    ]
+    trace = []
+    for (rid, _, act), (_, hit, note) in zip(PRI_TREE, tests):
+        if hit:
+            trace.append(f"{rid}：{note} → 命中")
+            return rid, act, trace
+        trace.append(f"{rid}：{note} → {'跳过（缺字段）' if hit is None else '不命中'}")
+    return "T5", "维持", trace
+
+
+def pri_window(raw, cur):
+    """建议价允许区间 = 限价区间 ∩ 限幅区间 → (下限, 上限, 生效的幅度上限, 说明)。
+    限价（保底 / 最高）是硬约束，限幅（默认 0.5，距上次调价不足最小间隔时减半）是平滑约束；两者同时满足，区间为空就停标上报。
+    客户文档两页的先后（先夹紧再限幅 / 先限幅再夹紧）只在区间为空时结果不同，这里两条都要满足，空就不出价。"""
+    import math
+    r = raw.get("pricing_rules") or {}
+    cap = r.get("max_change_ratio") if r.get("max_change_ratio") is not None else 0.5
+    notes = []
+    gap = _hours(raw.get("snapshot_time"), r.get("last_adjust_time"))
+    if gap is not None and r.get("min_interval_hours") is not None and gap < r["min_interval_hours"]:
+        cap /= 2
+        notes.append(f"距上次调价 {gap:.0f} 小时 < {r['min_interval_hours']} 小时 → 幅度上限减半为 {cap:g}")
+    lo, hi = r.get("min_guaranteed_price"), r.get("max_guaranteed_price")
+    down, up = math.ceil(round(cur * (1 - cap), 6)), math.floor(round(cur * (1 + cap), 6))
+    a, b = max(down, lo) if lo is not None else down, min(up, hi) if hi is not None else up
+    notes.append(f"允许区间 = 限价 [{lo}, {hi}] ∩ 限幅 [{down}, {up}] = [{a}, {b}]")
+    return a, b, cap, notes
+
+
 def pri_expected(raw, action):
-    """PRI 计算口径（《AI 模型标注用例 v2.0》PRI「计算与约束」）：
-    ① 先算价：溢价 = 当前执行价 × 溢价系数，向下取整；折扣 = 当前执行价 × 折扣系数，向上取整；
-    ② 再夹紧：max(最低保底价, min(最高限价, 计算价))；
-    ③ 最后限幅：|建议价 − 当前价| / 当前价 ≤ 幅度上限（默认 0.5）；距上次调价不足最小间隔时上限再减半。
-    当前执行价缺失时回落展示价（raw.pricing_rules.display_price，同一批不得混用）。返回 (建议价, 算式列表)；缺口径返回 (None, [])。"""
+    """PRI 计算口径：① 先算价：溢价 = 当前执行价 × 溢价系数，向下取整；折扣 = 当前执行价 × 折扣系数，向上取整；
+    ② 夹进允许区间（限价 ∩ 限幅，见 pri_window）。当前执行价缺失时回落展示价（raw.pricing_rules.display_price，同一批不得混用）。
+    返回 (建议价, 算式列表)；缺口径返回 (None, [])；限价与限幅冲突（区间为空）返回 (None, [… "冲突：…"])。"""
     import math
     r = raw.get("pricing_rules") or {}
     cur = r.get("cur_price") or r.get("display_price")
@@ -460,19 +529,13 @@ def pri_expected(raw, action):
     x = round(cur * coef, 6)
     p = math.floor(x) if action == "上调" else math.ceil(x)
     calc = [f"计算价 = {'floor' if action == '上调' else 'ceil'}({cur:g} × {coef:g}) = {p}"]
-    lo, hi = r.get("min_guaranteed_price"), r.get("max_guaranteed_price")
-    if lo is not None or hi is not None:
-        q = max(lo if lo is not None else p, min(hi if hi is not None else p, p))
-        calc.append(f"夹紧 max({lo}, min({hi}, {p})) = {q}")
-        p = q
-    cap = r.get("max_change_ratio") if r.get("max_change_ratio") is not None else 0.5
-    gap = _hours(raw.get("snapshot_time"), r.get("last_adjust_time"))
-    if gap is not None and r.get("min_interval_hours") is not None and gap < r["min_interval_hours"]:
-        cap /= 2
-        calc.append(f"距上次调价 {gap:.0f} 小时 < {r['min_interval_hours']} 小时 → 幅度上限减半为 {cap:g}")
-    up, down = math.floor(round(cur * (1 + cap), 6)), math.ceil(round(cur * (1 - cap), 6))
-    q = min(up, max(down, p))
-    calc.append(f"限幅 [{down}, {up}] → {q}")
+    a, b, _, notes = pri_window(raw, cur)
+    calc += notes
+    if a > b:
+        calc.append(f"冲突：限价区间与限幅区间不相交（当前价 {cur:g} 本身越界），停标上报")
+        return None, calc
+    q = min(b, max(a, p))
+    calc.append(f"夹进区间 min({b}, max({a}, {p})) = {q}")
     return q, calc
 
 
@@ -480,6 +543,12 @@ def _pri_problems(raw, out):
     ps = []
     rules = raw.get("pricing_rules") or {}
     act = out.get("action")
+    if not re.search(r"\d", str(out.get("reason") or "")):
+        ps.append("PRI 判定理由要引用具体数字，不能写「感觉偏低」")
+    snap, pred = raw.get("snapshot_time"), (raw.get("forecast") or {}).get("predict_time")
+    gap = _hours(snap, pred)
+    if gap is not None and gap < 0:
+        ps.append(f"PRI 客流预测时间 {pred} 晚于快照时点 {snap}：用了 T+N 才有的信息（数据穿越）")
     if act == "停标上报":
         if out.get("suggest_price") is not None or out.get("rule_id"):
             ps.append("PRI 停标上报时 suggest_price、rule_id 应为 null")
@@ -496,20 +565,27 @@ def _pri_problems(raw, out):
     lo, hi = rules.get("min_guaranteed_price"), rules.get("max_guaranteed_price")
     if lo is not None and sug < lo or hi is not None and sug > hi:
         ps.append(f"PRI 建议价 {sug} 超出保底 {lo} ~ 封顶 {hi}")
+    rid, tree_act, trace = pri_branch(raw)
+    if out.get("rule_id") != rid:
+        ps.append(f"PRI 决策树应命中 {rid}（{'；'.join(trace)}）")
     if cur:
         ratio = round((sug - cur) / cur, 4)
         if out.get("change_ratio") is None or abs(out["change_ratio"] - ratio) > 1e-3:
             ps.append(f"PRI change_ratio 应为 {ratio}")
-        lim = rules.get("max_change_ratio")
-        if lim is not None and abs(ratio) > lim + 1e-9:
-            ps.append(f"PRI 单次调幅 {ratio:.0%} 超过限幅 {lim:.0%}")
+        _, _, lim, _ = pri_window(raw, cur)
+        if abs(ratio) > lim + 1e-9:
+            ps.append(f"PRI 单次调幅 {ratio:.0%} 超过限幅 {lim:.0%}（距上次调价不足最小间隔时上限减半）")
         want = "上调" if sug > cur else "下调" if sug < cur else "维持"
         if act != want:
             ps.append(f"PRI action 应为「{want}」")
-    if act in ("上调", "下调"):
-        exp, calc = pri_expected(raw, act)
-        if exp is not None and sug != exp:
-            ps.append(f"PRI 建议价按计算口径应为 {exp}（{'；'.join(calc)}；溢价向下取整、折扣向上取整 → 夹紧 → 限幅，间隔不足上限减半）")
+        if tree_act in ("上调", "下调") and out.get("rule_id") == rid:
+            exp, calc = pri_expected(raw, tree_act)
+            if exp is None and calc:
+                ps.append(f"PRI {calc[-1]}")
+            elif exp is not None and sug != exp:
+                ps.append(f"PRI 建议价按计算口径应为 {exp}（{'；'.join(calc)}；溢价向下取整、折扣向上取整 → 夹进限价 ∩ 限幅区间，间隔不足上限减半）")
+        elif tree_act == "维持" and out.get("rule_id") == rid and sug != cur:
+            ps.append(f"PRI 命中 {rid} 应维持原价 {cur}")
     ids = {c.get("id") for c in out.get("checks") or []}
     for c in ("C1", "C2", "C3", "C4"):
         if c not in ids:
@@ -713,6 +789,40 @@ def to_swift(std, style="think", audio=True, bbox="norm"):
     row.update({k: v for k, v in extra.items() if v})
     return row
 
+
+
+def to_sharegpt(std, audio=True, bbox="norm"):
+    """标准 JSON → ShareGPT 格式（LLaMA-Factory formatting=sharegpt 直接读）：{system, conversations[{from: human/gpt, value}], images…}。
+    内容与 to_swift(think) 相同（<image> 占位、<think> + <answer>），只换外层字段名。"""
+    row = to_swift(std, "think", audio=audio, bbox=bbox)
+    msgs = row.pop("messages")
+    out = {"id": row.pop("id"), "task": row.pop("task")}
+    sys_ = [m["content"] for m in msgs if m["role"] == "system"]
+    if sys_:
+        out["system"] = sys_[0]
+    out["conversations"] = [{"from": "human" if m["role"] == "user" else "gpt", "value": m["content"]} for m in msgs if m["role"] != "system"]
+    out.update(row)  # images / audios / videos
+    return out
+
+
+def to_alpaca(std, audio=True, bbox="norm"):
+    """标准 JSON → Alpaca 格式（单轮指令：{system, instruction, input, output, images…}，LLaMA-Factory formatting=alpaca 直接读）。"""
+    row = to_sharegpt(std, audio=audio, bbox=bbox)
+    conv = row.pop("conversations")
+    return {"id": row.pop("id"), "task": row.pop("task"), **({"system": row.pop("system")} if "system" in row else {}),
+            "instruction": conv[0]["value"], "input": "", "output": conv[-1]["value"], **row}
+
+
+TRAIN_STYLES = {"think": to_sft, "split": to_sft, "json": to_sft, "swift": to_swift, "sharegpt": to_sharegpt, "alpaca": to_alpaca}
+
+
+def to_train(std, style="think"):
+    """标准 JSON → 一条微调样本。style：think / split / json（messages）、swift（ms-swift）、sharegpt、alpaca。"""
+    if style in ("think", "split", "json"):
+        return to_sft(std, style)
+    if style == "swift":
+        return to_swift(std, "think")
+    return TRAIN_STYLES[style](std)
 
 # ---------------------------------------------------------------- 景点图像识别：现有结果（四张表拼好的完整结构）→ 标准 JSON
 IMG_HIDDEN = ["record_id", "poi_id", "poi_name", "scenic_id", "scenic_name", "lon", "lat", "province", "city", "district", "total_count", "review_id"]

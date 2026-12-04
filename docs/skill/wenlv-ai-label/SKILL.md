@@ -30,7 +30,7 @@ description: 文旅七个数据集（IMG 景点图像识别、CS 智能客服对
 | `python scripts/new_sample.py <代码> --raw 原始记录.json -o 样本.json` | 生成空白骨架：raw 原样放入，媒体索引、五步阶段、output 字段、meta 自动填好（IMG 加 `--prelabel 候选.json`；.jsonl 一行一条可批量） |
 | `python scripts/fill_char.py 样本.json` | 转写 / 语音 / 卡片的感知只写 `quote`，字符区间由脚本按原文定位 |
 | `python scripts/validate.py 样本.json [更多文件…]` | 质检：Schema + 通用规则 + MM1~MM7 + 任务规则；有 FAIL 退出码 1；`--write 输出.jsonl` 把结果写进 quality |
-| `python scripts/render.py 通过.jsonl -o train.jsonl` | 导出微调样本：`--style think`（默认）/ `split`（方舟）/ `json`；`--format swift`（ms-swift / LLaMA-Factory）；`--bbox abs`（像素坐标模型） |
+| `python scripts/render.py 通过.jsonl -o train.jsonl` | 导出微调样本：`--style think`（默认）/ `split`（方舟）/ `json`；`--format swift`（ms-swift / LLaMA-Factory）/ `sharegpt` / `alpaca`；`--bbox abs`（像素坐标模型） |
 | `python scripts/rec_protocol.py check\|render\|clean\|new\|from-standard …` | REC 协议 v1.2 格式的标注样本 / 训练样本工具 |
 
 ## 标一条数据的流程
@@ -56,7 +56,7 @@ description: 文旅七个数据集（IMG 景点图像识别、CS 智能客服对
 - **raw 是原始数据**：字段名、层级、取值和交付数据一致。发现数据矛盾照常标注，同时写进 `meta.notes`（REC 写 `meta.data_flags`），不要悄悄改数据或选一边。
 - **答案隔离**：IMG 的 `raw_hidden`（来源景区、省市区、POI 等）不能在感知和推理里出现或被引用。
 - **一个数据集每条都带思维链**，不混入没有思维链的样本；需复核的不进训练集。
-- **口径待定的地方要说**：REC 的系数分档、次优口径、分差阈值，PRI 决策树除 T2 外的分支名称和阈值，REC / PRI 标「可选」的英文字段名——这些还在等客户确认（见各数据集文档的「待确认」），交付时提醒，不要当定论。
+- **口径待定的地方要说**：REC 的系数分档、分差阈值，REC / PRI 标「可选」的英文字段名——这些还在等客户确认；REC 次优口径、PRI 决策树 T1~T5、限价与限幅、间隔不足的 C4 已由我们定稿（客户授权按行业常规定，见 REC.md / PRI.md），客户有自己口径时再改（见各数据集文档的「待确认」），交付时提醒，不要当定论。
 
 ## 回答问题时
 

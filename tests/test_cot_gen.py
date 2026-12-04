@@ -343,7 +343,7 @@ def test_export_rows_skips_missing(monkeypatch):
 
 def test_export_formats_wired():
     from workbench.services.synth import cs_synth
-    assert set(cot_gen.EXPORT_FORMATS) == {"std_jsonl", "sft_jsonl", "swift_jsonl"}
+    assert set(cot_gen.EXPORT_FORMATS) == {"std_jsonl", "sft_jsonl", "swift_jsonl", "sharegpt_jsonl", "alpaca_jsonl"}
     assert set(cot_gen.EXPORT_FORMATS) <= set(cs_synth.EXPORT_FORMATS)
     js = (ROOT / "workbench" / "web" / "app.js").read_text(encoding="utf-8")
     assert all(f"{k}:" in js for k in cot_gen.EXPORT_FORMATS)
@@ -434,7 +434,7 @@ def test_backfill(monkeypatch):
     logs = []
     st = cot_gen.backfill("eval", CFG, limit=0, workers=2, log=logs.append)
     assert "ge_0" not in seen and len(seen) == 4
-    assert st == {"total": 4, "skipped": 1, "outdated": 0, "cot_ok": 2, "cot_review": 1, "cot_failed": 1}
+    assert st == {"total": 4, "skipped": 1, "outdated": 0, "todo": 4, "cot_ok": 2, "cot_review": 1, "cot_failed": 1}
     assert {k[1] for k in cur.rows} == {"ge_0", "ge_1", "ge_2", GE["raw"]["eval_task_id"]}
     assert cur.rows[("ge_label", "ge_1")]["run_id"] == "run_fill"
     assert "要补写思维链 4 条（已有思维链跳过 1 条）" in logs[0] and logs[-1].startswith("完成。思维链：通过 2，需复核 1，失败 1")

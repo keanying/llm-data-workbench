@@ -36,7 +36,9 @@ TITLES = {  # 样例短标题 + 看点
     "senl_684170023_v1": ("图文评论", "「台阶上全是人」与图中人群区域互证；检票在图里无对应，记「无关」"),
     "recl_5a97da24f924f00a642e32fb0b5e3c4e_v1": ("独自出行 · 4 选 1", "客户语料：3 个产品客群不符一票否决，只推红叶节直通车成人票"),
     "recl_demo_V90010101_P102_v1": ("亲子家庭 · 6 选 1", "产品示例：已购去重、客群不符、售罄逐个归因，四维评分 95.5 推 P102"),
+    "recl_demo_V90010101_none_v1": ("全部否决 → 没有推荐", "产品示例改 1 个库存：最契合的套票售罄，其余重复消费 / 客群不符，不凑推荐；第 4 步不打分，话术不报价、引导下次再来"),
     "pril_demo_P101_2026-12-26_v1": ("强需求上调 120 → 168", "产品示例：一致性校验、决策树命中 T2 即停、取整夹紧限幅、C1~C4 写数值"),
+    "pril_demo_T4_2026-11-20_v1": ("滞销下调 120 → 90", "构造：决策树 T4 命中即停；折扣向上取整得 84，距上次调价不足 24 小时上限减半，按限幅下限取 90"),
     "pril_dp_2026-10-05_433572_5027984_v1": ("口径缺失 → 停标上报", "客户语料：当前价和限价为 0、库存对不上，不自行补算，列出缺失口径"),
 }
 LINK_KINDS = {  # 连线类型 → 图例
@@ -86,6 +88,11 @@ COMMON = {
     "reasoning.steps[].calc.terms[].coef": "系数，按分档取：客群 1.0 / 0.6；痛点 1.0 / 0.5 / 0；库存 ≥500 → 1.0、100~499 → 0.85、1~99 → 0.7；价格按敏感度和在售最低 / 中位价",
     "reasoning.steps[].calc.terms[].value": "得分 = 权重 × 系数",
     "reasoning.steps[].calc.terms[].basis": "系数依据（一句话，落到字段）",
+    "reasoning.steps[].calc.unit": "结果单位（REC 为「分」）",
+    "reasoning.steps[].calc.checks[]": "一条计算自检",
+    "reasoning.steps[].calc.checks[].id": "自检编号",
+    "reasoning.steps[].calc.checks[].expr": "自检算式，写出数值",
+    "reasoning.steps[].calc.checks[].pass": "是否通过",
     "reasoning.steps[].calc.compare.runner_up_id": "次优对象编号；无次优为 null",
     "reasoning.steps[].calc.compare.runner_up_score": "次优总分",
     "reasoning.steps[].calc.compare.gap": "分差 = 推荐分 − 次优分",
@@ -244,8 +251,8 @@ RAW = {
     "PRI": {
         "raw.pricing_task_id": "定价任务 ID", "raw.product": "定价对象（票）", "raw.product.ticket_id": "票 / 产品 ID", "raw.product.ticket_name": "票名",
         "raw.product.scenic_id": "景区 ID", "raw.product.scenic_name": "景区名称", "raw.product.province": "省", "raw.product.city": "市",
-        "raw.product.is_indoor": "是否室内（影响天气敏感度）", "raw.target_date": "目标日期（给哪一天定价）", "raw.weekday": "星期",
-        "raw.booking_data": "预订数据 —— 第 2 步算已售、库存水位并做一致性校验",
+        "raw.product.is_indoor": "是否室内（影响天气敏感度）", "raw.target_date": "目标日期（给哪一天定价；T4 看距目标日天数）", "raw.weekday": "星期",
+        "raw.booking_data": "预订数据 —— 第 2 步算已售、库存水位（决策树 T2~T4 用）并做一致性校验",
         **{f"raw.booking_data.{k}": v for k, v in {
             "today_count": "今日实时预订量", "last_day_count": "昨日累计预订量", "total_stock_qty": "总库存",
             "last_stock_qty": "剩余库存 —— 一致性校验：总库存 − 已售 = 剩余，偏差 ≤5%", "last_3_day_count": "近 3 日日均预订量",

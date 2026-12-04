@@ -1,0 +1,244 @@
+"""AI 标注任务：按目标条数自动配置、生成到条数就停、补写失败的思维链、排队依次跑、继续、清理。"""
+import time
+import types
+from types import SimpleNamespace
+
+import pytest
+
+from workbench.repositories import label_runs
+from workbench.services.labeling import cot_gen, label_tasks as lt
+
+
+# ---------------------------------------------------------------- 自动配置几通 / 几版
+def test_auto_plan_rewrite_and_growth():
+    p = lt.auto_plan("rewrite", units=500, done=0, need=120)
+    assert p == dict(limit=120, variants=1)
+    p = lt.auto_plan("rewrite", units=500, done=900, need=300)  # 已生成 900，还要 300 → 3 版，每版 400 通
+    assert p == dict(limit=400, variants=3)
+    assert lt.auto_plan("rewrite", units=50, done=0, need=10_000)["variants"] == 10  # 上限 10 版
+    grow = lt.auto_plan("rewrite", 500, 0, 50, prev=dict(limit=100, variants=1))  # 上一轮一条没出：放大通数
+    assert grow["limit"] > 100 and grow["variants"] == 1
+    assert lt.auto_plan("rewrite", 500, 0, 50, prev=dict(limit=500, variants=2)) == dict(limit=500, variants=3)  # 通数到顶加版数
+    assert lt.auto_plan("rewrite", 500, 0, 50, prev=dict(limit=500, variants=10)) is None  # 都到顶：用完了
+    assert lt.auto_plan("rewrite", 0, 0, 50) is None
+
+
+def test_auto_plan_expand_guide():
+    assert lt.auto_plan("expand", units=1000, done=1500, need=600) == dict(limit=600, variants=3)
+    assert lt.auto_plan("guide_eval", units=10, done=0, need=10_000)["variants"] == 50
+    assert lt.auto_plan("guide_narr", 10, 0, 5, prev=dict(limit=5, variants=2))["variants"] == 3
+    assert lt.auto_plan("guide_narr", 10, 0, 5, prev=dict(limit=5, variants=50)) is None
+
+
+# ---------------------------------------------------------------- 生成到条数就停 + 补写
+class FakeGen:
+    """假的生成器：每个单元出一条；fail 里的序号不合格；cot_fail 里的序号思维链失败。should_stop 为真时不再开新单元。"""
+
+    def __init__(self, units=100, fail=(), cot_fail=(), dry_after=None):
+        self.units, self.fail, self.cot_fail, self.dry_after = units, set(fail), set(cot_fail), dry_after
+        self.calls, self.n = [], 0
+
+    def preview(self, a, log):
+        return dict(usable=self.units, pairs=self.units, units=self.units)
+
+    def run(self, a, cfg, log, should_stop, progress, on_item):
+        self.calls.append(dict(limit=a.limit, variants=a.variants))
+        if self.dry_after is not None and len(self.calls) > self.dry_after:
+            return dict(ok=0)
+        for _ in range(a.limit):
+            if should_stop():
+                break
+            i = self.n
+            self.n += 1
+            if i in self.fail:
+                on_item(dict(kind="rejected", error="不合格", source={}))
+                continue
+            rec = dict(session_id=f"cs_{i}", source=dict(needs_review=False, watermark=dict(run_id=f"run{len(self.calls)}"),
+                                                      cot=dict(status="failed" if i in self.cot_fail else "ok")))
+            on_item(dict(kind="ok", record=rec, source={}))
+        return dict(ok=1)
+
+
+@pytest.fixture
+def fake_gen(monkeypatch):
+    g = FakeGen()
+    monkeypatch.setattr(lt, "gen_module", lambda mode: g)
+    monkeypatch.setattr(lt, "wm_done", lambda mode: 0)
+    monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p, workers=2)))
+    saved = []
+    monkeypatch.setattr(lt, "store_cot", lambda res, run_id: saved.append((res["std"]["id"], run_id)))
+    monkeypatch.setattr(cot_gen, "label", lambda task, rec, cfg, run_id: dict(std=dict(id=rec["session_id"]), status="ok", problems=[]))
+    g.saved = saved
+    return g
+
+
+def run_gen(count, ctx=None, ds="cs", mode="expand"):
+    ctx = ctx or lt.Ctx(log=lambda m: None)
+    st = lt.execute(ds, "generate", dict(count=count, mode=mode), {"ai_model": "m"}, ctx)
+    return st, ctx
+
+
+def test_generate_stops_at_target_and_repairs(fake_gen):
+    fake_gen.cot_fail = {1, 3}
+    stages, prog = [], []
+    ctx = lt.Ctx(log=lambda m: None, stage=stages.append, progress=lambda d, t: prog.append((d, t)))
+    st, _ = run_gen(10, ctx)
+    assert st["ok"] == 10 and st["count"] == 10 and fake_gen.n == 10  # 到 10 条就停
+    assert fake_gen.calls == [dict(limit=10, variants=1)]
+    assert stages == ["gen", "repair"]
+    assert st["repair"] == dict(total=2, ok=2, review=0, failed=0) and st["cot_failed"] == 0 and st["cot_ok"] == 10
+    assert sorted(x[0] for x in fake_gen.saved) == ["cs_1", "cs_3"]
+    assert (10, 10) in prog and st["run_id"] == "run1"
+
+
+def test_generate_second_pass_when_short(fake_gen):
+    fake_gen.fail = {0, 4}  # 两条不合格：第一轮只出 8 条，第二轮补 2 条
+    st, _ = run_gen(10)
+    assert st["ok"] == 10 and st["rejected"] == 2
+    assert [c["limit"] for c in fake_gen.calls] == [10, 2]
+    assert st["run_id"] == "run1,run2" and len(st["plan"]["passes"]) == 2
+
+
+def test_generate_stops_when_exhausted(fake_gen):
+    fake_gen.dry_after = 1  # 第一轮之后再也出不来（资料用完）
+    fake_gen.fail = set(range(5, 100))
+    logs = []
+    st, _ = run_gen(10, lt.Ctx(log=logs.append), mode="guide_eval", ds="ge")
+    assert st["ok"] == 5 and len(fake_gen.calls) == lt.MAX_PASSES
+    assert [c["variants"] for c in fake_gen.calls][:3] == [1, 1, 2]  # 一轮没出：每份资料多给一版再试
+    assert any("仍差 5 条" in x for x in logs)
+
+
+def test_generate_resume_counts_previous(fake_gen):
+    ctx = lt.Ctx(log=lambda m: None)
+    ctx.stats = dict(ok=7, cot_ok=7)  # 之前已生成 7 条
+    st, _ = run_gen(10, ctx)
+    assert st["ok"] == 10 and fake_gen.n == 3
+
+
+def test_generate_user_stop_skips_repair(fake_gen):
+    fake_gen.cot_fail = {0}
+    stop = []
+    ctx = lt.Ctx(log=lambda m: None, should_stop=lambda: bool(stop), on_item=lambda it: stop.append(1) if len(stop) < 1 and it["kind"] == "ok" else None)
+    st, _ = run_gen(10, ctx)
+    assert st["ok"] == 1 and st.get("cancelled") == 1 and "repair" not in st and fake_gen.saved == []
+
+
+# ---------------------------------------------------------------- 参数
+def test_normalize(monkeypatch):
+    with pytest.raises(ValueError, match="DDL"):
+        lt.normalize("sen", "label", {})
+    with pytest.raises(ValueError):
+        lt.normalize("xx", "generate", {})
+    monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p)))
+    with pytest.raises(ValueError, match="至少"):
+        lt.normalize("ge", "generate", dict(count=0))
+    action, p = lt.normalize("ge", "generate", dict(count=30, mode="expand"))
+    assert action == "generate" and p["mode"] == "guide_eval" and p["count"] == 30 and "limit" not in p and "variants" not in p
+    action, p = lt.normalize("cs", "fill", dict(method="bad", limit="5", recheck=1))
+    assert action == "fill" and p == dict(method="", limit=5, workers=4, recheck=True, ai_model="")
+    action, p = lt.normalize("img", "generate", dict(limit=3, workers=999))
+    assert action == "label" and p["workers"] == 64 and p["limit"] == 3
+    assert lt.default_name("cs", "generate", dict(mode="rewrite", count=50)).startswith("CS · 改写真实对话 · 50 条")
+
+
+def test_count_item_and_summary():
+    st = {}
+    lt.count_item("cs", st, dict(kind="ok", record=dict(source=dict(needs_review=True, cot=dict(status="review")))))
+    lt.count_item("cs", st, dict(kind="failed"))
+    assert st == dict(ok=1, review=1, cot_review=1, failed=1)
+    st = {}
+    lt.count_item("img", st, dict(kind="ok", record=dict(label=dict(result_type="match", is_consistent=False), quality=dict(needs_review=True))))
+    assert st == dict(ok=1, review=1, match=1, inconsistent=1)
+    assert lt.result_summary("ge", dict(output=dict(score=3, fact_accuracy=dict(value="错误"), compliance=dict(value="合规")))) == "评分 3 · 事实错误 · 合规合规"
+    assert "回复置空" in lt.result_summary("cs", dict(output=dict(intents=[dict(category="票务政策", subcategory="退改", answer=None)])))
+    assert lt.clean_sets("cs", ["expand"]) == ["cs_expand"] and lt.clean_sets("nar") == ["narr"]
+
+
+def test_clean_review_includes_cot_review():
+    from workbench.services.fix import data_clean
+    sql, params = data_clean._cs_where(data_clean.DATASETS["cs_rewrite"], "review")
+    assert "needs_review = 1" in sql and "cs_label" in params
+    w, wp = data_clean._gd_where(data_clean.DATASETS["eval"], "review")
+    assert "eval_task_id IN" in w and wp == ["ge_label"]
+    assert data_clean._gd_where(data_clean.DATASETS["narr"], "all") == ("", [])
+
+
+# ---------------------------------------------------------------- 接口：排队依次跑、停止、继续、清理运行记录
+@pytest.fixture
+def client(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from workbench.api.routes import label_tasks as routes
+    from workbench.api.service import Service
+
+    class Prefs(dict):
+        def save(self):
+            pass
+    svc = types.SimpleNamespace(jobs={}, prefs=Prefs(ai_api_key="k"))
+    svc.launch = types.MethodType(Service.launch, svc)
+    order = []
+
+    def fake_execute(ds, action, p, cfg, ctx):
+        order.append(ds)
+        ctx.stage("gen")
+        for i in range(int(p.get("count") or 3)):
+            if ctx.should_stop():
+                break
+            time.sleep(0.05)
+            ctx.stats["ok"] = ctx.stats.get("ok", 0) + 1
+            ctx.progress(i + 1, p.get("count") or 3)
+        return ctx.stats
+    monkeypatch.setattr(lt, "execute", fake_execute)
+    monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p)))
+    app = FastAPI()
+    store = label_runs.MemStore()
+    routes.register(app, svc, store=store)
+    with TestClient(app) as c:
+        c.order, c.store = order, store
+        yield c
+
+
+def wait(c, cond, timeout=10):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_queue_runs_one_by_one(client):
+    r = client.post("/api/lt/tasks", json=dict(tasks=[dict(ds="cs", params=dict(count=4, mode="rewrite")), dict(ds="ge", params=dict(count=3)),
+                                                      dict(ds="nar", params=dict(count=3))]))
+    assert r.status_code == 200 and r.json()["queued"] == 3
+    st = client.store
+    assert wait(client, lambda: all(x["status"] == "done" for x in st.rows.values()))
+    assert client.order == ["cs", "ge", "nar"]  # 按创建顺序依次跑
+    runs = sorted((x["started_at"], x["finished_at"]) for x in st.rows.values())
+    assert all(runs[i][1] <= runs[i + 1][0] for i in range(len(runs) - 1))  # 不重叠
+    assert st.rows[1]["stats"]["ok"] == 4 and st.rows[1]["finished_at"]
+    d = client.get("/api/lt/tasks/1").json()
+    assert d["task"]["status"] == "done" and d["stages"][0][0] == "gen" and any("开始" in x for x in d["task"]["log"])
+
+
+def test_stop_resume_and_clear_runs(client):
+    st = client.store
+    client.post("/api/lt/tasks", json=dict(ds="cs", params=dict(count=60, mode="rewrite")))
+    client.post("/api/lt/tasks", json=dict(ds="cs", params=dict(count=2, mode="expand")))
+    assert wait(client, lambda: st.rows[1]["status"] == "running")
+    assert client.post("/api/lt/tasks/2/stop").json()["message"] == "已移出队列"  # 排队的：移出队列
+    assert client.post("/api/lt/tasks/1/stop").json()["ok"]
+    assert wait(client, lambda: st.rows[1]["status"] == "cancelled")
+    assert st.rows[2]["status"] == "cancelled" and client.order == ["cs"]
+    assert client.delete("/api/lt/tasks/1").status_code == 200
+    r = client.post("/api/lt/tasks", json=dict(ds="cs", params=dict(count=2), start=False))
+    tid = r.json()["items"][0]["id"]
+    assert r.json()["items"][0]["status"] == "created"
+    assert client.post(f"/api/lt/tasks/{tid}/start").status_code == 200
+    assert wait(client, lambda: st.rows[tid]["status"] == "done")
+    assert client.post(f"/api/lt/tasks/{tid}/start").status_code == 200  # 完成的也能再排（页面上不给按钮）
+    assert wait(client, lambda: st.rows[tid]["status"] == "done")
+    assert client.post("/api/lt/tasks/clear", json=dict(ds="cs")).json()["deleted"] == 2
+    assert client.post("/api/lt/tasks", json=dict(ds="sen")).status_code == 400
+    assert client.get("/api/lt/tasks?ds=cs").json()["total"] == 0

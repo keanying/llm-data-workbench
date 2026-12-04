@@ -467,7 +467,7 @@
       "additionalProperties": false,
       "properties": {
         "action": {"enum": ["上调", "下调", "维持", "停标上报"], "description": "调价动作；口径缺失 / 规则没定义时「停标上报」，不自行定算法"},
-        "rule_id": {"type": ["string", "null"], "description": "命中的决策树规则（T1、T2…，命中即停）；停标为 null"},
+        "rule_id": {"enum": ["T1", "T2", "T3", "T4", "T5", null], "description": "命中的决策树分支 T1~T5（工作台定稿，自上而下命中即停）；停标为 null"},
         "current_price": {"type": ["number", "null"]},
         "suggest_price": {"type": ["integer", "null"], "description": "建议价：整数元，不得给区间；停标为 null"},
         "change_ratio": {"type": ["number", "null"], "description": "(建议价 − 当前价) / 当前价"},

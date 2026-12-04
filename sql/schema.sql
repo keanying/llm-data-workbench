@@ -140,3 +140,22 @@ CREATE TABLE IF NOT EXISTS dwd_ai_cot_label_di (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (dataset, record_id), KEY idx_status (dataset, status), KEY idx_updated (dataset, updated_at)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='生成数据的多模态思维链（ai-label/2.0 标准 JSON）';
+
+-- AI 标注任务记录（工作台「AI 标注 → 标注任务」，api/routes/label_tasks.py；repositories/label_runs.py 自动建；表名 config.yaml 的 tables.label_run，默认 dwd_ai_label_run）
+CREATE TABLE IF NOT EXISTS dwd_ai_label_run (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  dataset VARCHAR(16) NOT NULL COMMENT 'img / cs / ge / nar / sen',
+  action VARCHAR(16) NOT NULL COMMENT 'generate 生成 + 思维链 / fill 补写思维链 / label 已有语料直接标注',
+  name VARCHAR(200) NULL,
+  params TEXT NULL COMMENT '任务参数（JSON）',
+  status VARCHAR(16) NOT NULL DEFAULT 'created' COMMENT 'created 未开始 / queued 排队 / running / done / failed / cancelled / interrupted',
+  stage VARCHAR(32) NULL COMMENT '当前阶段',
+  done INT NOT NULL DEFAULT 0, total INT NOT NULL DEFAULT 0,
+  stats TEXT NULL COMMENT '统计（JSON）',
+  log MEDIUMTEXT NULL COMMENT '最近的日志（JSON 数组）',
+  error TEXT NULL,
+  created_by VARCHAR(64) NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP, started_at DATETIME NULL, finished_at DATETIME NULL,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id), KEY idx_ds (dataset, id), KEY idx_status (status)
+) DEFAULT CHARSET=utf8mb4 COMMENT='AI 标注任务记录（参数、状态、进度、统计、日志）';

@@ -88,7 +88,7 @@ cd llm-data-workbench
 - **样本 ID 由单元算出**：同一单元万一重跑也是覆盖，库里不会多出一条。
 - **第一次用 / 换了库**：会按库里已有的样本和本机进度文件自动补水印。
 - **清理数据**会同步去掉水印，被清掉的单元下次会重新生成。
-- 页面上「训练数据」「AI 标注」的进度卡片显示每个数据集已完成多少；接口 `GET /api/watermark`。
+- 页面上「AI 标注」任务详情显示每个数据集已完成多少；接口 `GET /api/watermark`。
 
 | 数据集 | 生成单元 key |
 |---|---|
@@ -124,8 +124,8 @@ cd llm-data-workbench
 
 - 感知的字符区间由程序按模型摘的原文在转写 / 卡片里定位；组装后跑 `standard.validate` + 与生成答案的一致性检查，不通过的带着问题清单重写一次，仍不通过的照样保存、标「需复核」。
 - 结果存思维链表 `dwd_ai_cot_label_di`（`dataset + record_id` 一行，`std_json` 是完整标准 JSON；表名在 `config.yaml` 的 `tables.cot_label`，自动建）；命令行不写库时写批次目录的 `cot_std.jsonl`，「写入 MySQL」时一起补写。生成记录本身的表不动。
-- 导出（训练数据 → 从 MySQL 导出、数据查看）多三种格式：`std_jsonl` 标准 JSON、`sft_jsonl` 微调样本（`<think>` + `<answer>`）、`swift_jsonl` ms-swift / LLaMA-Factory。没有思维链的记录不出；需复核的只进标准 JSON，不进微调样本。
-- 关掉：训练数据页取消「附带多模态思维链」，或命令行加 `--no-cot`。之前生成的数据用 `python run.py cot-fill --ds cs|eval|narr --limit 200 --workers 4` 补写（`--redo` 连已有的一起重写，`--scenic` / `--sid` 只补一部分）；按客户《标注规则 T1-T4》适配口径后，用 `--recheck` 只重写不符合当前口径的（`--dry-run` 先看条数），适配内容和待客户确认项见 [docs/客户口径待确认.md](docs/客户口径待确认.md)。
+- 导出（AI 标注 → 标注结果、数据查看）多五种格式：`std_jsonl` 标准 JSON、`sft_jsonl` 微调样本（`<think>` + `<answer>`）、`swift_jsonl` ms-swift / LLaMA-Factory、`sharegpt_jsonl` ShareGPT、`alpaca_jsonl` Alpaca（后两种 LLaMA-Factory 直接读）。没有思维链的记录不出；需复核的只进标准 JSON，不进微调样本。
+- 工作台的标注任务固定附带；命令行加 `--no-cot` 可关掉。工作台上「AI 标注 → 新建标注任务 → 给已有数据补写 / 复查思维链」等同下面的 `cot-fill`。之前生成的数据用 `python run.py cot-fill --ds cs|eval|narr --limit 200 --workers 4` 补写（`--redo` 连已有的一起重写，`--scenic` / `--sid` 只补一部分）；按客户《标注规则 T1-T4》适配口径后，用 `--recheck` 只重写不符合当前口径的（`--dry-run` 先看条数），适配内容和待客户确认项见 [docs/客户口径待确认.md](docs/客户口径待确认.md)。
 - 清理数据时同步删对应的思维链。票务组合推荐（REC）还没有生成流程，不在补写范围。
 
 详见 [功能手册 §17](docs/功能手册.md#17-生成数据附带多模态思维链客服对话--讲解评价--个性化讲解)、[数据表与导出 SQL](docs/数据表与导出SQL.md)。
@@ -162,7 +162,7 @@ llm-data-workbench/
 │   ├── services/           业务层（依赖 repositories / core）
 │   │   ├── poi/              核对：浏览器搜索（review）、规则比对（match）、AI 判断（judge）、点评图片采集（crawler）
 │   │   ├── synth/            训练数据生成：客服对话改写 / 扩展、讲解评价 / 个性化讲解、外部资料、数据查看
-│   │   ├── labeling/         AI 标注：景点图像识别（img_label）、标准 JSON（standard）、生成数据的思维链（cot_gen）、REC 协议（cot）
+│   │   ├── labeling/         AI 标注：标注任务流程（label_tasks）、景点图像识别（img_label）、标准 JSON（standard）、生成数据的思维链（cot_gen）、REC 协议（cot）
 │   │   ├── fix/              已交付数据修正、清理
 │   │   └── importers/        导入：景区表、携程主档、离线候选、参考资料
 │   ├── api/                接口层（依赖 services）

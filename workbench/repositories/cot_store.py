@@ -92,3 +92,69 @@ def delete(dataset, record_ids=None):
             chunk = ids[i:i + 1000]
             n += c.execute(f"DELETE FROM {TABLE} WHERE dataset = %s AND record_id IN ({','.join(['%s'] * len(chunk))})", [dataset, *chunk])
         return n
+
+
+def _where(dataset, f):
+    """筛选：review=ok / review；run_id；q = 记录 ID 片段。"""
+    f = f or {}
+    where, args = ["dataset = %s"], [dataset]
+    if f.get("review") in ("ok", "review"):
+        where.append("needs_review = %s")
+        args.append(int(f["review"] == "review"))
+    if f.get("run_id"):  # 一次任务可能有好几批（生成分几轮），逗号分隔
+        rids = [x.strip() for x in str(f["run_id"]).split(",") if x.strip()]
+        where.append(f"run_id IN ({','.join(['%s'] * len(rids))})")
+        args += rids
+    if f.get("q"):
+        where.append("record_id LIKE %s")
+        args.append(f"%{f['q']}%")
+    return " AND ".join(where), args
+
+
+def stats(dataset):
+    """这个数据集有多少条思维链、其中需复核多少。"""
+    with cursor() as c:
+        c.execute(DDL)
+        c.execute(f"SELECT COUNT(*) n, COALESCE(SUM(needs_review), 0) r, MAX(updated_at) last FROM {TABLE} WHERE dataset = %s", (dataset,))
+        r = c.fetchone()
+    last = r["last"]
+    return dict(total=int(r["n"] or 0), review=int(r["r"] or 0), ok=int(r["n"] or 0) - int(r["r"] or 0),
+                last=last.isoformat(sep=" ") if hasattr(last, "isoformat") else last)
+
+
+def page(dataset, f=None, offset=0, limit=50):
+    """分页列出（新的在前）：不含整段标准 JSON，只给列表要用的字段 + std（调用方取摘要）。"""
+    where, args = _where(dataset, f)
+    with cursor() as c:
+        c.execute(DDL)
+        c.execute(f"SELECT COUNT(*) n FROM {TABLE} WHERE {where}", args)
+        total = int(c.fetchone()["n"] or 0)
+        c.execute(f"SELECT record_id, status, needs_review, model, prompt_version, run_id, problems, std_json, updated_at FROM {TABLE}"
+                  f" WHERE {where} ORDER BY updated_at DESC, record_id LIMIT %s OFFSET %s", args + [int(limit), int(offset)])
+        rows = c.fetchall()
+    out = []
+    for r in rows:
+        try:
+            probs = json.loads(r["problems"] or "[]")
+        except ValueError:
+            probs = []
+        out.append(dict(record_id=r["record_id"], status=r["status"], needs_review=bool(r["needs_review"]), model=r["model"],
+                        prompt_version=r["prompt_version"], run_id=r["run_id"], problems=probs, std=json.loads(r["std_json"]),
+                        updated_at=r["updated_at"].isoformat(sep=" ") if hasattr(r["updated_at"], "isoformat") else r["updated_at"]))
+    return dict(total=total, items=out)
+
+
+def iter_std(dataset, f=None, batch=500):
+    """按筛选条件流式取标准 JSON（导出用）。"""
+    where, args = _where(dataset, f)
+    last = ""
+    with cursor() as c:
+        c.execute(DDL)
+        while True:
+            c.execute(f"SELECT record_id, std_json FROM {TABLE} WHERE {where} AND record_id > %s ORDER BY record_id LIMIT %s", args + [last, batch])
+            rows = c.fetchall()
+            if not rows:
+                return
+            for r in rows:
+                yield json.loads(r["std_json"])
+            last = rows[-1]["record_id"]

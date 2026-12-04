@@ -1,7 +1,7 @@
 """训练数据一键清理（工作台「训练数据 → 清理数据」）：按数据集删 MySQL 里生成的样本，并同步清水印和本机进度文件，清掉的下次会重新生成。
 
 数据集：cs_rewrite 客服对话（改写）、cs_expand 客服对话（扩展）、eval 讲解内容评价、narr 个性化讲解
-范围：all 全部；review 只清「需复核」的
+范围：all 全部；review 只清「需复核」的（样本本身需复核，或它的多模态思维链需复核；清掉后下次连同思维链重新生成）
 只删本工具生成的数据（客服两张表里 source.generate_method 为 llm_rewrite / llm_expand 的会话），不碰别的。
 """
 import json
@@ -21,11 +21,20 @@ DATASETS = {
 REVIEW_LIKE = '%"needs_review": true%'
 
 
+COT_DS = {"cs": "cs_label", "eval": "ge_label", "narr": "nar_label"}
+
+
+def _cot_review(ds):
+    """思维链需复核的记录 ID（子查询）。"""
+    return f"SELECT record_id FROM {cot_store.TABLE} WHERE dataset = %s AND needs_review = 1", [COT_DS[ds.get("task") or "cs"]]
+
+
 def _cs_where(ds, scope):
     where, params = ["t.source LIKE %s"], [f'%"generate_method": "{ds["method"]}"%']
     if scope == "review":
-        where.append("t.source LIKE %s")
-        params.append(REVIEW_LIKE)
+        sub, sp = _cot_review(ds)
+        where.append(f"(t.source LIKE %s OR s.session_id IN ({sub}))")
+        params += [REVIEW_LIKE, *sp]
     st, tt = db.ident(cs_synth.SESSION_TABLE), db.ident(cs_synth.TURN_TABLE)
     return (f"FROM {st} s JOIN {tt} t ON t.session_id = s.session_id AND t.travel_date = s.travel_date AND t.turn_no = 1 WHERE "
             + " AND ".join(where)), params
@@ -39,9 +48,18 @@ def _key(ds_id, src):
     return watermark.key_from_source(WM[ds_id], src) or ""
 
 
+def _gd_where(ds, scope):
+    if scope != "review":
+        return "", []
+    sub, sp = _cot_review(ds)
+    idc = "eval_task_id" if ds["task"] == "eval" else "request_id"
+    return f" WHERE (needs_review = 1 OR {idc} IN ({sub}))", sp
+
+
 def count(datasets, scope="all"):
     out = {}
     with db.cursor() as cur:
+        cot_store.ensure(cur)
         for ds_id in datasets:
             ds = DATASETS[ds_id]
             try:
@@ -53,7 +71,8 @@ def count(datasets, scope="all"):
                     cur.execute(f"SELECT COUNT(*) n {sql}", params)
                 else:
                     cur.execute(guide_synth.ddl(ds["task"]))
-                    cur.execute(f"SELECT COUNT(*) n FROM {guide_synth.table(ds['task'])}" + (" WHERE needs_review = 1" if scope == "review" else ""))
+                    w, wp = _gd_where(ds, scope)
+                    cur.execute(f"SELECT COUNT(*) n FROM {guide_synth.table(ds['task'])}{w}", wp)
                 out[ds_id] = int(cur.fetchone()["n"] or 0)
             except Exception as e:  # noqa: BLE001
                 out[ds_id] = f"{type(e).__name__}: {e}"
@@ -92,6 +111,7 @@ def clear(datasets, scope="all", log=print, batch=2000):
         ds = DATASETS[ds_id]
         n, keys, rids = 0, [], []
         with db.cursor() as cur:
+            cot_store.ensure(cur)
             if ds["kind"] == "cs":
                 if not db.table_exists(cur, db.ident(cs_synth.SESSION_TABLE)):
                     done[ds_id] = 0
@@ -121,7 +141,8 @@ def clear(datasets, scope="all", log=print, batch=2000):
                 idc = "eval_task_id" if ds["task"] == "eval" else "request_id"
                 cur.execute(guide_synth.ddl(ds["task"]))
                 while True:
-                    cur.execute(f"SELECT {idc} id, record_json FROM {t}" + (" WHERE needs_review = 1" if scope == "review" else "") + f" LIMIT {batch}")
+                    w, wp = _gd_where(ds, scope)
+                    cur.execute(f"SELECT {idc} id, record_json FROM {t}{w} LIMIT {batch}", wp)
                     rows = cur.fetchall()
                     if not rows:
                         break
