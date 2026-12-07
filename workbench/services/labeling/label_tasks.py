@@ -17,6 +17,7 @@
 """
 import copy
 import math
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -717,8 +718,17 @@ def result_summary(ds, std):
 def result_light(ds, r):
     std = r.pop("std", None) or {}
     steps = ((std.get("reasoning") or {}).get("steps")) or []
+    extra = {}
+    if ds == "sen":  # 列表上直接看出是哪条评论：正文开头 + 景区 · 渠道；情感单独给（页面上着色），维度另起
+        raw, out = std.get("raw") or {}, std.get("output") or {}
+        disc = out.get("discard") not in (None, "正常标注")
+        fbs = out.get("feedbacks") or []
+        extra = dict(text=re.sub(r"\s+", " ", raw.get("content") or "")[:120], where=" · ".join(x for x in (raw.get("scenic_name"), raw.get("channel")) if x),
+                     lead="剔除" if disc else (out.get("sentiment") or "—"),
+                     dims=out["discard"] if disc else ("；".join(f"{f.get('dim2')}{'/' + f['dim3'] if f.get('dim3') else ''} {f.get('polarity')}" for f in fbs[:4])
+                                                      + (f" 等 {len(fbs)} 条" if len(fbs) > 4 else "") or "无评价点"))
     return dict(r, summary=result_summary(ds, std), perception=len(std.get("perception") or []), steps=len(steps),
-                conclusion=((std.get("reasoning") or {}).get("summary") or "")[:200])
+                conclusion=((std.get("reasoning") or {}).get("summary") or "")[:200], **extra)
 
 
 def clean_sets(ds, methods=None):

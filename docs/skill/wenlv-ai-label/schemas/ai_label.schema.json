@@ -285,7 +285,7 @@
       }
     },
     "raw_sen": {
-      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di）：核心字段（景区、渠道、作品、评论层级与 ID、正文、配图；image_list 解析成链接数组）+ 表里已有的标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags，JSON 文本解析成数组，没标过为 null）。已有标注列放在 raw_hidden 里不给模型看，标完与 output 对比写进 quality.checks 作辅助分析。评论用户、点赞、评分、发布地、采集信息等列不进 raw；thread 是工作台补充的同一会话上级评论，只用来理解指代、不标注。id、comment_uk、commenter_* 等其余属性只有旧版样本才带（不再写）",
+      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di）：核心字段（景区、渠道、作品、评论层级与 ID、正文、配图；image_list 解析成链接数组）+ 文本已有的 AI 标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags，JSON 文本解析成数组；表里没值的一律为 []）。已有标注列是评论文本已有的 AI 标注（情感、维度、实体已提取），模型以它为起点核对修正（T4-已有标注），标完与 output 对比写进 quality.checks。评论用户、点赞、评分、发布地、采集信息等列不进 raw；thread 是工作台补充的同一会话上级评论，只用来理解指代、不标注。id、comment_uk、commenter_* 等其余属性只有旧版样本才带（不再写）",
       "type": "object",
       "required": [
         "scenic_id",
@@ -361,18 +361,20 @@
           }
         },
         "sentiment_label": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {"type": "string"},
+            {"type": "array", "maxItems": 0},
+            {"type": "null"}
           ],
-          "description": "表里已有的整体情感：正向 / 中性 / 负向 / 无效；没标过为 null（不给模型看）"
+          "description": "表里已有的整体情感：正向 / 中性 / 负向 / 无效；表里没值为 []（文本已有的 AI 标注，模型以它为起点核对修正）"
         },
         "sentiment_score": {
-          "type": [
-            "integer",
-            "null"
+          "anyOf": [
+            {"type": "integer"},
+            {"type": "array", "maxItems": 0},
+            {"type": "null"}
           ],
-          "description": "表里已有的情感分：1 / 0 / -1；没标过为 null（不给模型看）"
+          "description": "表里已有的情感分：1 / 0 / -1；表里没值为 []（文本已有的 AI 标注，模型以它为起点核对修正）"
         },
         "dimension_tags": {
           "type": [
@@ -382,7 +384,7 @@
           "items": {
             "type": "object"
           },
-          "description": "表里已有的维度标签 [{dim1, dim2, dim3, sentiment}]（不给模型看）"
+          "description": "表里已有的维度标签 [{dim1, dim2, dim3, sentiment}]；没值为 []（文本已有的 AI 标注，模型以它为起点核对修正）"
         },
         "entity_tags": {
           "type": [
@@ -392,7 +394,7 @@
           "items": {
             "type": "object"
           },
-          "description": "表里已有的实体标签 [{type, value, subtype}]（不给模型看）"
+          "description": "表里已有的实体标签 [{type, value, subtype}]；没值为 []（文本已有的 AI 标注，模型以它为起点核对修正）"
         },
         "keyword_tags": {
           "type": [
@@ -402,7 +404,7 @@
           "items": {
             "type": "string"
           },
-          "description": "表里已有的关键词数组（不给模型看）"
+          "description": "表里已有的关键词数组；没值为 []（文本已有的 AI 标注，模型以它为起点核对修正）"
         },
         "video_list": {
           "type": [

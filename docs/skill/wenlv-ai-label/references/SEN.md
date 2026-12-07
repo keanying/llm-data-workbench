@@ -6,11 +6,12 @@
 
 - **raw**：评论表一行，字段名和表一致，分两部分：
   - **核心字段**：`scenic_id, scenic_name, channel, work_id, comment_level, comment_parent_id, comment_id, content, image_list[]`，回复类评论另有 `thread`（上级评论）。
-  - **表里已有的标注**：`sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[]`（标注前表里的值，客户已标或上一版 AI；没标过为 null）。标注后辅助分析靠它和本次结果对照。
+  - **文本已有的 AI 标注**：`sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[]`——评论文本的情感（正 / 负 / 中）、维度、实体、关键词已经由 AI 标注提取好（表里没值的一律为 `[]`，不是 null）。
   - 评论人、点赞数、评分、采集时间等其他列不读也不存。
-- **raw_hidden**：`sentiment_label, sentiment_score, dimension_tags, entity_tags, keyword_tags`——表里已有的标注就是答案，**不给模型看、推理不能引用**（MM7），按 content 独立标注。标完程序逐项对比（整体情感、维度、实体、关键词：一致几条、表里有本次没有的、本次新增的），写进 `quality.checks`「与表里原标注对比」，只作分析，不影响校验和复核。
+- **怎么用已有标注（T4-已有标注）**：SEN 针对这条评论（有配图连图一起），以已有标注为起点逐条核对——符合原文和 T4 规则的沿用，错的、漏的、违反规则的改正（码表外实体、跨维度合并、用评分定情感、关键词不是原文、漏了评价点…）；有配图的补感知、判断图证。推理第 3 步「对照」逐项核对（证据可引用 `raw.dimension_tags[0]`、`raw.keyword_tags[1]` 等），第 4 步写明改了哪些、为什么。output 写核对后的完整结果。已有标注为 `[]` 时按原文从头标注。标完程序把已有标注和本次结果逐项对比（一致几条、去掉的、新增的），写进 `quality.checks`「与表里原标注对比」。
+- **raw_hidden**：空（隐私列根本不进 raw）。
 - 主键 `comment_uk` = md5(scenic_id␟channel␟work_id␟comment_id)，由核心字段算出，和表里的生成列一致，写在 `meta.source_record_id`。
-- 表里的 JSON 文本列（`image_list`、`dimension_tags`、`entity_tags`、`keyword_tags`）进 raw 前解析成数组，`sentiment_score` 转整数；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理。
+- 表里的 JSON 文本列（`image_list`、`dimension_tags`、`entity_tags`、`keyword_tags`）进 raw 前解析成数组，`sentiment_score` 转整数，空值写 `[]`；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理。
 - 本次结果由 output 写回同名列（覆盖表里原值；原值保留在思维链表这条记录的 raw 里）。
 - **media**：`image_list[i]` → `img1…`。视频只留在 raw，不进媒体。没有配图时没有媒体。
 - 情感以 `content` 为准；`thread`（上级评论）只作背景，帮助理解回复里的指代，不参与标注。
@@ -67,7 +68,7 @@
 - 跟着评分判极性（5 分但文字是差评）。
 - 图里看得到、文字没评价的内容出了条目。
 - 有配图却写「无图」，或没配图写了「无关」（MM7）。
-- 推理引用了 raw 里没有的字段（如评论人、评分）（MM4 取不到）；引用了表里已有的标注 `sentiment_label` 等（MM7）。
+- 推理引用了 raw 里没有的字段（如评论人、评分）（MM4 取不到）。
 - `quote` 不是原文片段；`opinion` 少于 10 字或超过 30 字。
 - `opinion` 照抄原文：和原文重合超过 70%（validate 按连续 ≥2 字的相同片段计算），要概括成「对象 + 评价点」；结尾加了句号。
 - 疑问句（「厕所干净吗？」）出了情感：疑问句不算评价。

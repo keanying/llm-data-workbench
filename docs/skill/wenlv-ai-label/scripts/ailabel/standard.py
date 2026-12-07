@@ -982,15 +982,15 @@ def from_img_record(rec, run_id=None):
 
 # ---------------------------------------------------------------- SEN：客户评论表一行 → raw
 # 评论表进 raw 的是核心字段：哪个景区、哪个渠道、哪条作品下的哪条评论（层级 / 上级）、正文、配图，
-# 加上表里已有的标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags）——标注后辅助分析要用它们和本次结果对照。
-# 已有标注列放进 raw_hidden：不给模型看（就是答案，看了会照抄；训练样本的输入里也不能带答案），推理不能引用；标完由 sen_table_check 逐项对比写进质检。
+# 加上表里已有的标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags）：评论文本已有的 AI 标注（情感、维度、实体已提取）。
+# SEN 以它为起点：模型看评论（和配图）逐条核对，符合 T4 的沿用、错漏的改正、补图证（T4-已有标注）；标完由 sen_table_check 逐项对比改了什么，写进质检。
 # 评论用户 ID / 昵称、点赞、评分（extra_content）、发布地、采集时间、盒子编号、命中标注字等都不进：和标注无关，用户信息还是隐私。
 SEN_TABLE_LABEL_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags"]
 SEN_RAW_COLS = ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "content", "image_list",
                 *SEN_TABLE_LABEL_COLS]
 SEN_FETCH_COLS = ["id", "comment_uk", "root_comment_id", *SEN_RAW_COLS]  # 标注时从表里取的列：id 翻页、comment_uk 写回、root_comment_id 补上级评论
 SEN_JSON_COLS = ("image_list", "dimension_tags", "entity_tags", "keyword_tags")
-SEN_HIDDEN = list(SEN_TABLE_LABEL_COLS)  # 表里已有的标注：答案隔离，不给模型看
+SEN_HIDDEN = []  # 文本已有的标注给模型看（作为起点）；评论用户等隐私列根本不进 raw
 SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # extra_content 里的头像、详情链接：隐私（数据地图预览评论表时去掉）
 
 
@@ -1022,7 +1022,7 @@ def _json_col(v):
 
 def sen_raw(row, thread=None):
     """评论表一行（dict）→ raw_sen：只取 SEN_RAW_COLS。image_list 解析成链接数组；表里已有的标注列原样带上
-    （JSON 文本解析成数组，sentiment_score 转整数，空值为 null）；回复类评论带上级评论（thread，只作背景）。"""
+    （JSON 文本解析成数组，sentiment_score 转整数；表里没值的一律为 []）；回复类评论带上级评论（thread，只作背景）。"""
     r = {}
     for k in SEN_RAW_COLS:
         v = row.get(k)
@@ -1036,14 +1036,14 @@ def sen_raw(row, thread=None):
             v = str(v or "")
         elif k in SEN_JSON_COLS:  # dimension_tags / entity_tags / keyword_tags
             v = _json_col(v)
-            v = v if isinstance(v, list) else None
+            v = v if isinstance(v, list) else []
         elif k == "sentiment_score":
             try:
-                v = None if v in (None, "", "\\N") else int(float(v))
+                v = [] if v in (None, "", "\\N", []) else int(float(v))
             except (TypeError, ValueError):
-                v = None
+                v = []
         elif k == "sentiment_label":
-            v = None if v in (None, "", "\\N") else str(v)
+            v = [] if v in (None, "", "\\N", []) else str(v)
         else:
             v = "" if v is None else str(v)
         r[k] = v
@@ -1054,9 +1054,9 @@ def sen_raw(row, thread=None):
 
 def sen_table_check(std):
     """表里已有的标注（raw 的 sentiment_label…keyword_tags）和本次 output 逐项对比 → 一条 quality.checks；表里没有标注时返回 None。
-    只作辅助分析：pass = 整体情感一致，不一致不算校验不过、不触发复核。"""
+    记录模型在已有标注上改了什么：pass = 整体情感一致，不一致不算校验不过、不触发复核。"""
     raw = std.get("raw") or {}
-    if all(raw.get(c) in (None, []) for c in SEN_TABLE_LABEL_COLS):
+    if all(raw.get(c) in (None, [], "") for c in SEN_TABLE_LABEL_COLS):
         return None
     ours = sen_writeback(std.get("output") or {})
 
@@ -1086,13 +1086,13 @@ def sen_table_check(std):
             t += "，本次新增「" + "、".join(only_o[:5]) + "」"
         return t
 
-    t_lab, o_lab = raw.get("sentiment_label"), ours["sentiment_label"]
+    t_lab, o_lab = raw.get("sentiment_label") or None, ours["sentiment_label"]  # 表里没值为 []
     same = t_lab == o_lab
     note = "；".join([f"整体情感：表里「{t_lab or '空'}」{'=' if same else '≠'}本次「{o_lab or '空'}」",
                       cmp("维度", dims(raw.get("dimension_tags")), dims(ours["dimension_tags"])),
                       cmp("实体", ents(raw.get("entity_tags")), ents(ours["entity_tags"])),
                       cmp("关键词", kws(raw.get("keyword_tags")), kws(ours["keyword_tags"]))])
-    return {"rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags，辅助分析）", "pass": same, "note": note}
+    return {"rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags：沿用与改动）", "pass": same, "note": note}
 
 
 def sen_uk(raw):
