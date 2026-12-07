@@ -28,6 +28,7 @@ llm:                       # 大模型：火山方舟 Responses API（OpenAI Res
   thinking: false          # 深度思考
   web_search: false        # 联网搜索（只对景区核对生效；生成 / 标注任务各自控制）
   max_keyword: 3           # 联网搜索关键词上限
+  retries: 3
 
 poi_review:                # 景区 ↔ 携程 POI 核对
   ai_enabled: false        # AI 辅助核对
