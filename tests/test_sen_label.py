@@ -47,7 +47,7 @@ def test_label_one_text_ok():
     assert std["output"] == x["output"] and std["meta"]["source_record_id"] == standard.sen_uk(x["raw"]) and std["sample_id"] == x["sample_id"]
     p = prompts[0]
     assert "commenter_name" not in p and "（已脱敏）" not in p and "天池很美" in p  # 隐私字段不进提示词
-    assert "sentiment_label" not in p and "清晰可见\"" not in p  # 表里已有标注不进提示词
+    assert "sentiment_label = 正向" in p and "entity_tags = []（没有）" in p and "T4-已有标注" in p and "T4-情感判定(7)" in p  # 文本已有的 AI 标注给模型作起点
     cmp = next(c for c in std["quality"]["checks"] if "原标注" in c["rule"])
     assert std["raw"]["keyword_tags"] == ["天池很美", "清晰可见"] and cmp["pass"] and "表里有本次没有「清晰可见」" in cmp["note"]
     assert "游玩体验 / 景色观赏" in p and "T4-情感判定(4)" in p

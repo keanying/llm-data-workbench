@@ -3,7 +3,7 @@
 
     取数：按景区 / 渠道 / 发布日期 / 范围（未标注 flag 0；AI 需复核 flag 6；AI 已标 4、6 全部重标）选行，
           人工复核过的（label_review_flag 1 / 2 / 3 / 5）永远不选、不改、不清。
-    标注：一行 → raw（standard.sen_raw：核心字段 + 表里已有的标注列，后者放 raw_hidden 不给模型看）；回复类评论补上级评论（thread，只作背景）；
+    标注：一行 → raw（standard.sen_raw：核心字段 + 文本已有的 AI 标注列，模型以它为起点核对修正）；回复类评论补上级评论（thread，只作背景）；
           配图前 MAX_IMAGES 张下载后送看图模型，链接失效的也进媒体（感知写「画面质量」）；正文为空、没有配图的不调模型，
           直接标「只有评分无文字」。模型输出过 standard.validate，不通过带着问题重写（retry 次），取问题最少的一版。
     写回：standard.sen_writeback → sentiment_label / sentiment_score / dimension_tags / entity_tags / keyword_tags /
@@ -22,7 +22,8 @@ from workbench.config import settings
 from workbench.services.labeling import cot_gen, sen_codes, standard
 
 DATASET = standard.DATASET["SEN"]
-PROMPT_VERSION = "sen_label_v2"  # v2：剔除加「纯表情/符号」「链接/联系方式」，广告口径写细
+PROMPT_VERSION = "sen_label_v3"  # v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
+# v2：剔除加「纯表情/符号」「链接/联系方式」，广告口径写细
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
 SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）"}
@@ -48,7 +49,19 @@ T4-核心观点(1)(2) 含对象 + 评价点，10~30 字，不加句号，不照�
 T4-多模态(1) 情感以文字为准，图只作佐证；图文矛盾以文字为准并写明
 T4-多模态(2) 不单凭图片新增情感
 T4-多模态(3) 图中能定位到支持区域记佐证，有图但无关记无关，图文相反记矛盾；没有配图记无图
-T4-会话 回复类评论（level_2 及以下）的上级评论只用来理解指代，只标这条自己的内容"""
+T4-会话 回复类评论（level_2 及以下）的上级评论只用来理解指代，只标这条自己的内容
+T4-抽取粒度(3) 同一维度情感相反必须拆 2 条；一条只覆盖 1 个维度，禁止跨维度合并（「演出和门票都不行」拆 2 条）
+T4-实体识别(3) 只认码表内实体：码表外的对象不标、不新造
+T4-实体识别(4) 具体人员先归岗位再定维度：能判断岗位（导游、检票员、保安、司机…）按 工作人员/岗位 标；判断不了岗位的具体人员、店铺 / 品牌名（餐饮商品/餐厅名称）本期不标实体，评价点照出、entity 写 null
+T4-实体识别(5) 指代消解：「那个东西太脏了」这类找不到所指对象（上级评论里也没有）的，不出评价点，按 纯情绪无实体 剔除
+T4-情感判定(5) 期望式表达 → 负面（隐含现状不足）：「希望能多设几个厕所」→ 负面
+T4-情感判定(6) 程度修饰影响措辞不影响极性：「有点脏」「太脏了」都是负面
+T4-情感判定(7) 条件句只标事实部分：「如果下雨就惨了」→ 中性（假设不是事实）
+T4-情感判定(8) 明确推荐 / 劝阻（「强烈推荐」「别来」）→ 正面 / 负面
+T4-情感判定(9) 正面要明确赞许、没有保留条件；带「但是」的句子先拆再判
+T4-核心观点(3) 只总结本条评价点，不引入评论其他部分的观点，不替游客延伸；与原文重合率 >70% 退回
+T4-核心观点(4) 去掉表情、@官方、纯语气词（哈哈哈、？？？）；保留关键限定词（旺季、节假日、下午）
+T4-已有标注 raw 里 sentiment_label / sentiment_score / dimension_tags / entity_tags / keyword_tags 是这条评论文本已有的 AI 标注（情感、维度、实体、关键词已提取）：以它为起点逐条核对，符合原文和以上规则的沿用，错的、漏的、违反规则的改正；有配图的结合配图补感知、判断图证；为 [] 时按原文从头标注"""
 
 MODEL_OUTPUT = f"""\"discard\"：{' / '.join(standard.schema()['$defs']['out_sen']['properties']['discard']['enum'])}，能标注写「正常标注」
 \"sentiment\"：整体情感 正面 / 中性 / 负面；剔除的写 null（纯情绪无实体可保留情感）
@@ -155,7 +168,7 @@ def skeleton(raw, run_id=""):
                     "watermark": {"dataset": DATASET, "key": uk, "run_id": run_id or ""},
                     "source_record_id": uk, "origin": "真实",
                     "notes": f"客户评论表 {settings.tables.sen_comment} 的一行（raw 取景区、渠道、作品、评论层级与 ID、正文、配图和表里已有的标注列；"
-                             "已有标注列不给模型看，标完与本次结果对比写进质检）"}}
+                             "已有标注列是文本已有的 AI 标注，作为起点核对修正，标完与本次结果对比写进质检）"}}
     std["modalities"] = standard.modalities_of(std)
     return std
 
@@ -259,8 +272,8 @@ def build_prompt(std, media_note=None, problems=None):
 【码表】
 {sen_codes.prompt_text()}
 
-【评论 raw 的字段】（推理里 raw 证据的 ref 写这里的路径；thread 是上级评论，只作背景）
-{chr(10).join(cot_gen._leaves(raw))}
+【评论 raw 的字段】（推理里 raw 证据的 ref 写这里的路径；thread 是上级评论，只作背景；sentiment_label…keyword_tags 是文本已有的 AI 标注，按 T4-已有标注 核对修正）
+{chr(10).join(cot_gen._leaves(raw) + [f"{k} = []（没有）" for k in standard.SEN_TABLE_LABEL_COLS if raw.get(k) in (None, [], "")])}
 {('【码表关键词命中】（程序按识别关键词匹配，只作提示，不一定对）' + chr(10) + '、'.join(f'{w}→{a}/{b}' for a, b, w in hits[:20])) if hits else ''}
 {('【维度正则命中】（程序按评价维度表的正则逐句匹配，只作提示：极性、维度以原文语义为准，反讽、否定、疑问要自己判断）' + chr(10) + '、'.join(f'「{w}」→{a}/{b}/{c or "（无三级）"} {p}' for a, b, c, p, w in dims[:12])) if dims else ''}
 
@@ -277,7 +290,8 @@ def build_prompt(std, media_note=None, problems=None):
    raw 的 quote 必须逐字取自该路径的值（如 content 写原文里的一段，comment_level 写 level_1）；第 2~4 步必须有证据；有配图时第 1、2 步必须引用感知；每条感知至少被一步引用。
 3. reasoning.summary：80~200 字，概括整条推理和结论。
 4. 不写「显然」「一看就是」「毫无疑问」；不用评论以外的常识补充评价。
-5. review_reason：拿不准、疑似串景区、图文严重矛盾等需要人工复核时写原因，否则写 null。
+5. 文本已有标注（不为 [] 时）：第 3 步「对照」逐项核对已有的情感、维度、实体、关键词（证据可引用 raw 的 dimension_tags[0]、keyword_tags[1] 等），第 4 步「排除」写明改了哪些、为什么（码表外、跨维度合并、用评分定情感、关键词不是原文、漏了评价点…），没改的写「与已有标注一致」。output 写核对后的完整结果，不是只写改动。
+6. review_reason：拿不准、疑似串景区、图文严重矛盾等需要人工复核时写原因，否则写 null。
 {('【示例】（另一条评论，只示范格式和详略）' + chr(10) + _EX[0]) if _EX[0] else ''}{fix}
 
 只输出一个 JSON 对象：{{"perception":[…],"reasoning":{{"steps":[…],"summary":"…"}},"output":{{…}},"review_reason":null}}；字符串里需要引号时用「」。"""

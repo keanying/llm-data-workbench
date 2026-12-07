@@ -2514,13 +2514,7 @@
       "entity_tags": [],
       "keyword_tags": []
     },
-    "raw_hidden": [
-      "sentiment_label",
-      "sentiment_score",
-      "dimension_tags",
-      "entity_tags",
-      "keyword_tags"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [
       {
@@ -2797,13 +2791,7 @@
       "entity_tags": [],
       "keyword_tags": []
     },
-    "raw_hidden": [
-      "sentiment_label",
-      "sentiment_score",
-      "dimension_tags",
-      "entity_tags",
-      "keyword_tags"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -3069,13 +3057,7 @@
       "entity_tags": [],
       "keyword_tags": []
     },
-    "raw_hidden": [
-      "sentiment_label",
-      "sentiment_score",
-      "dimension_tags",
-      "entity_tags",
-      "keyword_tags"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -3356,13 +3338,7 @@
       "entity_tags": [],
       "keyword_tags": []
     },
-    "raw_hidden": [
-      "sentiment_label",
-      "sentiment_score",
-      "dimension_tags",
-      "entity_tags",
-      "keyword_tags"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -3683,13 +3659,7 @@
         "台阶上全是人"
       ]
     },
-    "raw_hidden": [
-      "sentiment_label",
-      "sentiment_score",
-      "dimension_tags",
-      "entity_tags",
-      "keyword_tags"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [
       {
@@ -3818,8 +3788,23 @@
           "no": 3,
           "stage": "对照",
           "title": "对照实体表 / 维度表归一",
-          "content": "祈年殿 → 景点项目·人文景观；台阶 → 地理位置·区域；检票口 → 地理位置·出入口。外观震撼好看 → 游玩体验 / 景色观赏 / 人文景观，正面；人多拍不了照 → 网红打卡点（负面示例「人太多、排队拍照」），负面；检票快 → 游玩体验 / 排队时长（正面示例「快、顺畅」），正面。",
+          "content": "祈年殿 → 景点项目·人文景观；台阶 → 地理位置·区域；检票口 → 地理位置·出入口。外观震撼好看 → 游玩体验 / 景色观赏 / 人文景观，正面；人多拍不了照 → 网红打卡点（负面示例「人太多、排队拍照」），负面；检票快 → 游玩体验 / 排队时长（正面示例「快、顺畅」），正面。核对文本已有标注：正向，人文景观正面、网红打卡点负面，3 个实体，都与原文和码表一致，沿用。",
           "evidence": [
+            {
+              "type": "raw",
+              "ref": "sentiment_label",
+              "quote": "正向"
+            },
+            {
+              "type": "raw",
+              "ref": "dimension_tags[1].dim3",
+              "quote": "网红打卡点"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-已有标注",
+              "quote": "符合原文和规则的沿用，错的、漏的改正"
+            },
             {
               "type": "rule",
               "ref": "T4-情感判定(1)",
@@ -3836,11 +3821,21 @@
           "no": 4,
           "stage": "排除",
           "title": "排除无依据情感与剔除项",
-          "content": "「震撼」「好看」同一对象同一极性，合并 1 条；图里能看到的晴天文字没评价，不单凭图新增情感；表情符号不改变极性。",
+          "content": "已有标注漏了「检票倒是挺快的」：这是对排队时长的明确正面评价，补 1 条，关键词补上；其余沿用。「震撼」「好看」同一对象同一极性，合并 1 条；图里能看到的晴天文字没评价，不单凭图新增情感；表情符号不改变极性。",
           "evidence": [
             {
               "type": "perception",
               "ref": "p3"
+            },
+            {
+              "type": "raw",
+              "ref": "keyword_tags[1]",
+              "quote": "台阶上全是人"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "检票倒是挺快的"
             },
             {
               "type": "rule",
@@ -3885,7 +3880,7 @@
           ]
         }
       ],
-      "summary": "评论配图为晴天正面拍的蓝瓦金顶三重檐殿宇，殿前台阶挤满游客。文字夸祈年殿震撼好看，与图互证，记人文景观正面；抱怨人多拍不了照，与图中台阶人群互证，记网红打卡点负面；检票快图中没有对应画面，记排队时长正面、图证无关。情感以文字为准，整体正面。"
+      "summary": "评论配图为晴天正面拍的蓝瓦金顶三重檐殿宇，殿前台阶挤满游客。文字夸祈年殿震撼好看，与图互证，记人文景观正面；抱怨人多拍不了照，与图中台阶人群互证，记网红打卡点负面；这两条和实体沿用文本已有标注。已有标注漏了检票快，补排队时长正面，图中没有对应画面、图证无关。情感以文字为准，整体正面。"
     },
     "output": {
       "discard": "正常标注",
@@ -3969,7 +3964,7 @@
           "pass": true
         },
         {
-          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags，辅助分析）",
+          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags：沿用与改动）",
           "pass": true,
           "note": "整体情感：表里「正向」=本次「正向」；维度：一致 2/3，本次新增「游玩体验/排队时长(1)」；实体：一致 3/3；关键词：一致 2/3，本次新增「检票倒是挺快的」"
         },
@@ -4058,13 +4053,7 @@
         "清晰可见"
       ]
     },
-    "raw_hidden": [
-      "sentiment_label",
-      "sentiment_score",
-      "dimension_tags",
-      "entity_tags",
-      "keyword_tags"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -4115,8 +4104,18 @@
           "no": 3,
           "stage": "对照",
           "title": "对照实体表 / 维度表归一",
-          "content": "天池、博格达雪山 → 景区地名；索道 → 设施设备·游玩设施；台阶路 → 地理位置·路段；第二观景台 → 地理位置·区域。天池很美、雪山清晰可见 → 游玩体验 / 景色观赏 / 自然风光，正面；台阶路多、体力跟不上 → 交通接驳 / 内部交通 / 内部步行（负面示例「累、远、路不好走」），负面。",
+          "content": "天池、博格达雪山 → 景区地名；索道 → 设施设备·游玩设施；台阶路 → 地理位置·路段；第二观景台 → 地理位置·区域。天池很美、雪山清晰可见 → 游玩体验 / 景色观赏 / 自然风光，正面；台阶路多、体力跟不上 → 交通接驳 / 内部交通 / 内部步行（负面示例「累、远、路不好走」），负面。核对文本已有标注：正向、自然风光正面，沿用；但没有实体，只有 1 个维度。",
           "evidence": [
+            {
+              "type": "raw",
+              "ref": "dimension_tags[0].dim3",
+              "quote": "自然风光"
+            },
+            {
+              "type": "rule",
+              "ref": "T4-已有标注",
+              "quote": "符合原文和规则的沿用，错的、漏的改正"
+            },
             {
               "type": "rule",
               "ref": "T4-实体识别(1)",
@@ -4133,8 +4132,13 @@
           "no": 4,
           "stage": "排除",
           "title": "排除无依据情感与剔除项",
-          "content": "索道只是交代上山方式，没有评价，只进实体不出评价点；「只走到第二观景台就回头」是台阶路多的后果，并进台阶路一条；内容与景区相关，正常标注。",
+          "content": "改动：已有标注漏了台阶路多走不动这一负面评价，补内部步行负面；补齐 5 个实体；关键词「清晰可见」不完整，改为「博格达雪山顶清晰可见」。索道只交代上山方式，只进实体不出评价点；「只走到第二观景台就回头」并进台阶路一条。",
           "evidence": [
+            {
+              "type": "raw",
+              "ref": "keyword_tags[1]",
+              "quote": "清晰可见"
+            },
             {
               "type": "raw",
               "ref": "content",
@@ -4257,7 +4261,7 @@
           "pass": true
         },
         {
-          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags，辅助分析）",
+          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags：沿用与改动）",
           "pass": true,
           "note": "整体情感：表里「正向」=本次「正向」；维度：一致 1/2，本次新增「交通接驳/内部交通/内部步行(-1)」；实体：一致 0/5，本次新增「地理位置:台阶路、地理位置:第二观景台、景区地名:博格达雪山、景区地名:天山天池、设施设备:索道」；关键词：一致 1/4，表里有本次没有「清晰可见」，本次新增「博格达雪山顶清晰可见、很多台阶路要走」"
         },
@@ -4351,13 +4355,7 @@
         "不值155"
       ]
     },
-    "raw_hidden": [
-      "sentiment_label",
-      "sentiment_score",
-      "dimension_tags",
-      "entity_tags",
-      "keyword_tags"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -4490,7 +4488,7 @@
           "pass": true
         },
         {
-          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags，辅助分析）",
+          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags：沿用与改动）",
           "pass": true,
           "note": "整体情感：表里「负向」=本次「负向」；维度：一致 1/1；实体：一致 1/1；关键词：一致 1/1"
         },
