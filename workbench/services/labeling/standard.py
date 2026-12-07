@@ -207,11 +207,18 @@ def _region_problems(std, p, m):
     return out
 
 
+def _in_text(q, text):
+    """q 是 text 的原文片段：客户语料里有 HTML 转义（&amp; &lt; &quot;…），模型常按还原后的字符引用，两种写法都认。"""
+    import html
+    q, text = str(q), str(text)
+    return q in text or html.unescape(q) in html.unescape(text)
+
+
 def _quote_ok(val, quote):
     if quote is None:
         return True
     if isinstance(val, str):
-        return quote in val
+        return _in_text(quote, val)
     if isinstance(val, (int, float)) and not isinstance(val, bool):
         return quote == str(val)
     if isinstance(val, list) and all(isinstance(x, str) for x in val):
@@ -408,6 +415,9 @@ def validate(std):
 
 
 
+SEN_UNRELATED = "与景区无关"  # 客户 2026-12-07 定：不移除，整体情感默认中性
+
+
 def _sen_problems(raw, out):
     """SEN 任务约束：码表（实体表 / 维度表）、剔除、关键词与归因、T4 情感与核心观点、图文一致。"""
     P = []
@@ -415,7 +425,12 @@ def _sen_problems(raw, out):
     has_img = bool(raw.get("image_list"))
     disc, senti = out.get("discard"), out.get("sentiment")
     ents, fbs = out.get("entities") or [], out.get("feedbacks") or []
-    if disc and disc != "正常标注":
+    if disc == SEN_UNRELATED:  # 与景区无关：不移除，整体情感默认中性（写回 中性 / 0），不出实体和评价点
+        if fbs or ents:
+            P.append(f"SEN {SEN_UNRELATED}的评论不出实体和评价点（评价对象不是景区）")
+        if senti != "中性":
+            P.append(f"SEN {SEN_UNRELATED}的评论不移除，sentiment 默认写「中性」（写回 sentiment_label 中性、sentiment_score 0），现在是 {senti}")
+    elif disc and disc != "正常标注":
         if fbs or ents:
             P.append(f"SEN 剔除（{disc}）的评论不出实体和评价点")
         if senti is not None and disc != "纯情绪无实体":
@@ -427,7 +442,7 @@ def _sen_problems(raw, out):
         if not sen_codes.entity_ok(e.get("type"), e.get("subtype")):
             P.append(f"SEN entities[{i}] 「{e.get('type')} / {e.get('subtype')}」不在实体标签表里"
                      + ("（景区地名 subtype 写 null）" if e.get("type") == sen_codes.PLACE else "（子类要属于该大类，具体人员 / 餐厅名称本期不标）"))
-        if e.get("quote") and e["quote"] not in content:
+        if e.get("quote") and not _in_text(e["quote"], content):
             P.append(f"SEN entities[{i}].quote 不是评论原文片段")
         values.add(e.get("value"))
     seen = set()
@@ -438,7 +453,7 @@ def _sen_problems(raw, out):
         if f.get("entity") is not None and f["entity"] not in values:
             P.append(f"{tag}.entity「{f['entity']}」要是 entities 里的某个 value")
         kw = str(f.get("keyword") or "")
-        if kw and kw not in content:
+        if kw and not _in_text(kw, content):
             P.append(f"{tag}.keyword「{kw}」要从评论原文逐字摘出")
         if kw in seen:
             P.append(f"{tag}.keyword「{kw}」重复（keyword_tags 不重复）")
@@ -448,7 +463,7 @@ def _sen_problems(raw, out):
         if (f.get("image_support") == "无图") == has_img:
             P.append(f"MM7 {tag}.image_support「{f.get('image_support')}」与配图情况不符："
                      + ("有配图不能写「无图」" if has_img else "没有配图只能写「无图」"))
-        if f.get("quote") and f["quote"] not in content:
+        if f.get("quote") and not _in_text(f["quote"], content):
             P.append(f"{tag}.quote 不是评论原文片段")
         op = str(f.get("opinion") or "")
         if re.search(r"[。．.！!]$", op):

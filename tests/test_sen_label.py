@@ -238,3 +238,26 @@ def test_comment_uk_matches_table_when_work_id_null():
     bad = copy.deepcopy(res["std"])
     bad["meta"]["source_record_id"] = "0" * 32
     assert any("source_record_id" in p for p in standard.validate(bad))
+
+
+def test_unrelated_not_removed_neutral():
+    """与景区无关（评的是酒店）：不移除，整体情感默认中性，写回 中性 / 0；客户语料里的 &amp; 按 & 引用也算原文。"""
+    content = "酒店各方面都比较满意，床品柔软舒适&amp;打扫的很干净。位置好找，配套齐全，服务不敷衍&amp;整体入住感受很棒。"
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    raw = standard.sen_raw(table_row(x, content=content))
+    std = sen_label.skeleton(raw)
+    R, rule = lambda q: {"type": "raw", "ref": "content", "quote": q}, lambda r, q: {"type": "rule", "ref": r, "quote": q}
+    std["reasoning"] = {"steps": [
+        {"no": 1, "stage": "观察", "title": "读评论", "content": "没有配图；正文全是对酒店的评价，没有天山天池的景点、设施、服务。", "evidence": [R("酒店各方面都比较满意")]},
+        {"no": 2, "stage": "提取", "title": "抽取", "content": "评价对象是酒店的床品、卫生、位置、服务，都不是景区里的。", "evidence": [R("床品柔软舒适&打扫的很干净")]},
+        {"no": 3, "stage": "对照", "title": "对照", "content": "评的是酒店住宿，不是景区，属于与景区无关。", "evidence": [rule("T4-剔除(1)", "与景区无关：不移除，整体情感默认中性")]},
+        {"no": 4, "stage": "排除", "title": "排除", "content": "不是广告、不是纯情绪、不是外语；酒店的好评不算景区的正面评价。", "evidence": [R("整体入住感受很棒")]},
+        {"no": 5, "stage": "结论", "title": "结论", "content": "与景区无关，不移除，整体情感中性，不出实体和评价点。", "evidence": []}],
+        "summary": "评论没有配图，正文全部是对酒店住宿的评价：床品舒适、打扫干净、位置好找、配套齐全、服务好，没有涉及天山天池景区的景点、设施和服务。按与景区无关处理：不移除，整体情感默认中性，不出实体和评价点。"}
+    std["output"] = {"discard": "与景区无关", "sentiment": "中性", "entities": [], "feedbacks": []}
+    assert standard.validate(std) == []
+    w = standard.sen_writeback(std["output"])
+    assert (w["sentiment_label"], w["sentiment_score"], w["dimension_tags"]) == ("中性", 0, None)
+    std["output"]["sentiment"] = None  # 按旧口径剔除：退回
+    assert any("默认写「中性」" in p for p in standard.validate(std))
+    assert "T4-剔除(1) 与景区无关" in sen_label.RULES and "不移除" in sen_label.MODEL_OUTPUT
