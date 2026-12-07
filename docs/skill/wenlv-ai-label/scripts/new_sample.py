@@ -5,6 +5,8 @@
     python scripts/new_sample.py SEN --raw 评论.jsonl -o SEN_待标.jsonl      # 一个文件多条原始记录：一条出一个骨架
 
 raw 文件就是交付数据 / 客户语料的原始记录（字段名、层级不改）；.jsonl 一行一条，.json 单条或数组。
+PRI 例外：客户导出里和字段手册（对接版）不同名的字段自动换成手册名（channel_price → supply.channel_prices，
+pricing_rules.prev_change_date → pricing_rules.last_adjust_time），取值不改，换了什么写进 meta.notes。
 骨架本身校验不过（感知、推理、结果都是空的），写完再跑 scripts/validate.py。
 """
 import argparse
@@ -87,6 +89,9 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
     ex = exs[0]
     if task == "SEN":  # 评论表导出的一行也能直接用：JSON 文本列解析、算 comment_uk、去掉头像 / 详情链接；文本已有的 AI 标注列保留（没值为 []）
         raw = standard.sen_raw(raw, raw.get("thread"))
+    notes = []
+    if task == "PRI":  # 客户导出的字段名换成字段手册（对接版）名：channel_price → supply.channel_prices，prev_change_date → last_adjust_time；必填缺的补 null
+        raw, notes = standard.pri_raw(raw)
     rid = raw.get(standard.RAW_ID[task])
     if rid is None:
         raise SystemExit(f"raw 里没有主键 {standard.RAW_ID[task]}：确认数据集选对了（{task} {standard.TASK_NAME[task]}）")
@@ -111,6 +116,8 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
         steps.append(st)
     meta = {"dataset": standard.DATASET[task], "model": "人工标注", "prompt_version": "manual", "labeled_at": "",
             "watermark": {"dataset": standard.DATASET[task], "key": sid, "run_id": ""}, "source_record_id": str(rid), "origin": origin}
+    if notes:
+        meta["notes"] = "；".join(notes)
     if annotator:
         meta.update(annotator_id=annotator, review_status="submitted")
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": sid, "task": task, "task_name": standard.TASK_NAME[task], "modalities": [],

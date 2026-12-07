@@ -417,3 +417,38 @@ def test_field_guide():
             for end in (l["from"], l["to"]):
                 assert standard.get_path(x, end, None) is not None or end.startswith("raw."), (sid, end)
     assert field_guide.image_file("qiniandian.jpg") and field_guide.image_file("../config.yaml") is None
+
+
+def test_pri_client_names_mapped_to_field_manual():
+    """客户导出的 channel_price / prev_change_date → 字段手册（对接版）名；必填缺的补 null；手写成客户名 validate 退回并提示。"""
+    x = copy.deepcopy(BY_ID["pril_dp_2026-10-05_433572_5027984_v1"])
+    raw = copy.deepcopy(x["raw"])
+    raw.pop("supply", None)
+    raw["region_feature"].pop("holiday_name")
+    raw["channel_price"] = [{"channel_name": "美团", "channel_price": "31.43"}, {"channel_name": "天时同城", "channel_price": "32.5"}]
+    raw["pricing_rules"]["prev_change_date"] = "2026-05-04"
+    got, notes = standard.pri_raw(raw)
+    assert got["supply"]["channel_prices"] == {"美团": 31.43, "天时同城": 32.5} and "channel_price" not in got
+    assert got["pricing_rules"]["last_adjust_time"] == "2026-05-04" and "prev_change_date" not in got["pricing_rules"]
+    assert got["region_feature"]["holiday_name"] is None and any("holiday_name" in n for n in notes)
+    x["raw"] = raw
+    assert any("channel_price → supply.channel_prices" in p for p in standard.validate(x))
+
+
+def test_pri_stop_rules():
+    """停标上报：原因写成不通过的检查；缺的系数 / 间隔等口径列进 missing；第 5 步标题写停标；今日实时缺失不拿预测客流顶；第 3 步逐支写到命中。"""
+    y = copy.deepcopy(BY_ID["pril_dp_2026-10-05_433572_5027984_v1"])
+    for c in y["output"]["checks"]:
+        c["pass"] = True
+    y["output"]["missing"] = ["当前执行价为 0"]
+    y["reasoning"]["steps"][4]["title"] = "合规自检 C1~C4，给出建议"
+    y["reasoning"]["steps"][1]["content"] = "已售 = 昨日累计 10 + 今日实时 0 = 10"
+    y["reasoning"]["steps"][2]["content"] = "T1：缺承载 → 跳过。T2：不命中。"
+    probs = " | ".join(standard.validate(y))
+    for frag in ("pass = false", "缺 上次调价、保底、系数、间隔", "第 5 步标题写「停标上报」", "today_count", "缺 T3"):
+        assert frag in probs, frag
+    z = copy.deepcopy(BY_ID["pril_demo_T4_2026-11-20_v1"])  # T5 维持但当前价不是整数 → 提示停标
+    z["raw"]["booking_data"]["last_3_day_count"] = 60
+    z["raw"]["pricing_rules"]["cur_price"] = 99.5
+    z["output"].update(rule_id="T5", action="维持", current_price=99.5, suggest_price=100, change_ratio=0.005)
+    assert any("维持不了 → 停标上报" in p for p in standard.validate(z))

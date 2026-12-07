@@ -36,7 +36,7 @@ description: 文旅七个数据集（IMG 景点图像识别、CS 智能客服对
 ## 标一条数据的流程
 
 1. **认数据集**：看原始记录的主键——`record_id`+`image_url` 是 IMG，`session_id` 是 CS，`eval_task_id` 是 GE，`comment_uk`+`channel`+`content` 是 SEN（客户评论表一行），`request_id`+`visitor_profile` 是 NAR，`request_id`+`available_products` 是 REC，`pricing_task_id` 是 PRI。
-2. **生成骨架**：`new_sample.py`。raw 不改名、不压平、不补值；缺的字段保留为 null，写进 `meta.notes`（REC 写 `meta.data_flags`）。
+2. **生成骨架**：`new_sample.py`。raw 不改名、不压平、不补值；缺的字段保留为 null，写进 `meta.notes`（REC 写 `meta.data_flags`）。字段名一律以字段手册（对接版，即 `schemas/ai_label.schema.json`）为准；客户导出叫法不同的（如 PRI 的 `channel_price`、`prev_change_date`），骨架脚本按手册换名并记进 `meta.notes`，不要把客户的叫法写进 raw。人工标注的 `meta.model`「人工标注」、`prompt_version`「manual」骨架已填好，不要改。
 3. **写感知**（有媒体的 IMG / CS / GE / SEN）：每个媒体至少 1 条，编号 p1、p2…；图片写 bbox（0~1000），转写 / 语音 / 卡片写 `quote` 后跑 `fill_char.py`。只写看到 / 听到的：不认名字、不下结论、不写「显然」；看不清写 `clarity: 模糊`；图片失效也写一条「画面质量」。
 4. **写五步推理**：`stage` 固定为 观察、提取、对照、排除、结论；`title` 写本数据集这一步做什么（见 codebook）。每步 `content` 点名具体对象和数值；第 2~4 步必须有证据；有媒体时第 1、2 步必须引用感知；每条感知至少被引用一次。证据写法：
    - `{"type": "perception", "ref": "p3"}`
