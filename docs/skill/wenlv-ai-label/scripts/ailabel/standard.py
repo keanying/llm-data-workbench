@@ -1110,7 +1110,7 @@ def _json_col(v):
 
 def sen_raw(row):
     """评论表一行（dict）→ raw_sen：只取 SEN_RAW_COLS（其余列丢掉）；JSON 列解析、时间转字符串；
-    文本已有的 AI 标注列：JSON 文本解析成数组，sentiment_score 转整数，表里没值的一律为 []。"""
+    image_list、video_list 和文本已有的 AI 标注列：JSON 文本解析成数组（sentiment_score 转整数），表里没值的一律为 []。"""
     r = {}
     for k in SEN_RAW_COLS:
         v = row.get(k)
@@ -1125,13 +1125,12 @@ def sen_raw(row):
             else:
                 v = _json_col(v)
                 v = v if isinstance(v, list) else []
-        elif k in SEN_JSON_COLS:
+        elif k in SEN_JSON_COLS:  # image_list / video_list：表里没值（NULL、空串、\N）一律为 []
             v = _json_col(v)
             if v is not None and not isinstance(v, list):
                 v = [v]
-            if v:
-                v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in v]
-                v = [x for x in v if x]
+            v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in v or []]
+            v = [x for x in v if x]
         elif k == "publish_time":
             v = str(v)[:19] if v else None
         elif k in ("likes", "sub_comment_count"):

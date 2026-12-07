@@ -238,7 +238,7 @@ def test_sen_table_row_and_writeback():
            "entity_tags": None, "keyword_tags": '["不值155"]', "label_review_flag": 4, "mark_word_tags": None, "source_box": "", "crawl_time": None}
     raw = standard.sen_raw(row)
     assert standard.record_id_of("SEN", raw) == "b1f723a11b51461980896647a31ddc84"  # 客户表里这一行的 comment_uk
-    assert raw["video_list"] is None and list(raw) == standard.SEN_RAW_COLS and len(raw) == 20 and standard.SEN_HIDDEN == []
+    assert raw["video_list"] == [] and raw["image_list"] == [] and list(raw) == standard.SEN_RAW_COLS and len(raw) == 20 and standard.SEN_HIDDEN == []
     assert not {"id", "comment_uk", "commenter_id", "commenter_name", "extra_content", "crawl_time", "source_box", "mark_word_tags"} & set(raw)
     assert (raw["sentiment_label"], raw["sentiment_score"], raw["entity_tags"], raw["keyword_tags"]) == ("负向", -1, [], ["不值155"])  # 表里已有的标注；空值为 []
     empty = standard.sen_raw(dict(row, sentiment_label=None, sentiment_score=None, dimension_tags=None, entity_tags="", keyword_tags="\\N"))
