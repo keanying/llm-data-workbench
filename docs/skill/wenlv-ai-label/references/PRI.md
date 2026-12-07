@@ -6,6 +6,15 @@
 
 - **raw**：`pricing_task_id`；`product{ticket_id, ticket_name, scenic_id, scenic_name, province, city, is_indoor}`；`target_date, weekday`；`booking_data{today_count, last_day_count, total_stock_qty, last_stock_qty, last_3_day_count, last_7_day_count, yoy_last_3_day_count, last_7_day_refund_count, online_reserved_t7, online_reserved_t3}`；`current_day_booking_count`；`region_feature{is_holiday, holiday_name, business_season, cold_or_summer_vacation, tmp_info, min_tmp, max_tmp, actity_name}`；`pricing_rules{cur_price, max_guaranteed_price, min_guaranteed_price, premium_coef, discount_coef, max_change_ratio, min_interval_hours, last_adjust_time}`；可选 `snapshot_time`、`forecast{model_name, predict_time, p90_upper}`、`supply{max_capacity, competitor_avg_price, channel_prices}`。主键 `pricing_task_id`。
 - 标「可选」的字段和 `pricing_rules` 里除 `cur_price`、`max_guaranteed_price` 外的字段，是产品文档示例里有、客户语料暂无的，英文名暂定。
+- **字段名以字段手册（对接版）为准**，客户导出里叫法不同的按下表换名，取值不改；`new_sample.py PRI` 生成骨架时自动换，并写进 `meta.notes`。手写 raw 用了左边的名字，validate 会退回。
+
+  | 客户导出 | 字段手册（对接版） |
+  |---|---|
+  | 顶层 `channel_price: [{channel_name, channel_price: "32.5"}]` | `supply.channel_prices: {"渠道名": 32.5}`（价格转数字） |
+  | `pricing_rules.prev_change_date` | `pricing_rules.last_adjust_time` |
+
+- 字段手册必填、记录里没有的字段（如 `region_feature.holiday_name`）补 null，写进 `meta.notes`；手册里没有的字段不加。
+- **今日实时 = `booking_data.today_count`**；`current_day_booking_count` 是**预测客流**，两个不是一回事。客户语料常没有 `today_count`：第 2 步写「今日实时缺失，已售按昨日累计 X 计」，不能拿预测客流顶替（validate 拦截「今日实时 0」这类写法）。
 
 ## 五步（对应产品文档示例的 ①~⑥）
 
@@ -15,9 +24,17 @@
 | 提取 | ② 评估预订数据与预测客流 | 已售 = 昨日累计 + 今日实时、库存水位（按票数）；**一致性校验**：总库存 − 已售 = 剩余库存，偏差 ≤5%；近 3 日 / 近 7 日趋势 |
 | 对照 | ③ 确定定价策略（决策树） | 自上而下比对，命中即停，不叠加；写出每一支为什么命中 / 不命中 |
 | 排除 | ④ 套用定价公式 | 先算价（溢价向下取整、折扣向上取整）→ 再按保底 / 最高限价夹紧 → 最后限幅（默认 0.5，距上次调价不足最小间隔时上限减半）；口径缺失时不自行补算 |
-| 结论 | ⑤ 合规性自检 C1~C4 + ⑥ 确定最终建议 | C1~C4 逐条写数值，再给出建议价（整数元）和涨跌幅，或停标上报 |
+| 结论 | ⑤ 合规性自检 C1~C4 + ⑥ 确定最终建议 | C1~C4 逐条写数值，再给出建议价（整数元）和涨跌幅；停标时改写停标原因（见下方「停标上报怎么写」） |
 
-产品文档示例是 6 步，标准 JSON 的思维链统一 5 个阶段，⑤⑥ 合在「结论」一步写：`title` 写「合规性自检，确定最终建议」，`content` 先写 C1~C4 的数值，再写最终建议。
+产品文档示例是 6 步，标准 JSON 的思维链统一 5 个阶段，⑤⑥ 合在「结论」一步写：`title` 写「合规性自检，确定最终建议」，`content` 先写 C1~C4 的数值，再写最终建议。**停标时**没有建议价、C1~C4 无从谈起，第 5 步 `title` 改成「停标上报」（骨架默认标题要改），第 4 步 `title` 可写「不套公式（口径不足）」。
+
+### 停标上报怎么写
+
+1. **第 3 步照常把决策树逐支写到命中为止**（T1 → … → 命中的那支，含 T5 兜底）；数据坏到没法比对时，写清哪个口径缺了导致无法比对（见样例「当前价为 0」）。validate：第 3 步写了分支的，要写到命中那一支。
+2. **停标原因写成不通过的检查**：`checks` 里至少一条 `pass: false`，`value` 写数值，例如 `{"id": "D2", "rule": "当前执行价在限价区间 [最低保底价, 最高限价] 内", "value": "29.26 < 31.43", "pass": false}`、`{"id": "D3", "rule": "当前执行价为整数元", "value": "29.261428571428556", "pass": false}`。checks 全通过却停标，validate 退回。
+3. **`missing` 一次列全**：停标的直接原因 + raw 里缺的定价口径——溢价 / 折扣系数、最低保底价、最小调价间隔、上次调价时间、幅度上限、快照时点，缺哪个写哪个，让数据侧一次补齐。validate 查系数、保底、间隔、上次调价四项。
+4. **口径可疑写进 notes**：如最高 / 最低限价恰好等于某个渠道价（像是拿渠道价顶的限价）、当前价是长小数（像是加权均价算出来的），照常标注，同时写进 `meta.notes` 提醒数据侧核实。
+5. **命中 T3 / T5（维持）也可能要停标**：维持 = 建议价等于当前价，当前价不是整数元或越出限价区间时维持不了，停标上报。
 
 ## output
 
@@ -62,6 +79,7 @@
 - **间隔不足最小间隔**：可以调，但幅度上限减半；C3 按减半后的上限判，C4 写明间隔和减半后的上限，满足就算通过（不是一律判不通过）。
 - **禁止数据穿越**：不用 T+N 才有的信息（实际入园人数、实际销量）反推定价；这些字段只供质检核对，不进判断。
 - 决策树自上而下，命中即停。
+- **人工标注的 meta**：`model` 写「人工标注」（可带工具名，如「人工标注（WorkBuddy）」），`prompt_version` 写 `manual`，骨架已填好，不要改成样例里的 `pri_label_v2`（那是工作台模型标注的提示词版本）。
 - **理由引用数字**：`reason` 里要有具体数字（水位、预测客流、涨幅……），不能写「感觉偏低」；validate 拦截没有数字的理由。
 
 ## 质检（validate.py）
@@ -72,7 +90,10 @@
 - 自检：C1~C4 齐全，每条 `value` 带数字。
 - 理由：`reason` 必须带数字。
 - 数据穿越：`forecast.predict_time` 晚于 `snapshot_time` 直接退回。
-- 停标：`suggest_price`、`rule_id` 为 null，`missing` 不能空。
+- 停标：`suggest_price`、`rule_id` 为 null，`missing` 不能空；`checks` 至少一条 `pass: false`；raw 缺系数 / 保底价 / 最小间隔 / 上次调价时间的要列进 `missing`；第 5 步标题写「停标上报」。
+- 第 2 步：raw 没有 `today_count` 却写了「今日实时 = 数字」退回。
+- 第 3 步：写了分支的，要逐支写到命中那一支（含 T5）。
+- 字段名：raw 里出现 `channel_price`、`pricing_rules.prev_change_date` 退回（按字段手册换名）。
 
 ## 待客户确认（交付时提醒）
 
@@ -86,3 +107,8 @@
 - C1~C4 缺项，或只写「合规」没有数值。
 - 数据对不上还继续算价，应停标上报。
 - 理由没有数字；用了快照时点之后才有的预测、实际入园人数或实际销量。
+- raw 用了客户导出的字段名（`channel_price`、`prev_change_date`），没按字段手册换名。
+- 拿 `current_day_booking_count`（预测客流）当今日实时算已售。
+- 第 3 步只写到 T4，漏了 T5 兜底。
+- 停标了但 checks 全是 `pass: true`；`missing` 只写了直接原因，没列缺的系数、最小间隔等口径。
+- 停标时第 5 步标题还是「合规自检 C1~C4，给出建议」。

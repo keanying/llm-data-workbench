@@ -397,7 +397,11 @@ def validate(std):
     if task == "REC":
         problems += _cot_problems(std)
     if task == "PRI":
-        problems += _pri_problems(raw, out)
+        problems += _pri_problems(raw, out, steps)
+        alias = [f"{a} → {b}" for a, b in PRI_ALIAS.items() if get_path(raw, a, _ABSENT) is not _ABSENT]
+        if alias:
+            problems.append("PRI raw 字段名按字段手册（对接版）写：" + "；".join(alias)
+                            + "（客户导出的原始记录用 scripts/new_sample.py PRI 生成骨架会自动换名）")
     return problems
 
 
@@ -549,7 +553,8 @@ def pri_branch(raw):
          f"水位 {ws}，节假日 = {rf.get('is_holiday')}" + ("，户外恶劣天气" if outdoor_bad else "")),
         ("T3", None if w is None else w >= 0.6, f"水位 {ws}"),
         ("T4", None if w is None or d is None or r3 is None or r7 is None else (w < 0.3 and not holiday and d <= 7 and r3 <= r7),
-         f"水位 {ws}，节假日 = {rf.get('is_holiday')}，距目标日 {d} 天，近 3 日 {r3} / 近 7 日 {r7}"),
+         f"水位 {ws}，节假日 = {rf.get('is_holiday')}，" + ("缺快照时点、距目标日算不出" if d is None else f"距目标日 {d} 天")
+         + f"，近 3 日 {r3} / 近 7 日 {r7}"),
         ("T5", True, "兜底"),
     ]
     trace = []
@@ -603,10 +608,61 @@ def pri_expected(raw, action):
     return q, calc
 
 
-def _pri_problems(raw, out):
+PRI_ALIAS = {"channel_price": "supply.channel_prices", "pricing_rules.prev_change_date": "pricing_rules.last_adjust_time"}
+# 停标上报时 raw 缺了就必须写进 missing 的口径：字段 → missing 里要出现的词
+PRI_MUST_REPORT = {"premium_coef": "系数", "discount_coef": "系数", "min_guaranteed_price": "保底", "min_interval_hours": "间隔", "last_adjust_time": "上次调价"}
+
+
+def pri_raw(raw):
+    """客户导出的 PRI 原始记录 → 字段手册（对接版）的字段：返回 (raw, 说明列表)。
+    ① 顶层 channel_price[{channel_name, channel_price}] → supply.channel_prices{渠道名: 价格}（价格转数字）；
+    ② pricing_rules.prev_change_date → pricing_rules.last_adjust_time；
+    ③ 字段手册必填、记录里没有的字段补 null（如 region_feature.holiday_name）。取值一律不改。"""
+    raw, notes = copy.deepcopy(raw), []
+    cp = raw.pop("channel_price", None)
+    if cp is not None:
+        prices = {}
+        for c in cp if isinstance(cp, list) else []:
+            try:
+                prices[str(c.get("channel_name"))] = float(c.get("channel_price"))
+            except (TypeError, ValueError, AttributeError):
+                notes.append(f"渠道价取不出数字，未带入：{c}")
+        if prices:
+            raw.setdefault("supply", {})["channel_prices"] = prices
+        notes.append("channel_price → supply.channel_prices（字段手册名）")
+    rules = raw.get("pricing_rules")
+    if isinstance(rules, dict) and "prev_change_date" in rules:
+        v = rules.pop("prev_change_date")
+        if rules.get("last_adjust_time") is None:
+            rules["last_adjust_time"] = v
+        notes.append("pricing_rules.prev_change_date → pricing_rules.last_adjust_time（字段手册名）")
+    sch = schema()["$defs"]["raw_pri"]
+    for k in sch["required"]:
+        if k not in raw:
+            raw[k] = None
+            notes.append(f"缺 {k}，补 null")
+    for k, sub in sch["properties"].items():
+        if isinstance(raw.get(k), dict):
+            for kk in sub.get("required", []):
+                if kk not in raw[k]:
+                    raw[k][kk] = None
+                    notes.append(f"缺 {k}.{kk}，补 null")
+    return raw, notes
+
+
+def _pri_problems(raw, out, steps=()):
     ps = []
     rules = raw.get("pricing_rules") or {}
     act = out.get("action")
+    st = {s.get("no"): s for s in steps}
+    s2, s3, s5 = (str((st.get(n) or {}).get("content") or "") for n in (2, 3, 5))
+    if (raw.get("booking_data") or {}).get("today_count") is None and re.search(r"今日实时(预订|实时)?(量)?\s*[=＝:：]?\s*\d", s2):
+        ps.append("PRI 第 2 步：raw 没有 booking_data.today_count（今日实时），不能拿 current_day_booking_count（那是预测客流）顶替；写「今日实时缺失，已售按昨日累计计」")
+    rid_, _, trace_ = pri_branch(raw)
+    if re.search(r"T[1-5]", s3):
+        lack = [t.split("：")[0] for t in trace_ if t.split("：")[0] not in s3]
+        if lack:
+            ps.append(f"PRI 第 3 步决策树要逐支写到命中为止，缺 {'、'.join(lack)}（{'；'.join(trace_)}）")
     if not re.search(r"\d", str(out.get("reason") or "")):
         ps.append("PRI 判定理由要引用具体数字，不能写「感觉偏低」")
     snap, pred = raw.get("snapshot_time"), (raw.get("forecast") or {}).get("predict_time")
@@ -618,6 +674,15 @@ def _pri_problems(raw, out):
             ps.append("PRI 停标上报时 suggest_price、rule_id 应为 null")
         if not out.get("missing"):
             ps.append("PRI 停标上报要在 missing 里写缺的口径 / 字段")
+        if not any(c.get("pass") is False for c in out.get("checks") or []):
+            ps.append("PRI 停标上报的原因要写成不通过的检查（pass = false，如「当前执行价在限价区间内」「当前执行价为整数元」「一致性偏差 ≤ 5%」），checks 全通过却停标对不上")
+        miss = "；".join(map(str, out.get("missing") or []))
+        lack = sorted({w for k, w in PRI_MUST_REPORT.items() if rules.get(k) is None and w not in miss})
+        if lack:
+            ps.append(f"PRI 停标上报要把 raw 里缺的口径一起列进 missing（一次补齐）：缺 {'、'.join(lack)}")
+        t5 = str((st.get(5) or {}).get("title") or "")
+        if steps and ("停标" not in t5 or re.search(r"C[1-4]", t5)):
+            ps.append(f"PRI 停标时第 5 步标题写「停标上报」，不写 C1~C4（现在是「{t5}」）")
         return ps
     cur, sug = out.get("current_price"), out.get("suggest_price")
     want_cur = rules.get("cur_price") or rules.get("display_price")
@@ -649,7 +714,11 @@ def _pri_problems(raw, out):
             elif exp is not None and sug != exp:
                 ps.append(f"PRI 建议价按计算口径应为 {exp}（{'；'.join(calc)}；溢价向下取整、折扣向上取整 → 夹进限价 ∩ 限幅区间，间隔不足上限减半）")
         elif tree_act == "维持" and out.get("rule_id") == rid and sug != cur:
-            ps.append(f"PRI 命中 {rid} 应维持原价 {cur}")
+            lo_, hi_ = rules.get("min_guaranteed_price"), rules.get("max_guaranteed_price")
+            if cur != int(cur) or lo_ is not None and cur < lo_ or hi_ is not None and cur > hi_:
+                ps.append(f"PRI 命中 {rid} 应维持原价，但当前价 {cur:g} 不是整数元或越出限价 [{lo_}, {hi_}]，维持不了 → 停标上报")
+            else:
+                ps.append(f"PRI 命中 {rid} 应维持原价 {cur}")
     ids = {c.get("id") for c in out.get("checks") or []}
     for c in ("C1", "C2", "C3", "C4"):
         if c not in ids:
