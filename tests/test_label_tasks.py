@@ -221,6 +221,7 @@ def client(monkeypatch, request):
             out[t["id"]] = dict(labeled=n, target=target, pending=max(0, target - n) if target else None)
         return out
     monkeypatch.setattr(lt, "task_counts", fake_counts)
+    monkeypatch.setattr(lt, "adopt_runs", lambda ds, tasks, add, log=None: {})  # 归老结果要连库，这里不归
 
     def fake_execute(ds, action, p, cfg, ctx):
         order.append(ds)
@@ -468,3 +469,40 @@ def test_done_task_refills_after_review(client):
     t = client.get("/api/lt/tasks/1").json()["task"]
     assert t["table"] == dict(labeled=6, target=6, pending=0) and t["stats"]["run_id"] == "r1,r2"
     assert any("补满审核时删掉的" in x for x in t["log"])
+
+
+def test_adopt_runs_by_time(monkeypatch):
+    """没记到任务批次里的老结果按时间归：开始时间之前最近建的任务；比所有任务都早的归最早的任务；没批次的补一个 adopt<任务id> 批次写回水印。"""
+    from workbench.core import db
+    tasks = [dict(id=1, dataset="img", action="label", params=dict(limit=3000), created_at="2026-12-02 00:00:00", stats=dict(run_id="a1")),
+             dict(id=2, dataset="img", action="label", params=dict(limit=5), created_at="2026-12-06 11:00:00", stats=dict(run_id="b1")),
+             dict(id=3, dataset="img", action="label", params=dict(limit=0), created_at="2026-12-06 12:00:00", stats={})]  # 不限条数：不归
+    seen = {}
+
+    def unclaimed(cur, ds, claimed, sets):
+        seen["claimed"] = claimed
+        return [("old", "2026-12-05 10:00:00", 4, None), ("late", "2026-12-06 13:00:00", 1, None),
+                (None, "2026-12-01 09:00:00", 1, "k_pre"), (None, "2026-12-03 09:00:00", 1, "k_mid")]
+
+    class Cur:
+        def __init__(self):
+            self.many = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def executemany(self, sql, rows):
+            self.many += rows
+    cur = Cur()
+    monkeypatch.setattr(lt, "_unclaimed", unclaimed)
+    monkeypatch.setattr(db, "cursor", lambda: cur)
+    added, logs = [], []
+    got = lt.adopt_runs("img", tasks, lambda tid, rid: added.append((tid, rid)), log=lambda tid, n: logs.append((tid, n)))
+    assert seen["claimed"] == {"a1", "b1"}
+    assert got == {1: 6, 2: 1} and sorted(logs) == [(1, 6), (2, 1)]
+    assert sorted(added) == [(1, "adopt1"), (1, "old"), (2, "late")]
+    assert sorted(r[0] for r in cur.many) == ["k_mid", "k_pre"] and all(r[2] == "adopt1" for r in cur.many)
+    assert lt.adopt_runs("sen", tasks, lambda *a: None) == {}  # 这个数据集没有任务：不动

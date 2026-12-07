@@ -427,6 +427,100 @@ def task_counts(tasks, detail=False):
     return out
 
 
+# ---------------------------------------------------------------- 老结果归到任务名下
+# 任务从「标注结果多选删除」那一版才开始记自己的批次（stats.run_id）。之前跑出来的结果（以及更早、水印是 backfill / 没有水印的 IMG 结果）
+# 不在任何任务的批次里，按批次数就数不到，任务会以为还没标够、重新补标。这里按时间把它们归到任务名下：
+# 一个批次（或一条没批次的结果）开始的时间之前最近建的那个同数据集任务；比所有任务都早的归到最早的那个任务（它是接着这些结果建的）。
+def _ts(v):
+    return str(v or "")[:19]
+
+
+def _wm_sets(ds, params):
+    if ds == "cs":
+        return ["cs_expand" if (params or {}).get("mode") == "expand" else "cs_rewrite"]
+    return WM_DATASET.get(ds, [])
+
+
+def _unclaimed(cur, ds, claimed, sets):
+    """没归到任何任务的结果：[(批次, 开始时间, 条数, 没批次的结果键列表 或 None)]"""
+    from workbench.core import db
+    from workbench.repositories import cot_store, watermark
+    from workbench.services.labeling import img_label
+    skip = sorted(claimed) or ["-"]
+    out = []
+    if ds == "img":
+        t = img_label._t(img_label.TASK_TABLE)
+        if not db.table_exists(cur, t):
+            return out
+        cur.execute(f"""SELECT w.run_id, MIN(t.labeled_at) start, COUNT(*) n FROM {t} t
+                        JOIN {watermark.TABLE} w ON w.dataset = 'img_label' AND w.gen_key = t.label_task_id
+                        WHERE w.run_id IS NOT NULL AND w.run_id NOT IN ('backfill', {_in(skip)}) GROUP BY w.run_id""", skip)
+        out += [(r["run_id"], _ts(r["start"]), int(r["n"]), None) for r in cur.fetchall()]
+        cur.execute(f"""SELECT t.label_task_id k, t.labeled_at start FROM {t} t
+                        LEFT JOIN {watermark.TABLE} w ON w.dataset = 'img_label' AND w.gen_key = t.label_task_id
+                        WHERE w.gen_key IS NULL OR w.run_id IS NULL OR w.run_id = 'backfill'""")
+        out += [(None, _ts(r["start"]), 1, r["k"]) for r in cur.fetchall()]
+    elif ds == "sen":
+        cur.execute(f"""SELECT run_id, MIN(created_at) start, COUNT(*) n FROM {cot_store.TABLE}
+                        WHERE dataset = %s AND run_id IS NOT NULL AND run_id NOT IN ({_in(skip)}) GROUP BY run_id""", [COT_DATASET["sen"], *skip])
+        out += [(r["run_id"], _ts(r["start"]), int(r["n"]), None) for r in cur.fetchall()]
+        cur.execute(f"SELECT record_id k, created_at start FROM {cot_store.TABLE} WHERE dataset = %s AND run_id IS NULL", [COT_DATASET["sen"]])
+        out += [(None, _ts(r["start"]), 1, r["k"]) for r in cur.fetchall()]
+    else:  # 生成：水印里有批次的（backfill 是用水印之前的老数据，时间不准，不归）
+        cur.execute(f"""SELECT dataset, run_id, MIN(created_at) start, COUNT(*) n FROM {watermark.TABLE}
+                        WHERE dataset IN ({_in(sets)}) AND status = 'done' AND record_id IS NOT NULL AND run_id IS NOT NULL
+                        AND run_id NOT IN ('backfill', {_in(skip)}) GROUP BY dataset, run_id""", [*sets, *skip])
+        out += [(r["run_id"], _ts(r["start"]), int(r["n"]), r["dataset"]) for r in cur.fetchall()]
+    return out
+
+
+def adopt_runs(ds, tasks, add, log=None):
+    """把没归到任何任务的老结果按时间归到 ds 的任务名下。tasks：这个数据集的全部任务记录；add(任务 id, 批次)：把批次记到任务上
+    （在跑的任务要记到内存里）。没批次的老结果（IMG 水印 backfill / 没水印，SEN 思维链没 run_id）补一个批次 adopt<任务id> 写回水印 / 思维链表。
+    返回 {任务 id: 归进来的条数}。"""
+    from workbench.core import db
+    from workbench.repositories import cot_store, watermark
+    owners = sorted((t for t in tasks if t.get("dataset") == ds and target_of(ds, t.get("action"), t.get("params"))),
+                    key=lambda t: (_ts(t.get("created_at")), t["id"]))
+    if not owners:
+        return {}
+    claimed = {r for t in tasks for r in run_list(t.get("stats"))}
+    got = {}
+    with db.cursor() as cur:
+        if ds in ("cs", "ge", "nar"):
+            sets = sorted({x for t in owners for x in _wm_sets(ds, t.get("params"))})
+        else:
+            sets = []
+        loose = {}
+        for rid, start, n, extra in _unclaimed(cur, ds, claimed, sets):
+            cands = [t for t in owners if ds not in ("cs", "ge", "nar") or extra in _wm_sets(ds, t.get("params"))]
+            if not cands:
+                continue
+            before = [t for t in cands if _ts(t.get("created_at")) <= start]
+            owner = before[-1] if before else cands[0]
+            if rid:
+                add(owner["id"], rid)
+            else:
+                loose.setdefault(owner["id"], []).append(extra)
+            got[owner["id"]] = got.get(owner["id"], 0) + n
+        for tid, keys in loose.items():
+            rid = f"adopt{tid}"
+            for i in range(0, len(keys), 1000):
+                chunk = keys[i:i + 1000]
+                if ds == "img":
+                    cur.executemany(f"""INSERT INTO {watermark.TABLE} (dataset, gen_key, status, record_id, run_id, note) VALUES ('img_label', %s, 'done', %s, %s, %s)
+                                        ON DUPLICATE KEY UPDATE run_id = IF(run_id IS NULL OR run_id = 'backfill', VALUES(run_id), run_id), note = VALUES(note)""",
+                                    [(k, k, rid, f"归到标注任务 #{tid}") for k in chunk])
+                else:
+                    cur.execute(f"UPDATE {cot_store.TABLE} SET run_id = %s WHERE dataset = %s AND run_id IS NULL AND record_id IN ({_in(chunk)})",
+                                [rid, COT_DATASET["sen"], *chunk])
+            add(tid, rid)
+    if got and log:
+        for tid, n in got.items():
+            log(tid, n)
+    return got
+
+
 def table_counter(ds, stats):
     """跑的时候用：返回一个函数，调用时数一下本任务现在在标注表里有几条（批次跟着 stats.run_id 走，续跑新加的批次也算）。"""
     def count():

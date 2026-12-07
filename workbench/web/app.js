@@ -143,7 +143,7 @@
       ${note && html`<div className="lead">${note}</div>`}
       ${items.length > 1 ? html`<ul>${items.map((x, i) => html`<li key=${i}>${x}</li>`)}</ul>` : items.length ? html`<div className="one">${items[0]}</div>` : ''}
     </div>`;
-    return html`<${Popover} content=${body} position=${position} showArrow trigger="hover" mouseEnterDelay=${60} zIndex=${1100}>
+    return html`<${Popover} content=${body} position=${position} showArrow trigger="hover" mouseEnterDelay=${60} mouseLeaveDelay=${120} zIndex=${1100}>
       <span className="help"><${Ic.IconInfoCircle} /></span><//>`;
   }
 
@@ -2187,7 +2187,7 @@
         <span className="muted sm">${pos ? `第 ${fmt(pos.i + 1)} / ${fmt(pos.total)} 条 · ↑↓ 翻页` : ''}</span>
         <span className="grow"></span>
       </div>`}>
-      ${!d ? html`<${Spin} />` : d.error ? html`<${Notice} title="读不到这条标注结果" err=${d.error} />` : html`<div>
+      ${!row ? '' : !d ? html`<${Spin} />` : d.error || !std ? html`<${Notice} title="读不到这条标注结果" err=${d.error || '这条没有思维链（可能刚被删掉），刷新列表再看'} />` : html`<div>
         <div className="lb-res"><span className="muted sm">质检</span> <${Tag} size="small" color=${q.needs_review ? 'amber' : 'green'}>${q.needs_review ? '需复核' : '通过'}<//>
           <span className="sm">${row.summary}</span><span className="grow"></span><span className="muted sm">${(std.meta || {}).model || ''} · ${(std.meta || {}).prompt_version || ''}</span></div>
         ${(q.flags || []).length ? html`<div className="lb-flags">${q.flags.map((x, i) => html`<div key=${i}>· ${x}</div>`)}</div>` : ''}

@@ -22,7 +22,7 @@ from workbench.config import settings
 from workbench.services.labeling import cot_gen, sen_codes, standard
 
 DATASET = standard.DATASET["SEN"]
-PROMPT_VERSION = "sen_label_v1"
+PROMPT_VERSION = "sen_label_v2"  # v2：剔除加「纯表情/符号」「链接/联系方式」，广告口径写细
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
 SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）"}
@@ -32,6 +32,9 @@ EXAMPLE_ID = "senl_ctrip_684170023_v1"  # 提示词里的示例：图文评论�
 
 # 《标注规则 T4》里和本任务有关的条款（编号即推理里 rule 证据的 ref）
 RULES = """T4-剔除 广告/竞品引流、与景区无关、纯情绪无实体（只有「好」「垃圾」没有对象）、评论已删除、只有评分无文字、多景区串味、外语评论：剔除，不出实体和评价点
+T4-剔除(2) 广告/竞品引流：推销商品或服务、代购代订、刷单返现、「加微信 / 私信领优惠」、给别的景区或商家拉客；有对景区的真实体验、顺带提到联系方式的不算
+T4-剔除(3) 纯表情/符号：只有表情、颜文字、[微笑] 这类表情代码、标点或重复符号，没有文字内容；配图只是表情包、贴纸的也算
+T4-剔除(4) 链接/联系方式：正文主要是网址、二维码、口令，或电话 / 微信 / QQ 号，没有对景区的评价；有评价、只是附了一个链接的照常标注
 T4-实体识别(1) 同义词归一到实体标签表（区间车 → 观光车；洗手间 → 厕所）；景区、山峰、湖泊等专名记 景区地名
 T4-实体识别(2) 只出现、没被评价的实体（出游类型、时间、上山方式）也进 entities，但不出评价点
 T4-情感判定(1) 三值：正面 / 中性 / 负面，不设混合；有褒有贬拆成对立条目
@@ -152,6 +155,56 @@ def skeleton(raw, run_id=""):
                     "source_record_id": raw["comment_uk"], "origin": "真实",
                     "notes": f"客户评论表 {settings.tables.sen_comment} 的一行；评论用户 ID / 昵称不存，采集信息不给模型看"}}
     std["modalities"] = standard.modalities_of(std)
+    return std
+
+
+# 明显该剔除的不调模型（省调用）：只剩表情 / 符号、只有链接、微信 / QQ 引流。拿不准的都交给模型按 T4-剔除 判
+_BRACKET_EMOJI = re.compile(r"\[[^\[\]\s]{1,8}\]")  # [微笑] [doge] 这类表情代码
+_URL = re.compile(r"(?:https?://|www\.)[^\s，。！？、]+|\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|cn|net|org|top|cc|vip|xyz|me|io|ink|link)\b(?:/[^\s，。！？、]*)?", re.I)
+_CONTACT = re.compile(r"(?:微信|威信|薇信|徽信|v信|vx|wx|weixin|扣扣|qq)\s*(?:号)?\s*[:：]?\s*[A-Za-z][A-Za-z0-9_-]{5,19}|(?:微信|威信|薇信|v信|vx|wx|扣扣|qq)\s*(?:号)?\s*[:：]?\s*\d{5,12}", re.I)
+_PHONE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
+_AD_WORD = re.compile(r"加我|加v|加微|私信|私聊|代购|代订|代买|低价|特价|优惠券|返现|刷单|招代理|兼职|咨询请|联系我|有需要的|需要的(?:朋友|找我)|折扣票|内部价|团购价", re.I)
+
+
+def _wordy(text):
+    """去掉表情代码以后，文字（字母 / 汉字 / 数字）有几个。"""
+    import unicodedata
+    return sum(1 for ch in _BRACKET_EMOJI.sub("", text) if unicodedata.category(ch)[0] in "LN")
+
+
+def prefilter(content, has_media):
+    """规则先筛一遍：(剔除类别, 依据说明, 原文片段) 或 None（交给模型）。"""
+    text = str(content or "").strip()
+    if not text:
+        return None
+    if not has_media and _wordy(text) == 0:
+        return "纯表情/符号", "正文只有表情、表情代码或符号，没有文字", text[:30]
+    urls = _URL.findall(text)
+    if urls and _wordy(_URL.sub("", text)) < 4:
+        return "链接/联系方式", "正文只有链接，没有对景区的评价", urls[0][:60]
+    m = _CONTACT.search(text)
+    if m or (_PHONE.search(text) and _AD_WORD.search(text)):
+        q = (m or _PHONE.search(text)).group(0)
+        if m and not _AD_WORD.search(text) and _wordy(text.replace(q, "")) >= 20:
+            return None  # 有正经内容、顺带留了个联系方式：交给模型判断
+        return "广告/竞品引流", "正文留了微信 / QQ / 电话等联系方式在拉客引流", q[:40]
+    return None
+
+
+def rule_discard(std, discard, why, quote):
+    """规则直接剔除（不调模型）：推理和结论按 T4-剔除 写，sentiment 为 null，写回情感标签「无效」。"""
+    std = copy.deepcopy(std)
+    ref = {"纯表情/符号": "T4-剔除(3)", "链接/联系方式": "T4-剔除(4)", "广告/竞品引流": "T4-剔除(2)"}.get(discard, "T4-剔除")
+    r = {"type": "rule", "ref": ref, "quote": f"{discard}：剔除"}
+    std["reasoning"] = {"steps": [
+        {"no": 1, "stage": "观察", "title": "看正文和配图", "content": f"{why}。原文：「{quote}」。", "evidence": [{"type": "raw", "ref": "content", "quote": quote}]},
+        {"no": 2, "stage": "提取", "title": "抽取实体与评价点", "content": "没有对景区的评价内容，抽不出实体、评价点和关键词。", "evidence": [r]},
+        {"no": 3, "stage": "对照", "title": "对照码表", "content": "没有可对照实体标签表、评价维度表的内容。", "evidence": [{"type": "rule", "ref": "T4-剔除", "quote": "剔除的评论不出实体和评价点"}]},
+        {"no": 4, "stage": "排除", "title": "判断剔除", "content": f"按标注规则属于「{discard}」，剔除。", "evidence": [r]},
+        {"no": 5, "stage": "结论", "title": "整体情感与标签", "content": f"剔除：{discard}；整体情感为空，写回情感标签「无效」。", "evidence": []}],
+        "summary": f"{why}，看不到对景区设施、服务、景色等任何方面的评价，也就抽不出实体、评价点和关键词。按标注规则剔除为「{discard}」"
+                   f"（规则判定，没有调用模型）：整体情感为空，实体和评价点都不出，写回评论表时情感标签记为无效。"}
+    std["output"] = {"discard": discard, "sentiment": None, "entities": [], "feedbacks": []}
     return std
 
 
@@ -296,6 +349,10 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
         std = no_text(base)
         probs = standard.validate(std)
         return _finish(std, probs, cfg, t0, 0, model="规则（不调模型）")
+    pre = prefilter(raw["content"], bool(base["media"]))
+    if pre:
+        std = rule_discard(base, *pre)
+        return _finish(std, standard.validate(std), cfg, t0, 0, model="规则（不调模型）")
     uris, note = _images(base, fetch, cfg) if base["media"] else ([], {})
 
     def default_call(text):
