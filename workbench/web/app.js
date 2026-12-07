@@ -2129,7 +2129,7 @@
     const had = SEN_TABLE_COLS.some((k) => raw[k] != null && !(Array.isArray(raw[k]) && !raw[k].length));
     const kv = (o, keys) => html`<div className="kv sm" style=${{ gridTemplateColumns: '200px minmax(0, 1fr)' }}>${keys.map((k) => html`<span key=${'k' + k} className="num">${k}</span><div key=${'v' + k} className="num" style=${{ wordBreak: 'break-all' }}>${o[k] == null ? 'NULL' : typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])}</div>`)}</div>`;
     return html`<div className="sm" style=${{ lineHeight: 1.8 }}>
-      <div className="muted">${raw.scenic_name} · ${raw.channel} · ${raw.comment_level} · 发布 ${raw.publish_time || '—'}${raw.location ? ' · ' + raw.location : ''} · <span className="num">${raw.comment_uk}</span></div>
+      <div className="muted">${raw.scenic_name} · ${raw.channel} · ${raw.comment_level} · 发布 ${raw.publish_time || '—'}${raw.location ? ' · ' + raw.location : ''} · <span className="num">${raw.comment_uk || (std && std.meta && std.meta.source_record_id) || ''}</span></div>
       ${(th.root || th.parent) && html`<div className="lb-text"><span className="muted sm">上级评论（只作背景）</span><div>${(th.parent || th.root).content}</div></div>`}
       <div className="lb-text"><span className="muted sm">评论正文</span><div>${raw.content || html`<span className="muted">（空）</span>`}</div></div>
       ${(raw.image_list || []).length ? html`<div style=${{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' }}>${raw.image_list.map((u, i) => html`<a key=${i} href=${u} target="_blank" rel="noreferrer"><img className="lb-thumb" src=${u} referrerpolicy="no-referrer" loading="lazy" alt="" /></a>`)}</div>` : ''}
@@ -2137,7 +2137,7 @@
       <h4>表里原标注 <span className="muted sm">文本已有的 AI 标注：模型以它为起点核对修正，下面是沿用与改动</span></h4>
       ${had ? kv(raw, SEN_TABLE_COLS) : html`<div className="muted">表里原来没有标注（按原文从头标注）</div>`}
       ${cmp && html`<div className="lb-text"><${Tag} size="small" color=${cmp.pass ? 'green' : 'amber'}>${cmp.pass ? '整体情感一致' : '整体情感不一致'}<//> <span>${(cmp.note || '').split('；').map((x, i) => html`<div key=${i}>· ${x}</div>`)}</span></div>`}
-      <div className="muted">不给模型看：${[...hidden].join('、')}（评论用户 ID / 昵称不存）</div>
+      <div className="muted">${hidden.size ? `不给模型看：${[...hidden].join('、')}；` : ''}raw 只留评论本身 20 个字段（评论人、渠道附加 extra_content、采集信息不进）</div>
       ${wb && html`<h4>写回 ${table || '评论表'}</h4>${kv(wb, Object.keys(wb))}`}
     </div>`;
   }

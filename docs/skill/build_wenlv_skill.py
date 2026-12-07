@@ -101,7 +101,7 @@ def _codebook(standard, cs_intents, sen_codes, samples):
          "## 七个数据集", "", "| 代码 | 名称 | 数据集 | raw 主键（= meta.source_record_id） | 样例 |", "|---|---|---|---|---|"]
     for t in TASKS:
         n = sum(1 for x in samples if x["task"] == t)
-        L.append(f"| {t} | {standard.TASK_NAME[t]} | `{standard.DATASET[t]}` | `{standard.RAW_ID[t]}` | `examples/{t}.json`（{n} 条） |")
+        L.append(f"| {t} | {standard.TASK_NAME[t]} | `{standard.DATASET[t]}` | " + ("`comment_uk`（raw 不带，按 scenic_id、channel、work_id、comment_id 算 md5）" if t == "SEN" else f"`{standard.RAW_ID[t]}`") + f" | `examples/{t}.json`（{n} 条） |")
     L += ["", "## 五步推理在各数据集的含义", "",
           "阶段固定为 " + " → ".join(standard.STAGES) + "，`stage` 必须逐字写这五个词；`title` 写本步做什么。", "",
           "| 数据集 | " + " | ".join(f"{i}. {s}" for i, s in enumerate(standard.STAGES, 1)) + " |", "|---|" + "---|" * 5]

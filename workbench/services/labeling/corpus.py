@@ -362,8 +362,10 @@ def _sen(cur, row):
     raw = standard.sen_raw(dict(row))
     for k in SEN_PRIVATE:
         raw.pop(k, None)
-    if "extra_content" in row:  # 「全部字段」里也只给去掉头像、详情链接后的
-        ex = raw.get("extra_content")
+    if "extra_content" in row:  # 「全部字段」里也只给去掉头像、详情链接后的（extra_content 不进 raw）
+        ex = standard._json_col(row.get("extra_content"))
+        if isinstance(ex, dict):
+            ex = {k: v for k, v in ex.items() if k not in standard.SEN_EXTRA_HIDDEN}
         row["extra_content"] = json.dumps(ex, ensure_ascii=False) if isinstance(ex, (dict, list)) else ex
     ai = {c: _plain(row.get(c)) for c in ("sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags",
                                           "aggregation_keyword_tags", "attribution_details", "label_review_flag") if c in row}

@@ -14,10 +14,10 @@ BY_ID = {x["sample_id"]: x for x in EXAMPLES}
 def table_row(x, **kw):
     """样例 raw → 评论表导出的一行（JSON 列是文本，带 AI 结果列）。"""
     r = copy.deepcopy(x["raw"])
-    r.pop("thread", None)
     for k in standard.SEN_JSON_COLS:
         r[k] = None if r[k] is None else json.dumps(r[k], ensure_ascii=False)
-    r.update(label_review_flag=0, id=r["id"] or 1)
+    r.update(label_review_flag=0, id=1, comment_uk=x["meta"]["source_record_id"], commenter_id="u123", commenter_name="张小三",  # 表里还有的列：不进 raw
+             extra_content=json.dumps({"score": 5.0, "user_avatar": "https://a/av.jpg"}), crawl_time="2026-08-27 09:27:44", source_box="b1", mark_word_tags=None)
     r.update({k: None for k in standard.SEN_TABLE_LABEL_COLS if r[k] in ([], "[]")})  # 文本已有的 AI 标注列照样例 raw；没值在表里是 NULL
     r.update(kw)
     return r
@@ -45,9 +45,9 @@ def test_label_one_text_ok():
     res = sen_label.label_one(table_row(x), {"ai_model": "m"}, "r1", call=fake_call([model_answer(x)], prompts))
     assert res["status"] == "ok", res["problems"]
     std = res["std"]
-    assert std["output"] == x["output"] and std["meta"]["source_record_id"] == x["raw"]["comment_uk"] and std["sample_id"] == x["sample_id"]
+    assert std["output"] == x["output"] and std["meta"]["source_record_id"] == x["meta"]["source_record_id"] and list(std["raw"]) == standard.SEN_RAW_COLS and std["sample_id"] == x["sample_id"]
     p = prompts[0]
-    assert "commenter_name" not in p and "（已脱敏）" not in p and "天池很美" in p  # 隐私字段不进提示词
+    assert "张小三" not in p and "u123" not in p and "av.jpg" not in p and "extra_content" not in p and "天池很美" in p  # 评论人、渠道附加不进 raw、不进提示词
     assert "sentiment_label = 正向" in p and "entity_tags = []（没有）" in p and "T4-已有标注" in p and "T4-情感判定(7)" in p  # 文本已有的 AI 标注给模型作起点
     cmp = next(c for c in std["quality"]["checks"] if "原标注" in c["rule"])
     assert std["raw"]["keyword_tags"] == ["天池很美", "清晰可见"] and cmp["pass"] and "表里有本次没有「清晰可见」" in cmp["note"]
@@ -148,7 +148,7 @@ def test_writeback_sql():
     sen_label.writeback(cur, x)
     sql, ps = cur.sql[0]
     assert sql.startswith("UPDATE `src_opinion_social_work_comment_di` SET `sentiment_label` = %s") and "label_review_flag NOT IN (1,2,3,5)" in sql
-    assert ps[0] == "负向" and ps[-2] == 4 and ps[-1] == x["raw"]["comment_uk"]
+    assert ps[0] == "负向" and ps[-2] == 4 and ps[-1] == x["meta"]["source_record_id"]
     assert json.loads(ps[sen_label.AI_COLS.index("attribution_details")])[0]["word"] == "不值155"
 
 
@@ -176,3 +176,13 @@ def test_dimension_regex_hints():
     base = sen_label.skeleton(standard.sen_raw(table_row(x, content="天池风景太美了，像仙境一样")))
     assert "【维度正则命中】" in sen_label.build_prompt(base) and "自然风光 正面" in sen_label.build_prompt(base)
     assert "门票" not in sen_codes.ENTITY["票务类型"][0][2].split("|")  # 和客户表一致
+
+
+def test_reply_parent_in_prompt_not_raw():
+    """回复类评论：上级评论只进提示词作背景，不进 raw（raw 只留评论本身 20 个字段）。"""
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    prompts = []
+    th = {"root": {"comment_id": "1", "content": "门票多少钱一张？"}, "parent": None}
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, thread=th, call=fake_call([model_answer(x)], prompts))
+    assert res["status"] == "ok", res["problems"]
+    assert "thread" not in res["std"]["raw"] and "【上级评论】" in prompts[0] and "门票多少钱一张？" in prompts[0]

@@ -87,12 +87,12 @@ def media_of(task, raw):
 def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="真实"):
     exs = example(task)
     ex = exs[0]
-    if task == "SEN":  # 评论表导出的一行也能直接用：JSON 文本列解析、算 comment_uk、去掉头像 / 详情链接；文本已有的 AI 标注列保留（没值为 []）
-        raw = standard.sen_raw(raw, raw.get("thread"))
+    if task == "SEN":  # 评论表导出的一行也能直接用：只留评论本身 20 个字段（其余列丢掉），JSON 文本列解析；文本已有的 AI 标注列没值为 []
+        raw = standard.sen_raw(raw)
     notes = []
     if task == "PRI":  # 客户导出的字段名换成字段手册（对接版）名：channel_price → supply.channel_prices，prev_change_date → last_adjust_time；必填缺的补 null
         raw, notes = standard.pri_raw(raw)
-    rid = raw.get(standard.RAW_ID[task])
+    rid = standard.record_id_of(task, raw)  # SEN 的 raw 不带 comment_uk：按 scenic_id、channel、work_id、comment_id 算
     if rid is None:
         raise SystemExit(f"raw 里没有主键 {standard.RAW_ID[task]}：确认数据集选对了（{task} {standard.TASK_NAME[task]}）")
     if sample_id:

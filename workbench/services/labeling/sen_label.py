@@ -3,7 +3,8 @@
 
     取数：按景区 / 渠道 / 发布日期 / 范围（未标注 flag 0；AI 需复核 flag 6；AI 已标 4、6 全部重标）选行，
           人工复核过的（label_review_flag 1 / 2 / 3 / 5）永远不选、不改、不清。
-    标注：一行 → raw（standard.sen_raw：JSON 列解析、去掉头像 / 详情链接；文本已有的 AI 标注列给模型作起点核对修正）；回复类评论补上级评论（thread，只作背景）；
+    标注：一行 → raw（standard.sen_raw：只留评论本身 20 个字段，JSON 列解析；文本已有的 AI 标注列给模型作起点核对修正）；
+          回复类评论的上级评论只放进提示词作背景（不进 raw）；
           配图前 MAX_IMAGES 张下载后送看图模型，链接失效的也进媒体（感知写「画面质量」）；正文为空、没有配图的不调模型，
           直接标「只有评分无文字」。模型输出过 standard.validate，不通过带着问题重写（retry 次），取问题最少的一版。
     写回：standard.sen_writeback → sentiment_label / sentiment_score / dimension_tags / entity_tags / keyword_tags /
@@ -155,7 +156,7 @@ def threads(cur, rows):
 
 # ---------------------------------------------------------------- 标准 JSON
 def skeleton(raw, run_id=""):
-    uk = raw["comment_uk"]
+    uk = standard.record_id_of("SEN", raw)  # 评论表 comment_uk：raw 不带，按 scenic_id、channel、work_id、comment_id 算
     imgs = (raw.get("image_list") or [])[:MAX_IMAGES]
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": f"senl_{raw['channel']}_{raw['comment_id']}_v1", "task": "SEN",
            "task_name": standard.TASK_NAME["SEN"], "modalities": [], "raw": raw, "raw_hidden": list(standard.SEN_HIDDEN), "prelabel": None,
@@ -167,7 +168,7 @@ def skeleton(raw, run_id=""):
            "meta": {"dataset": DATASET, "model": "", "prompt_version": PROMPT_VERSION, "labeled_at": "",
                     "watermark": {"dataset": DATASET, "key": uk, "run_id": run_id or ""},
                     "source_record_id": uk, "origin": "真实",
-                    "notes": f"客户评论表 {settings.tables.sen_comment} 的一行；评论用户 ID / 昵称不存，采集信息不给模型看；"
+                    "notes": f"客户评论表 {settings.tables.sen_comment} 的一行（raw 只留评论本身 20 个字段，评论人、extra_content、采集信息不进 raw）；"
                              "sentiment_label 等是文本已有的 AI 标注，作为起点核对修正，标完与本次结果对比写进质检"}}
     std["modalities"] = standard.modalities_of(std)
     return std
@@ -251,7 +252,7 @@ def _example():
 _EX = []
 
 
-def build_prompt(std, media_note=None, problems=None):
+def build_prompt(std, media_note=None, problems=None, thread=None):
     if not _EX:
         _EX.append(_example())
     raw = standard.model_view(std)
@@ -271,9 +272,9 @@ def build_prompt(std, media_note=None, problems=None):
 【码表】
 {sen_codes.prompt_text()}
 
-【评论 raw 的字段】（推理里 raw 证据的 ref 写这里的路径；thread 是上级评论，只作背景；sentiment_label…keyword_tags 是文本已有的 AI 标注，按 T4-已有标注 核对修正）
+【评论 raw 的字段】（推理里 raw 证据的 ref 写这里的路径；sentiment_label…keyword_tags 是文本已有的 AI 标注，按 T4-已有标注 核对修正）
 {chr(10).join(cot_gen._leaves(raw) + [f"{k} = []（没有）" for k in standard.SEN_TABLE_LABEL_COLS if raw.get(k) in (None, [], "")])}
-{('【码表关键词命中】（程序按识别关键词匹配，只作提示，不一定对）' + chr(10) + '、'.join(f'{w}→{a}/{b}' for a, b, w in hits[:20])) if hits else ''}
+{_thread_text(thread)}{('【码表关键词命中】（程序按识别关键词匹配，只作提示，不一定对）' + chr(10) + '、'.join(f'{w}→{a}/{b}' for a, b, w in hits[:20])) if hits else ''}
 {('【维度正则命中】（程序按评价维度表的正则逐句匹配，只作提示：极性、维度以原文语义为准，反讽、否定、疑问要自己判断）' + chr(10) + '、'.join(f'「{w}」→{a}/{b}/{c or "（无三级）"} {p}' for a, b, c, p, w in dims[:12])) if dims else ''}
 
 【媒体】
@@ -286,7 +287,7 @@ def build_prompt(std, media_note=None, problems=None):
 1. perception：每张图至少 1 条，编号 p1、p2…，字段 media（img1…）、aspect（主体形态 / 人流 / 设施状况 / 环境光线 / 画面质量…）、desc（只写看到的，不认景区名、不下结论）、bbox（[x1,y1,x2,y2]，按宽高归一化到 0~1000 的整数；说整图属性时不写）、clarity（清晰 / 模糊 / 推测）。图看不到（链接失效）也写一条「画面质量」。
 2. reasoning.steps：固定 5 步，stage 依次为 观察、提取、对照、排除、结论（本任务含义：{hint}），每步 {{"no":1,"stage":"观察","title":"这一步做什么","content":"具体点名对象、关键词和码表项","evidence":[…]}}。
    evidence 写法：{{"type":"perception","ref":"p1"}}；{{"type":"raw","ref":"content","quote":"原文片段"}}；{{"type":"rule","ref":"T4-情感判定(4)","quote":"规则要点"}}。
-   raw 的 quote 必须逐字取自该路径的值（数字字段写数字本身，如 extra_content.score 写 4.0）；第 2~4 步必须有证据；有配图时第 1、2 步必须引用感知；每条感知至少被一步引用。
+   raw 的 quote 必须逐字取自该路径的值（数字字段写数字本身，如 likes 写 3）；第 2~4 步必须有证据；有配图时第 1、2 步必须引用感知；每条感知至少被一步引用。
 3. reasoning.summary：80~200 字，概括整条推理和结论。
 4. 不写「显然」「一看就是」「毫无疑问」；不用评论以外的常识补充评价。
 5. 文本已有标注（不为 [] 时）：第 3 步「对照」逐项核对已有的情感、维度、实体、关键词（证据可引用 raw 的 dimension_tags[0]、keyword_tags[1] 等），第 4 步「排除」写明改了哪些、为什么（码表外、跨维度合并、用评分定情感、关键词不是原文、漏了评价点…），没改的写「与已有标注一致」。output 写核对后的完整结果，不是只写改动。
@@ -359,8 +360,7 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
     """评论表一行 → dict(std, status ok|review|failed, problems, elapsed, attempts)。"""
     from workbench.core import llm
     t0 = time.time()
-    raw = standard.sen_raw(row, thread)
-    raw.update(commenter_id="", commenter_name="")  # 评论用户信息不进思维链表和导出（写回只按 comment_uk）
+    raw = standard.sen_raw(row)  # 只留评论本身 20 个字段：评论人、extra_content、采集信息都不进
     base = skeleton(raw, run_id)
     if not raw["content"].strip() and not base["media"]:
         std = no_text(base)
@@ -380,7 +380,7 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
     for _ in range(retry + 1):
         attempts += 1
         try:
-            _, _, js = call(build_prompt(base, note, prev))
+            _, _, js = call(build_prompt(base, note, prev, thread))
         except Exception as e:  # noqa: BLE001  调用失败 / JSON 修不好
             if best is None:
                 return dict(std=None, status="failed", problems=[f"{type(e).__name__}: {e}"], elapsed=round(time.time() - t0, 1), attempts=attempts)
@@ -395,6 +395,13 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
         prev = probs
     std, probs, why = best
     return _finish(std, probs, cfg, t0, attempts, review_reason=why)
+
+
+def _thread_text(thread):
+    """回复类评论的上级评论 → 提示词里的一段背景（不进 raw，不能当证据引用）。"""
+    lines = [f"{'一级评论' if k == 'root' else '上一级评论'}：{v.get('content')}" for k, v in (thread or {}).items()
+             if isinstance(v, dict) and v.get("content")]
+    return ("【上级评论】（这条是回复，上级评论只用来理解指代；不在 raw 里，不标注、不作证据引用）\n" + "\n".join(lines) + "\n") if lines else ""
 
 
 def _finish(std, probs, cfg, t0, attempts, review_reason=None, model=None):
