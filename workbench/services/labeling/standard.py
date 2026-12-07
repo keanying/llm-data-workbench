@@ -1074,7 +1074,7 @@ def from_img_record(rec, run_id=None):
 # ---------------------------------------------------------------- SEN：客户评论表一行 → raw
 # raw 只留评论本身（客户 2026-12-07 定）：景区、渠道、作品、评论层级与 ID、配图 / 视频、IP 属地、正文、点赞 / 回复数、
 # 文本已有的 AI 标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags；评论文本的情感、维度、实体、关键词
-# 已由 AI 提取，表里没值为 []）、发布时间。表自增 id、comment_uk、评论人、extra_content、采集信息、mark_word_tags 都不进 raw；
+# 已由 AI 提取；sentiment_label 正向 / 中性 / 负向（/ 无效）、sentiment_score 1 / 0 / -1 是单值，三个 *_tags 是数组、表里没值为 []）、发布时间。表自增 id、comment_uk、评论人、extra_content、采集信息、mark_word_tags 都不进 raw；
 # comment_uk 由 scenic_id、channel、work_id、comment_id 算出，写在 meta.source_record_id。
 # SEN 以已有标注为起点：模型看评论（和配图）逐条核对，符合 T4 的沿用、错漏的改正、补图证（T4-已有标注）；标完由 sen_table_check 对比改了什么。
 SEN_TABLE_LABEL_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags"]
@@ -1129,18 +1129,19 @@ def _json_col(v):
 
 def sen_raw(row):
     """评论表一行（dict）→ raw_sen：只取 SEN_RAW_COLS（其余列丢掉）；JSON 列解析、时间转字符串；
-    image_list、video_list 和文本已有的 AI 标注列：JSON 文本解析成数组（sentiment_score 转整数），表里没值的一律为 []。"""
+    sentiment_label 取单值字符串（正向 / 中性 / 负向 / 无效），sentiment_score 取整数（1 / 0 / -1），表里没值为 null；
+    image_list、video_list、dimension_tags、entity_tags、keyword_tags：JSON 文本解析成数组，表里没值的一律为 []。"""
     r = {}
     for k in SEN_RAW_COLS:
         v = row.get(k)
         if k in SEN_TABLE_LABEL_COLS:
             if k == "sentiment_score":
                 try:
-                    v = [] if v in (None, "", "\\N", []) else int(float(v))
+                    v = None if v in (None, "", "\\N", [], "[]") else int(float(v))
                 except (TypeError, ValueError):
-                    v = []
+                    v = None
             elif k == "sentiment_label":
-                v = [] if v in (None, "", "\\N", []) else str(v)
+                v = None if v in (None, "", "\\N", [], "[]") else str(v).strip()
             else:
                 v = _json_col(v)
                 v = v if isinstance(v, list) else []
@@ -1195,7 +1196,7 @@ def sen_table_check(std):
             t += "，本次新增「" + "、".join(only_o[:5]) + "」"
         return t
 
-    t_lab, o_lab = raw.get("sentiment_label") or None, ours["sentiment_label"]  # 表里没值为 []
+    t_lab, o_lab = raw.get("sentiment_label") or None, ours["sentiment_label"]  # 表里没值为 null
     same = t_lab == o_lab
     note = "；".join([f"整体情感：表里「{t_lab or '空'}」{'=' if same else '≠'}本次「{o_lab or '空'}」",
                       cmp("维度", dims(raw.get("dimension_tags")), dims(ours["dimension_tags"])),
