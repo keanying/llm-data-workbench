@@ -442,6 +442,13 @@ def flag_stats(cur=None):
     return {sen_codes.FLAG_NAME.get(int(r["f"]), str(r["f"])): int(r["n"]) for r in cur.fetchall()}
 
 
+def _int0(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def original_labels(cur, uks):
     """表里这几行在 AI 第一次写回前就有的标注（文本已有的 AI 标注：sentiment_label … keyword_tags）。
     写回会覆盖同名列，原值存在思维链的 raw 里：{comment_uk: {列: 原值}}；没有思维链（没标过）的不在结果里。"""
@@ -542,8 +549,10 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
             rows = [r for r in fetch(cur, a, after, min(200, want)) if r["comment_uk"] not in seen]
             th = threads(cur, rows) if rows else {}
             orig = original_labels(cur, [r["comment_uk"] for r in rows]) if rows else {}
-        # 重标（flag 4 / 6）的行，表里这几列已经是上次 AI 的结果：已有标注取第一次写回前的原值（存在思维链 raw 里）
-        rows = [dict(r, **orig[r["comment_uk"]]) if r["comment_uk"] in orig else r for r in rows]
+        # 重标（flag 4 / 6）的行，表里这几列已经是上次 AI 的结果：已有标注取第一次写回前的原值（存在思维链 raw 里）。
+        # 没被 AI 写过的行（flag 0）表里就是原值，照表取，不拿残留的思维链覆盖
+        ai = (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW)
+        rows = [dict(r, **orig[r["comment_uk"]]) if r["comment_uk"] in orig and _int0(r.get("label_review_flag")) in ai else r for r in rows]
         if not rows:
             break
         after = max(int(r["id"]) for r in rows)

@@ -278,3 +278,33 @@ def test_original_labels_kept_on_redo_and_restored_on_clear(monkeypatch):
     assert "`sentiment_label` = %s" in sql1 and ps1[:2] == ["正向", 1] and json.loads(ps1[4]) == ["天池很美", "清晰可见"] and ps1[-1] == uk
     assert "`attribution_details` = NULL" in sql1 and "label_review_flag IN (4,6)" in sql1  # 人工复核过的不动
     assert "`sentiment_label` = NULL" in sql2 and ps2 == ["other"] and n == 0  # 替身游标不回行数
+
+
+@pytest.mark.parametrize("flag,want", [(0, "正向"), (4, None), (6, None)])
+def test_existing_labels_from_table_unless_ai_wrote_them(monkeypatch, flag, want):
+    """flag 0（AI 没写过）：已有标注照表取（表里 正向 / 1 就是 正向 / 1）；flag 4 / 6：表里是上次 AI 的结果，取思维链里存的原值。"""
+    import contextlib
+    from workbench.core import db
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    row = dict(table_row(x, sentiment_label="正向", sentiment_score=1), label_review_flag=flag)
+    uk = row["comment_uk"]
+
+    @contextlib.contextmanager
+    def cursor(*a, **k):
+        yield Cur()
+    monkeypatch.setattr(db, "cursor", cursor)
+    monkeypatch.setattr(sen_label, "count", lambda a, cur: 1)
+    monkeypatch.setattr(sen_label, "fetch", lambda cur, a, after, n: [dict(row)] if not after else [])
+    monkeypatch.setattr(sen_label, "threads", lambda cur, rs: {})
+    monkeypatch.setattr(sen_label, "original_labels", lambda cur, uks: {uk: {k: (None if k.startswith("sentiment_") else []) for k in standard.SEN_TABLE_LABEL_COLS}})
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="": 1)
+    seen = []
+    sen_label.run(sen_label.args({"scope": "redo"}), {"ai_model": "m"},
+                  label=lambda r, *a: seen.append(standard.sen_raw(r)["sentiment_label"]) or dict(std=None, status="ok", problems=[], elapsed=0, attempts=0))
+    assert seen == [want]
+
+
+def test_quote_of_empty_field():
+    """引用空的已有标注列：quote 写 []、null、「[]（没有）」都算原文；有值的字段照旧逐字比对。"""
+    assert standard._quote_ok([], "[]（没有）") and standard._quote_ok([], "[]") and standard._quote_ok(None, "null")
+    assert not standard._quote_ok([], "天池") and not standard._quote_ok("好好好", "[]")
