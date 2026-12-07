@@ -1018,12 +1018,26 @@ def clear(scope="all"):
     return n
 
 
-def delete_ids(ids):
-    """删掉选中的标注结果（四张表）并去掉水印，下次会重新标。返回 (删掉的条数, {run_id: 条数})。"""
+def delete_ids(ids, with_source=False, by=None):
+    """删掉选中的标注结果（四张表）并去掉水印，下次会重新标。返回 (删掉的条数, {run_id: 条数}, 源图片删除结果或 None)。
+    with_source：连同源图片一起删（图片表 + 交付表，记进已删除表，之后重采也不会写回；用 / 不用这张图的其他版本标注也一起删，不再重标）。"""
     from workbench.core import db
     ids = [str(x) for x in ids or [] if x]
     if not ids:
-        return 0, {}
+        return 0, {}, None
+    src = []
+    if with_source:
+        with db.cursor() as cur:
+            ensure_tables(cur)
+            for i in range(0, len(ids), 1000):
+                chunk = ids[i:i + 1000]
+                cur.execute(f"SELECT DISTINCT record_id FROM {_t(TASK_TABLE)} WHERE label_task_id IN ({','.join(['%s'] * len(chunk))})", chunk)
+                src += [r["record_id"] for r in cur.fetchall() if r["record_id"]]
+            for i in range(0, len(src), 1000):  # 同一张图的其他版本（v2、v3…）也一起删
+                chunk = src[i:i + 1000]
+                cur.execute(f"SELECT label_task_id FROM {_t(TASK_TABLE)} WHERE record_id IN ({','.join(['%s'] * len(chunk))})", chunk)
+                ids += [r["label_task_id"] for r in cur.fetchall()]
+        ids = list(dict.fromkeys(ids))
     runs = watermark.run_ids("img_label", keys=ids)
     n = 0
     with db.cursor() as cur:
@@ -1035,7 +1049,11 @@ def delete_ids(ids):
                 cur.execute(f"DELETE FROM {_t(TABLE_OF[k])} WHERE label_task_id IN ({ph})", chunk)
             n += cur.execute(f"DELETE FROM {_t(TASK_TABLE)} WHERE label_task_id IN ({ph})", chunk) or 0
     watermark.unmark("img_label", keys=ids)
-    return n, runs
+    gone = None
+    if with_source and src:
+        from workbench.repositories import image as image_repo
+        gone = image_repo.images_delete(src, by=by)
+    return n, runs, gone
 
 
 # ---------------------------------------------------------------- 批量跑

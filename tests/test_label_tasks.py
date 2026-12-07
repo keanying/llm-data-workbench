@@ -361,13 +361,14 @@ def test_delete_results_refills_running_task(client, monkeypatch):
         return ctx.stats
     monkeypatch.setattr(lt, "execute", fake_exec)
     got = []
-    monkeypatch.setattr(img_label, "delete_ids", lambda ids: (got.append(ids), (len(ids), {"r1": 2, "older": 1}))[1])
+    monkeypatch.setattr(img_label, "delete_ids", lambda ids, with_source=False, by=None: (got.append((ids, with_source)), (
+        len(ids), {"r1": 2, "older": 1}, dict(deleted=len(ids), ods_deleted=1) if with_source else None))[1])
     st = client.store
     assert client.post("/api/lt/results/delete", json=dict(ds="img", ids=[])).status_code == 400
     client.post("/api/lt/tasks", json=dict(ds="img", params=dict(limit=6, workers=1)))
     assert wait(client, lambda: (st.rows[1]["stats"] or {}).get("ok", 0) >= 1)
     r = client.post("/api/lt/results/delete", json=dict(ds="img", ids=["a", "b", "c"])).json()
-    assert got == [["a", "b", "c"]] and r["deleted"] == 3 and r["refill"] == [dict(task=1, n=2)]  # 只有本任务批次的 2 条要补
+    assert got == [(["a", "b", "c"], False)] and r["deleted"] == 3 and r["refill"] == [dict(task=1, n=2)]  # 只有本任务批次的 2 条要补
     assert "任务 #1 会接着补标 2 条" in r["message"]
     assert wait(client, lambda: st.rows[1]["status"] == "done")
     t = st.rows[1]
@@ -375,3 +376,5 @@ def test_delete_results_refills_running_task(client, monkeypatch):
     assert any("接着多标 2 条补满" in x for x in t["log"])
     r = client.post("/api/lt/results/delete", json=dict(ds="img", ids=["d"])).json()  # 没有在跑的任务：只删，不补
     assert r["refill"] == [] and r["deleted"] == 1
+    r = client.post("/api/lt/results/delete", json=dict(ds="img", ids=["e"], with_source=True)).json()  # 连同源图片
+    assert got[-1] == (["e"], True) and r["source"]["deleted"] == 1 and "源图片删了 1 张" in r["message"]

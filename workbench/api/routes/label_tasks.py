@@ -432,9 +432,10 @@ def register(app, svc, store=None):
         if not ids:
             raise HTTPException(400, "没选要删的")
         try:
+            gone = None
             if ds == "img":
                 from workbench.services.labeling import img_label
-                n, runs = await asyncio.to_thread(img_label.delete_ids, ids)
+                n, runs, gone = await asyncio.to_thread(img_label.delete_ids, ids, bool(payload.get("with_source")), svc.prefs.get("reviewer") or "web")
             elif ds == "sen":
                 from workbench.services.labeling import sen_label
                 n, runs = await asyncio.to_thread(sen_label.delete_ids, ids)
@@ -456,8 +457,10 @@ def register(app, svc, store=None):
             j.stats["deleted"] = int(j.stats.get("deleted") or 0) + mine
             j.write(f"标注结果里删了本任务的 {mine} 条，接着多标 {mine} 条补满（累计补标 {j.stats['deleted']} 条）")
             refill.append(dict(task=tid, n=mine))
-        msg = f"已删 {n} 条" + ("".join(f"，任务 #{x['task']} 会接着补标 {x['n']} 条" for x in refill) if refill else "") + "；删掉的已从断点水印去掉，下次会重新标"
-        return dict(deleted=n, refill=refill, message=msg)
+        msg = f"已删 {n} 条" + ("".join(f"，任务 #{x['task']} 会接着补标 {x['n']} 条" for x in refill) if refill else "")
+        msg += (f"；源图片删了 {gone['deleted']} 张（图片表 + 交付表 {gone.get('ods_deleted', 0)} 行），之后重采也不会写回" if gone
+                else "；删掉的已从断点水印去掉，下次会重新标")
+        return dict(deleted=n, refill=refill, source=gone, message=msg)
 
     # ---------------- 清理标注结果
     # ---------------- 原始语料阅览（只读）
