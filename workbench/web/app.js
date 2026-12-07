@@ -1900,37 +1900,52 @@
   function useResultDelete(ds, list, keyOf, resetKey, onDone) {
     const [sel, setSel] = useState([]);
     const [busy, setBusy] = useState(false);
+    const [open, setOpen] = useState(false);
+    const [src, setSrc] = useState(false);   // IMG：连同源图片一起删（每次打开默认不勾）
+    const [run, setRun] = useState(null);    // 这个数据集正在跑的任务（有的话删了它标的会补标）
     useEffect(() => setSel([]), [resetKey]);
     const has = new Set(sel);
-    const what = ds === 'img' ? '四张表里的这些标注（任务、候选、图特征、推理步骤）'
-      : ds === 'sen' ? '评论表这些行的 AI 结果列（置空，flag 回 0；人工复核过的不动）和思维链'
-      : '这些生成样本和它们的思维链';
-    const opt = { src: false };  // IMG：连同源图片一起删（每次默认不勾）
-    const remove = () => Modal.confirm({
-      title: `删除所选 ${fmt(sel.length)} 条标注结果？`,
-      content: html`<div style=${{ lineHeight: 1.8 }}>删除${what}，同时从断点水印去掉，下次跑任务会重新标。<br />
-        <b>有标注任务在跑、删的是它标的</b>：这个任务会自动多标同样条数，补满目标条数。
-        ${ds === 'img' && html`<div className="del-src">
-          <${Checkbox} onChange=${(e) => { opt.src = e.target.checked; }}>连同源图片一起删除<//>
-          <div className="muted sm">从图片表和交付表删掉这些图片（同「图片库」里的删除，记进已删除表，之后重采也不会写回）；
-            同一张图的其他版本标注一起删，这些图以后不再标注。</div></div>`}</div>`,
-      okText: '删除', cancelText: '取消', okButtonProps: { type: 'danger' },
-      onOk: async () => {
-        setBusy(true);
-        try {
-          const r = await post('/api/lt/results/delete', { ds, ids: sel, with_source: ds === 'img' && opt.src });
-          Toast.success({ content: r.message, duration: 4 });
-          if (r.source) list.reload(); else list.remove((x) => has.has(keyOf(x)));  // 连同源删时其他版本也删了：重新加载
-          setSel([]);
-          onDone && onDone(r);
-        } catch (e) { Toast.error(e.message); } finally { setBusy(false); }
-      },
-    });
+    const show = () => {
+      setSrc(false); setRun(null); setOpen(true);
+      api(`/api/lt/tasks?ds=${ds}&limit=20`).then((r) => setRun((r.items || []).find((t) => t.status === 'running') || null)).catch(() => {});
+    };
+    const doDelete = async () => {
+      setBusy(true);
+      try {
+        const r = await post('/api/lt/results/delete', { ds, ids: sel, with_source: ds === 'img' && src });
+        Toast.success({ content: r.message, duration: 4 });
+        if (r.source) list.reload(); else list.remove((x) => has.has(keyOf(x)));  // 连同源删时其他版本也删了：重新加载
+        setSel([]); setOpen(false);
+        onDone && onDone(r);
+      } catch (e) { Toast.error(e.message); } finally { setBusy(false); }
+    };
+    const n = fmt(sel.length);
+    const what = ds === 'img' ? '标注（候选、图特征、推理步骤）'
+      : ds === 'sen' ? '评论的 AI 标注（结果列清空，人工复核过的不动）'
+      : '生成样本';
+    const items = [
+      [html`<${Ic.IconDelete} />`, html`删除 <b>${n}</b> 条${what}${ds === 'img' || ds === 'sen' ? '' : '及其思维链'}，不可恢复`],
+      src ? [html`<${Ic.IconImage} />`, html`源图片一并删除，<b>以后不再标注</b>`, 'bad']
+        : [html`<${Ic.IconRefresh} />`, '移出断点水印，下次跑任务会重新标'],
+      run ? [html`<${Ic.IconPlay} />`, html`任务 <b>#${run.id}</b> 正在运行：删的如果是它标的，会自动补标同样条数`, 'run'] : null,
+    ].filter(Boolean);
+    const modal = html`<${Modal} visible=${open} width=${460} title=${`删除 ${n} 条标注结果`} onCancel=${() => !busy && setOpen(false)}
+        maskClosable=${!busy} className="del-modal"
+        footer=${html`<div className="del-foot"><${Button} onClick=${() => setOpen(false)} disabled=${busy}>取消<//>
+          <${Button} type="danger" theme="solid" loading=${busy} onClick=${doDelete}>${src ? '删除标注和源图片' : '删除'}<//></div>`}>
+        <ul className="del-list">${items.map(([ic, t, cls], i) => html`<li key=${i} className=${cls || ''}><i>${ic}</i><span>${t}</span></li>`)}</ul>
+        ${ds === 'img' && html`<label className=${'del-src' + (src ? ' on' : '')}>
+          <${Checkbox} checked=${src} onChange=${(e) => setSrc(e.target.checked)} />
+          <div><b>同时删除源图片</b>
+            <div className="d">图片库里也删掉，重新采集不会写回；同一张图的其他版本标注一起删除</div></div>
+        </label>`}
+      <//>`;
     const rowSelection = { selectedRowKeys: sel, onChange: (keys) => setSel(keys || []), fixed: true };
     const bar = sel.length ? html`<span className="sel-bar">
-        <b>已选 ${fmt(sel.length)} 条</b>
+        <b>已选 ${n} 条</b>
         <${Button} theme="borderless" type="tertiary" onClick=${() => setSel([])}>取消选择<//>
-        <${Button} type="danger" theme="solid" icon=${html`<${Ic.IconDelete} />`} loading=${busy} onClick=${remove}>删除所选<//>
+        <${Button} type="danger" theme="solid" icon=${html`<${Ic.IconDelete} />`} loading=${busy} onClick=${show}>删除所选<//>
+        ${modal}
       </span>` : null;
     return { rowSelection, bar };
   }

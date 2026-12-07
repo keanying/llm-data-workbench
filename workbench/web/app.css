@@ -292,8 +292,22 @@ a:hover { color: var(--semi-color-link-hover); }
 .ph.selected .pick { background: #6c4dff; border-color: #6c4dff; opacity: 1; }
 .ph.selected .pick::after { content: ''; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .sel-bar { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 12px; border-radius: 10px; background: #f4f2ff; color: #3f2a99; }
-.del-src { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #fff4f2; border: 1px solid #ffd9d2; }
-.del-src .muted { margin: 4px 0 0 24px; line-height: 1.7; }
+.del-modal .semi-modal-body { padding-top: 4px; }
+.del-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.del-list li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-2); font-size: 13.5px; line-height: 1.6; }
+.del-list li i { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: #f3f3f6; color: var(--ink-3); font-style: normal; }
+.del-list li i svg { width: 13px; height: 13px; }
+.del-list li b { color: var(--ink); font-weight: 600; }
+.del-list li.bad, .del-list li.bad b { color: #d4380d; } .del-list li.bad i { background: #fff1ec; color: #e5484d; }
+.del-list li.run i { background: #eef3ff; color: #3b6cf6; }
+.del-src { display: flex; gap: 10px; align-items: flex-start; margin-top: 16px; padding: 12px 14px; border-radius: 10px; cursor: pointer;
+  background: #fafafb; border: 1px solid #ececf0; transition: background .15s, border-color .15s; }
+.del-src:hover { border-color: #ffc7b8; }
+.del-src.on { background: #fff4f0; border-color: #ffb39e; }
+.del-src b { font-weight: 600; color: var(--ink); }
+.del-src .d { margin-top: 2px; color: var(--ink-3); font-size: 12.5px; line-height: 1.6; }
+.del-src .semi-checkbox { margin-top: 2px; }
+.del-foot { display: flex; justify-content: flex-end; gap: 8px; }
 .sel-bar b { font-weight: 600; margin-right: 4px; white-space: nowrap; }
 
 /* 客服数据 */
