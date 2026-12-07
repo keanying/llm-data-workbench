@@ -159,3 +159,15 @@ def test_threads_context():
     th = sen_label.threads(cur, rows)
     assert list(th) == ["u2"] and th["u2"]["parent"] == {"comment_id": "c1", "content": "上山的索道几点开？"}
     assert "commenter" not in cur.sql[0][0]
+
+
+def test_dimension_regex_hints():
+    """评价维度表的正则列：每个维度都有；逐句匹配给模型当提示（跨句不连）；提示进提示词。"""
+    assert set(sen_codes.DIM_RE) == sen_codes.DIMS
+    got = {(a, b, c, p) for a, b, c, p, _ in sen_codes.mark_dims("天池风景太美了！观光车排队等了一个小时太久了。厕所很脏没纸。")}
+    assert {("游玩体验", "景色观赏", "自然风光", "正面"), ("游玩体验", "排队时长", "", "负面"), ("设施环境", "基础设施", "厕所", "负面")} <= got
+    assert not sen_codes.mark_dims("风景。很美")  # 对象和评价词在两句里：不连
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    base = sen_label.skeleton(standard.sen_raw(table_row(x, content="天池风景太美了，像仙境一样")))
+    assert "【维度正则命中】" in sen_label.build_prompt(base) and "自然风光 正面" in sen_label.build_prompt(base)
+    assert "门票" not in sen_codes.ENTITY["票务类型"][0][2].split("|")  # 和客户表一致

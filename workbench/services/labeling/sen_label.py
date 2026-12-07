@@ -245,6 +245,7 @@ def build_prompt(std, media_note=None, problems=None):
     media = "\n".join(f"- {m['id']}（图片，{m['role']}）：{media_note.get(m['id']) or '已按顺序附在本条消息里'}" for m in std["media"]) \
         or "（这条评论没有配图，perception 返回 []，image_support 一律写「无图」，推理证据引用 raw / rule）"
     hits = sen_codes.mark_words(raw.get("content") or "")
+    dims = sen_codes.mark_dims(raw.get("content") or "")
     hint = "；".join(f"{s} = {h}" for s, h in zip(standard.STAGES, standard.STAGE_HINT["SEN"]))
     fix = ("\n【上一次输出没通过校验，请逐条改正后重新输出完整 JSON】\n" + "\n".join(f"- {p}" for p in problems[:20])) if problems else ""
     return f"""你是文旅多模态数据标注员。{standard.SFT_SYSTEM_TASK['SEN']}
@@ -259,6 +260,7 @@ def build_prompt(std, media_note=None, problems=None):
 【评论 raw 的字段】（推理里 raw 证据的 ref 写这里的路径；thread 是上级评论，只作背景）
 {chr(10).join(cot_gen._leaves(raw))}
 {('【码表关键词命中】（程序按识别关键词匹配，只作提示，不一定对）' + chr(10) + '、'.join(f'{w}→{a}/{b}' for a, b, w in hits[:20])) if hits else ''}
+{('【维度正则命中】（程序按评价维度表的正则逐句匹配，只作提示：极性、维度以原文语义为准，反讽、否定、疑问要自己判断）' + chr(10) + '、'.join(f'「{w}」→{a}/{b}/{c or "（无三级）"} {p}' for a, b, c, p, w in dims[:12])) if dims else ''}
 
 【媒体】
 {media}
