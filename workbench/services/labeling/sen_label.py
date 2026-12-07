@@ -3,7 +3,7 @@
 
     取数：按景区 / 渠道 / 发布日期 / 范围（未标注 flag 0；AI 需复核 flag 6；AI 已标 4、6 全部重标）选行，
           人工复核过的（label_review_flag 1 / 2 / 3 / 5）永远不选、不改、不清。
-    标注：一行 → raw（standard.sen_raw：核心字段 + 文本已有的 AI 标注列，模型以它为起点核对修正）；回复类评论补上级评论（thread，只作背景）；
+    标注：一行 → raw（standard.sen_raw：JSON 列解析、去掉头像 / 详情链接；文本已有的 AI 标注列给模型作起点核对修正）；回复类评论补上级评论（thread，只作背景）；
           配图前 MAX_IMAGES 张下载后送看图模型，链接失效的也进媒体（感知写「画面质量」）；正文为空、没有配图的不调模型，
           直接标「只有评分无文字」。模型输出过 standard.validate，不通过带着问题重写（retry 次），取问题最少的一版。
     写回：standard.sen_writeback → sentiment_label / sentiment_score / dimension_tags / entity_tags / keyword_tags /
@@ -23,7 +23,7 @@ from workbench.services.labeling import cot_gen, sen_codes, standard
 
 DATASET = standard.DATASET["SEN"]
 PROMPT_VERSION = "sen_label_v3"  # v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
-# v2：剔除加「纯表情/符号」「链接/联系方式」，广告口径写细
+# v2：剔除口径写细：纯表情 / 符号归「纯情绪无实体」，只有链接 / 联系方式归「广告/竞品引流」（剔除取值以字段手册为准，不新增）
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
 SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）"}
@@ -34,8 +34,8 @@ EXAMPLE_ID = "senl_ctrip_684170023_v1"  # 提示词里的示例：图文评论�
 # 《标注规则 T4》里和本任务有关的条款（编号即推理里 rule 证据的 ref）
 RULES = """T4-剔除 广告/竞品引流、与景区无关、纯情绪无实体（只有「好」「垃圾」没有对象）、评论已删除、只有评分无文字、多景区串味、外语评论：剔除，不出实体和评价点
 T4-剔除(2) 广告/竞品引流：推销商品或服务、代购代订、刷单返现、「加微信 / 私信领优惠」、给别的景区或商家拉客；有对景区的真实体验、顺带提到联系方式的不算
-T4-剔除(3) 纯表情/符号：只有表情、颜文字、[微笑] 这类表情代码、标点或重复符号，没有文字内容；配图只是表情包、贴纸的也算
-T4-剔除(4) 链接/联系方式：正文主要是网址、二维码、口令，或电话 / 微信 / QQ 号，没有对景区的评价；有评价、只是附了一个链接的照常标注
+T4-剔除(3) 纯表情 / 符号 → 剔除为「纯情绪无实体」：只有表情、颜文字、[微笑] 这类表情代码、标点或重复符号，没有文字内容；配图只是表情包、贴纸的也算
+T4-剔除(4) 只有链接 / 联系方式 → 剔除为「广告/竞品引流」：正文主要是网址、二维码、口令，或电话 / 微信 / QQ 号，没有对景区的评价；有评价、只是附了一个链接的照常标注
 T4-实体识别(1) 同义词归一到实体标签表（区间车 → 观光车；洗手间 → 厕所）；景区、山峰、湖泊等专名记 景区地名
 T4-实体识别(2) 只出现、没被评价的实体（出游类型、时间、上山方式）也进 entities，但不出评价点
 T4-情感判定(1) 三值：正面 / 中性 / 负面，不设混合；有褒有贬拆成对立条目
@@ -155,7 +155,7 @@ def threads(cur, rows):
 
 # ---------------------------------------------------------------- 标准 JSON
 def skeleton(raw, run_id=""):
-    uk = standard.sen_uk(raw)
+    uk = raw["comment_uk"]
     imgs = (raw.get("image_list") or [])[:MAX_IMAGES]
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": f"senl_{raw['channel']}_{raw['comment_id']}_v1", "task": "SEN",
            "task_name": standard.TASK_NAME["SEN"], "modalities": [], "raw": raw, "raw_hidden": list(standard.SEN_HIDDEN), "prelabel": None,
@@ -167,8 +167,8 @@ def skeleton(raw, run_id=""):
            "meta": {"dataset": DATASET, "model": "", "prompt_version": PROMPT_VERSION, "labeled_at": "",
                     "watermark": {"dataset": DATASET, "key": uk, "run_id": run_id or ""},
                     "source_record_id": uk, "origin": "真实",
-                    "notes": f"客户评论表 {settings.tables.sen_comment} 的一行（raw 取景区、渠道、作品、评论层级与 ID、正文、配图和表里已有的标注列；"
-                             "已有标注列是文本已有的 AI 标注，作为起点核对修正，标完与本次结果对比写进质检）"}}
+                    "notes": f"客户评论表 {settings.tables.sen_comment} 的一行；评论用户 ID / 昵称不存，采集信息不给模型看；"
+                             "sentiment_label 等是文本已有的 AI 标注，作为起点核对修正，标完与本次结果对比写进质检"}}
     std["modalities"] = standard.modalities_of(std)
     return std
 
@@ -188,28 +188,27 @@ def _wordy(text):
 
 
 def prefilter(content, has_media):
-    """规则先筛一遍：(剔除类别, 依据说明, 原文片段) 或 None（交给模型）。"""
+    """规则先筛一遍：(剔除类别, 依据说明, 原文片段, 规则编号) 或 None（交给模型）。剔除类别只用字段手册里的取值。"""
     text = str(content or "").strip()
     if not text:
         return None
     if not has_media and _wordy(text) == 0:
-        return "纯表情/符号", "正文只有表情、表情代码或符号，没有文字", text[:30]
+        return "纯情绪无实体", "正文只有表情、表情代码或符号，没有文字", text[:30], "T4-剔除(3)"
     urls = _URL.findall(text)
     if urls and _wordy(_URL.sub("", text)) < 4:
-        return "链接/联系方式", "正文只有链接，没有对景区的评价", urls[0][:60]
+        return "广告/竞品引流", "正文只有链接，没有对景区的评价", urls[0][:60], "T4-剔除(4)"
     m = _CONTACT.search(text)
     if m or (_PHONE.search(text) and _AD_WORD.search(text)):
         q = (m or _PHONE.search(text)).group(0)
         if m and not _AD_WORD.search(text) and _wordy(text.replace(q, "")) >= 20:
             return None  # 有正经内容、顺带留了个联系方式：交给模型判断
-        return "广告/竞品引流", "正文留了微信 / QQ / 电话等联系方式在拉客引流", q[:40]
+        return "广告/竞品引流", "正文留了微信 / QQ / 电话等联系方式在拉客引流", q[:40], "T4-剔除(2)"
     return None
 
 
-def rule_discard(std, discard, why, quote):
+def rule_discard(std, discard, why, quote, ref="T4-剔除"):
     """规则直接剔除（不调模型）：推理和结论按 T4-剔除 写，sentiment 为 null，写回情感标签「无效」。"""
     std = copy.deepcopy(std)
-    ref = {"纯表情/符号": "T4-剔除(3)", "链接/联系方式": "T4-剔除(4)", "广告/竞品引流": "T4-剔除(2)"}.get(discard, "T4-剔除")
     r = {"type": "rule", "ref": ref, "quote": f"{discard}：剔除"}
     std["reasoning"] = {"steps": [
         {"no": 1, "stage": "观察", "title": "看正文和配图", "content": f"{why}。原文：「{quote}」。", "evidence": [{"type": "raw", "ref": "content", "quote": quote}]},
@@ -287,7 +286,7 @@ def build_prompt(std, media_note=None, problems=None):
 1. perception：每张图至少 1 条，编号 p1、p2…，字段 media（img1…）、aspect（主体形态 / 人流 / 设施状况 / 环境光线 / 画面质量…）、desc（只写看到的，不认景区名、不下结论）、bbox（[x1,y1,x2,y2]，按宽高归一化到 0~1000 的整数；说整图属性时不写）、clarity（清晰 / 模糊 / 推测）。图看不到（链接失效）也写一条「画面质量」。
 2. reasoning.steps：固定 5 步，stage 依次为 观察、提取、对照、排除、结论（本任务含义：{hint}），每步 {{"no":1,"stage":"观察","title":"这一步做什么","content":"具体点名对象、关键词和码表项","evidence":[…]}}。
    evidence 写法：{{"type":"perception","ref":"p1"}}；{{"type":"raw","ref":"content","quote":"原文片段"}}；{{"type":"rule","ref":"T4-情感判定(4)","quote":"规则要点"}}。
-   raw 的 quote 必须逐字取自该路径的值（如 content 写原文里的一段，comment_level 写 level_1）；第 2~4 步必须有证据；有配图时第 1、2 步必须引用感知；每条感知至少被一步引用。
+   raw 的 quote 必须逐字取自该路径的值（数字字段写数字本身，如 extra_content.score 写 4.0）；第 2~4 步必须有证据；有配图时第 1、2 步必须引用感知；每条感知至少被一步引用。
 3. reasoning.summary：80~200 字，概括整条推理和结论。
 4. 不写「显然」「一看就是」「毫无疑问」；不用评论以外的常识补充评价。
 5. 文本已有标注（不为 [] 时）：第 3 步「对照」逐项核对已有的情感、维度、实体、关键词（证据可引用 raw 的 dimension_tags[0]、keyword_tags[1] 等），第 4 步「排除」写明改了哪些、为什么（码表外、跨维度合并、用评分定情感、关键词不是原文、漏了评价点…），没改的写「与已有标注一致」。output 写核对后的完整结果，不是只写改动。
@@ -361,6 +360,7 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
     from workbench.core import llm
     t0 = time.time()
     raw = standard.sen_raw(row, thread)
+    raw.update(commenter_id="", commenter_name="")  # 评论用户信息不进思维链表和导出（写回只按 comment_uk）
     base = skeleton(raw, run_id)
     if not raw["content"].strip() and not base["media"]:
         std = no_text(base)

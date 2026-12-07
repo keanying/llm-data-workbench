@@ -157,7 +157,7 @@ def test_settled_task_conventions():
     assert broken("senl_ctrip_804326447_v1", lambda y: y["output"].update(sentiment="正面")) == ["SEN 评价点全是负面，整体情感却是正面"]
     assert any(s.startswith("MM7") and "无图" in s for s in broken(I, lambda y: y["output"]["feedbacks"][2].update(image_support="无图")))
     assert any(s.startswith("MM7") for s in broken(T, lambda y: y["output"]["feedbacks"][0].update(image_support="佐证")))
-    assert any("commenter_name" in s and "取不到" in s for s in broken(T, lambda y: y["reasoning"]["steps"][0]["evidence"].append(
+    assert any("MM7" in s and "commenter_name" in s for s in broken(T, lambda y: y["reasoning"]["steps"][0]["evidence"].append(
         {"type": "raw", "ref": "commenter_name"})))
     assert any("GE 评分应为 3" in s for s in broken("gel_ge_20260630_00373484_v1", lambda y: y["output"].update(score=2)))
     assert any("GE 评分应为 2" in s for s in broken("gel_ge_20260630_00373484_v1",
@@ -229,7 +229,7 @@ def test_sen_opinion_rules():
 
 
 def test_sen_table_row_and_writeback():
-    """SEN：评论表一行 → raw 只留核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）；主键 comment_uk 由核心字段算出、与表的生成列一致；output → AI 结果列。"""
+    """SEN：评论表一行 → raw（JSON 列解析、comment_uk 与表的生成列一致、头像 / 详情链接去掉；文本已有的 AI 标注列跟在 extra_content 后、没值为 []）；output → AI 结果列。"""
     row = {"id": 7, "scenic_id": "PFTSCA01009835", "scenic_name": "天山天池", "channel": "ctrip", "work_id": "76471", "comment_level": "level_1",
            "comment_parent_id": "", "comment_id": "804326447", "commenter_id": "u", "commenter_name": "n", "image_list": None, "video_list": "\\N",
            "location": "陕西", "content": "一般，感觉不值155", "likes": 0, "sub_comment_count": 0, "root_comment_id": "804326447",
@@ -237,17 +237,18 @@ def test_sen_table_row_and_writeback():
            "sentiment_label": "负向", "sentiment_score": "-1", "dimension_tags": '[{"dim1": "游玩体验", "dim2": "性价比", "dim3": "门票价格", "sentiment": -1}]',
            "entity_tags": None, "keyword_tags": '["不值155"]', "label_review_flag": 4, "mark_word_tags": None, "source_box": "", "crawl_time": None}
     raw = standard.sen_raw(row)
-    assert list(raw) == standard.SEN_RAW_COLS and raw["image_list"] == [] and raw["content"] == "一般，感觉不值155"
+    assert raw["comment_uk"] == "b1f723a11b51461980896647a31ddc84"  # 客户表里这一行的 comment_uk
+    assert raw["extra_content"] == {"score": 4.0} and raw["video_list"] is None and list(raw) == standard.SEN_TABLE_COLS
+    assert set(standard.SEN_HIDDEN) <= set(raw) and "commenter_name" not in standard.model_view({"raw": raw, "raw_hidden": standard.SEN_HIDDEN})
     assert (raw["sentiment_label"], raw["sentiment_score"], raw["entity_tags"], raw["keyword_tags"]) == ("负向", -1, [], ["不值155"])  # 表里已有的标注；空值为 []
     empty = standard.sen_raw(dict(row, sentiment_label=None, sentiment_score=None, dimension_tags=None, entity_tags="", keyword_tags="\\N"))
     assert all(empty[k] == [] for k in standard.SEN_TABLE_LABEL_COLS)
     assert raw["dimension_tags"][0]["dim3"] == "门票价格"
     view = standard.model_view({"raw": raw, "raw_hidden": standard.SEN_HIDDEN})
-    assert set(standard.SEN_TABLE_LABEL_COLS) <= set(view) and standard.SEN_HIDDEN == []  # 文本已有的 AI 标注给模型看（作为起点）
-    assert standard.sen_uk(raw) == "b1f723a11b51461980896647a31ddc84"  # 客户表里这一行的 comment_uk
+    assert set(standard.SEN_TABLE_LABEL_COLS) <= set(view)  # 文本已有的 AI 标注给模型看（作为起点）
     assert standard.sen_raw(row, {"root": {"comment_id": "1", "content": "楼上"}, "parent": None})["thread"]["root"]["content"] == "楼上"
     x = BY_ID["senl_ctrip_804326447_v1"]
-    assert x["meta"]["source_record_id"] == standard.sen_uk(raw) and set(x["raw"]) <= set(standard.SEN_RAW_COLS) | {"thread"}
+    assert x["raw"]["comment_uk"] == raw["comment_uk"] == x["meta"]["source_record_id"]
     c = standard.sen_table_check(x)  # 样例里表的旧标签与本次一致
     assert c["pass"] and "维度：一致 1/1" in c["note"] and "关键词：一致 1/1" in c["note"]
     y = copy.deepcopy(x)
