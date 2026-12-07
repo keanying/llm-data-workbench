@@ -1,7 +1,8 @@
 """数据访问层 · AI 标注任务记录（工作台「AI 标注 → 标注任务」）。
 
 一次标注任务一行：哪个数据集、什么参数、状态、阶段、进度、统计、最近的日志。服务重启后记录还在；
-任务排队依次跑（status=queued，按 ID 先后）；重启时还在跑的任务记成 interrupted（中断），排队的重启后接着排；点「继续」按同样参数重跑——生成和标注都有断点水印，不会重复调用模型。
+任务排队依次跑（status=queued，按 ID 先后）；服务重启时还在跑的任务自动放回队列接着跑（stats.resume_from = interrupted），排队的重启后接着排；
+点「继续」按同样参数重跑——生成和标注都有断点水印，不会重复调用模型，生成任务接着生成到目标条数。
 逐条的处理明细（提示词、模型返回）量大，只在服务内存里保留最近 1000 条。
 """
 import json
@@ -114,11 +115,16 @@ class MysqlStore:
             cur.execute(f"SELECT * FROM {TABLE} WHERE status='queued' ORDER BY id")
             return [_out(r) for r in cur.fetchall()]
 
-    def interrupt_running(self):
-        """服务启动时：上次没跑完的记成中断。"""
+    def requeue_running(self):
+        """服务启动时：上次没跑完（被重启打断）的放回队列接着跑，记下 resume_from=interrupted。返回任务 ID。"""
         with cursor() as cur:
             ensure(cur)
-            return cur.execute(f"UPDATE {TABLE} SET status='interrupted', stage=NULL WHERE status='running'")
+            cur.execute(f"SELECT id, stats FROM {TABLE} WHERE status='running' ORDER BY id")
+            rows = [_out(r) for r in cur.fetchall()]
+            for r in rows:
+                cur.execute(f"UPDATE {TABLE} SET status='queued', stage=NULL, stats=%s WHERE id=%s",
+                            (_val("stats", dict(r.get("stats") or {}, resume_from="interrupted")), r["id"]))
+            return [r["id"] for r in rows]
 
 
 class MemStore:
@@ -156,10 +162,10 @@ class MemStore:
     def queued(self):
         return [self.get(i) for i, r in sorted(self.rows.items()) if r["status"] == "queued"]
 
-    def interrupt_running(self):
-        n = 0
-        for r in self.rows.values():
+    def requeue_running(self):
+        ids = []
+        for i, r in sorted(self.rows.items()):
             if r["status"] == "running":
-                r.update(status="interrupted", stage=None)
-                n += 1
-        return n
+                r.update(status="queued", stage=None, stats=dict(r.get("stats") or {}, resume_from="interrupted"))
+                ids.append(i)
+        return ids

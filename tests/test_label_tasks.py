@@ -189,7 +189,7 @@ def test_clean_review_includes_cot_review():
 
 # ---------------------------------------------------------------- 接口：排队依次跑、停止、继续、清理运行记录
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, request):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from workbench.api.routes import label_tasks as routes
@@ -216,9 +216,11 @@ def client(monkeypatch):
     monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p)))
     app = FastAPI()
     store = label_runs.MemStore()
+    for row in getattr(request, "param", []):  # 预置的任务记录（模拟服务重启前的状态）
+        store.rows[store.create(**row)].update(row)
     routes.register(app, svc, store=store)
     with TestClient(app) as c:
-        c.order, c.store = order, store
+        c.order, c.store, c.svc = order, store, svc
         yield c
 
 
@@ -265,3 +267,31 @@ def test_stop_resume_and_clear_runs(client):
     assert client.post("/api/lt/tasks/clear", json=dict(ds="cs")).json()["deleted"] == 2
     assert client.post("/api/lt/tasks", json=dict(ds="sen", params=dict(date_from="2026-09-01", date_to="2026-08-01"))).status_code == 400
     assert client.get("/api/lt/tasks?ds=cs").json()["total"] == 0
+
+
+@pytest.mark.parametrize("client", [[dict(dataset="cs", action="generate", name="重启前在跑", params=dict(count=5, mode="rewrite"), status="running",
+                                         stats=dict(ok=3), log=["10:00:00 开始", "10:01:00 已生成 3 条"]),
+                                    dict(dataset="ge", action="generate", name="重启前排队", params=dict(count=2), status="queued")]], indirect=True)
+def test_restart_resumes_running_tasks(client):
+    """服务重启：上次在跑的自动放回队列、接着跑（已生成的条数接着算，日志接着写），排队的照常跑。"""
+    st = client.store
+    client.portal.call(client.svc.label_kick)  # 服务启动时 app.py 的 lifespan 会调它
+    assert wait(client, lambda: all(x["status"] == "done" for x in st.rows.values()))
+    assert client.order == ["cs", "ge"]
+    t = st.rows[1]
+    assert t["stats"]["ok"] == 3 + 5 and "resume_from" not in t["stats"]  # 假执行器在之前的基础上累加
+    assert t["log"][0] == "10:00:00 开始" and any("服务重启后自动接着跑" in x and "之前已生成 3 条" in x for x in t["log"])
+    assert st.rows[2]["stats"]["ok"] == 2
+
+
+def test_continue_after_stop_keeps_generated_count(client):
+    """停止后点「继续」：生成任务的已生成条数要接着算（之前排队时状态已变成 queued，会丢）。"""
+    st = client.store
+    client.post("/api/lt/tasks", json=dict(ds="cs", params=dict(count=60, mode="rewrite")))
+    assert wait(client, lambda: (st.rows[1]["stats"] or {}).get("ok", 0) >= 2)
+    client.post("/api/lt/tasks/1/stop")
+    assert wait(client, lambda: st.rows[1]["status"] == "cancelled")
+    before = st.rows[1]["stats"]["ok"]
+    client.post("/api/lt/tasks/1/start")
+    assert wait(client, lambda: st.rows[1]["status"] == "done", timeout=20)
+    assert st.rows[1]["stats"]["ok"] == before + 60 and any("继续" in x for x in st.rows[1]["log"])
