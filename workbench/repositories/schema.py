@@ -105,8 +105,12 @@ DDL += [
   collect_time DATETIME NOT NULL COMMENT '采集时间',
   data_source VARCHAR(32) NOT NULL DEFAULT 'OTA-图片爬取',
   is_modified TINYINT NOT NULL DEFAULT 0 COMMENT '是否人工修改过：0-否 1-是',
+  mask_qty SMALLINT NULL COMMENT '打码区个数：NULL-还没检测 0-没有 -1-图片打不开',
+  mask_regions JSON NULL COMMENT '打码区（人脸等），bbox 按宽高归一化到 0~1000',
+  mask_source VARCHAR(16) NULL COMMENT 'auto-自动检测 manual-人工改过',
+  mask_at DATETIME NULL COMMENT '打码区更新时间',
   UNIQUE KEY uk_scenic_poi_image (scenic_id, poi_id, image_id),
-  KEY idx_poi (poi_id), KEY idx_record (record_id), KEY idx_review (review_id)
+  KEY idx_poi (poi_id), KEY idx_record (record_id), KEY idx_review (review_id), KEY idx_image (image_id), KEY idx_mask (mask_qty)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='景点图像识别：携程点评图片'""",
     f"""CREATE TABLE IF NOT EXISTS {CRAWL_TABLE} (
   scenic_id VARCHAR(64) NOT NULL, poi_id BIGINT NOT NULL,

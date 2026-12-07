@@ -127,6 +127,9 @@ DOCS = {
         "review_score": "点评评分（满分 5）", "review_publish_time": "点评发布时间", "review_content": "点评内容", "review_url": "点评详情页链接",
         "tourist_type": "出游类型（家庭亲子 / 情侣 / 朋友 等）", "collect_time": "采集时间", "data_source": "数据来源：OTA-图片爬取",
         "is_modified": "是否人工修改过：0-否 1-是",
+        "mask_qty": "打码区个数：NULL-还没检测人脸 0-没有 -1-图片打不开；同一张图（image_id 相同）在各景区下一致",
+        "mask_regions": "打码区 JSON 数组：[{bbox:[x1,y1,x2,y2], type:人脸/人像/车牌/其他, src:auto/manual, score}]，bbox 按图片宽高归一化到 0~1000、左上角为原点",
+        "mask_source": "打码区来源：auto-自动检测 manual-人工改过（人工改过的，再自动检测不覆盖）", "mask_at": "打码区更新时间",
     }),
     "image_crawl": ("点评图片采集进度（一个景区的一个 POI 一行，断点续采）", {
         "scenic_id": _SID, "poi_id": "携程 poiId", "poi_name": "携程 POI 名称", "poi_uri": "携程 POI 主页链接",

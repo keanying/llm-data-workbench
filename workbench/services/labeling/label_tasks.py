@@ -329,16 +329,116 @@ def wm_done(mode):
     return int(x.get("done") or 0) + int(x.get("skipped") or 0)
 
 
+# ---------------------------------------------------------------- 任务的条数：一律从标注表里数
+# 边标边审、边删：任务「已标注」= 标注表里现在还在的、本任务（stats.run_id 里的批次）产出的条数；「待标注」= 目标 - 已标注。
+# 跑的时候也按这个数决定还要不要接着标（删了就补，补满就停），不靠内存里的计数。
+def run_list(stats):
+    return [x for x in str((stats or {}).get("run_id") or "").split(",") if x]
+
+
+def target_of(ds, action, params):
+    """目标条数：IMG / SEN 是「本次最多」，生成是「生成条数」；补写任务、不限条数的没有目标（None）。"""
+    p = params or {}
+    if action == "fill":
+        return None
+    n = int((p.get("count") if action == "generate" else p.get("limit")) or 0)
+    return n or None
+
+
+def _in(vals):
+    return ",".join(["%s"] * len(vals))
+
+
+def _img_counts(cur, runs):
+    from workbench.repositories import watermark
+    from workbench.services.labeling import img_label
+    cur.execute(f"""SELECT w.run_id, COUNT(*) labeled, SUM(t.needs_review = 1) review, SUM(t.label_result_type = 'match') `match`,
+                    SUM(t.label_result_type = 'unsure') unsure, SUM(t.label_result_type = 'mismatch') mismatch, SUM(t.label_result_type = 'invalid') invalid,
+                    SUM(t.is_consistent = 1) consistent, SUM(t.is_consistent = 0) inconsistent
+                    FROM {watermark.TABLE} w JOIN {img_label._t(img_label.TASK_TABLE)} t ON t.label_task_id = w.gen_key
+                    WHERE w.dataset = 'img_label' AND w.run_id IN ({_in(runs)}) GROUP BY w.run_id""", runs)
+    return cur.fetchall()
+
+
+def _sen_counts(cur, runs, detail):
+    from workbench.repositories import cot_store
+    extra = (""", SUM(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.sentiment')) = '正面') s_正面,
+                SUM(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.sentiment')) = '中性') s_中性,
+                SUM(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.sentiment')) = '负面') s_负面,
+                SUM(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.discard')), '正常标注') NOT IN ('正常标注', 'null')) s_剔除""" if detail else "")
+    cur.execute(f"""SELECT run_id, COUNT(*) labeled, SUM(status = 'ok') ok, SUM(status = 'review') review{extra}
+                    FROM {cot_store.TABLE} WHERE dataset = %s AND run_id IN ({_in(runs)}) GROUP BY run_id""", [COT_DATASET["sen"], *runs])
+    return cur.fetchall()
+
+
+def _gen_counts(cur, ds, runs):
+    from workbench.core import db
+    from workbench.repositories import cot_store, watermark
+    from workbench.services.synth import cs_synth, guide_synth
+    if ds == "cs":
+        st = db.ident(cs_synth.SESSION_TABLE)
+        if not db.table_exists(cur, st):
+            return []
+        exists = f"EXISTS (SELECT 1 FROM {st} s WHERE s.session_id = w.record_id)"
+    else:
+        task = "eval" if ds == "ge" else "narr"
+        cur.execute(guide_synth.ddl(task))
+        exists = f"EXISTS (SELECT 1 FROM {guide_synth.table(task)} s WHERE s.{'eval_task_id' if task == 'eval' else 'request_id'} = w.record_id)"
+    sets = WM_DATASET[ds]
+    cur.execute(f"""SELECT w.run_id, COUNT(*) labeled, SUM(w.needs_review = 1) review, SUM(c.status = 'ok') cot_ok, SUM(c.status = 'review') cot_review,
+                    SUM(c.record_id IS NULL) no_cot
+                    FROM {watermark.TABLE} w LEFT JOIN {cot_store.TABLE} c ON c.dataset = %s AND c.record_id = w.record_id
+                    WHERE w.dataset IN ({_in(sets)}) AND w.status = 'done' AND w.record_id IS NOT NULL AND w.run_id IN ({_in(runs)}) AND {exists}
+                    GROUP BY w.run_id""", [COT_DATASET[ds], *sets, *runs])
+    return cur.fetchall()
+
+
+def task_counts(tasks, detail=False):
+    """一批任务的条数（从标注表数）：{任务 id: {labeled, target, pending, review, …}}。补写任务、没跑过的不算。
+    IMG：标注表 ⨝ 水印（按批次）；SEN：思维链表（按批次；detail 时再分正面 / 中性 / 负面 / 剔除）；生成：水印里本任务产出、样本表里还在的。"""
+    from workbench.core import db
+    want = {}
+    for t in tasks or []:
+        if t.get("action") == "fill" or t.get("dataset") not in DATASETS:
+            continue
+        want[t["id"]] = (t["dataset"], run_list(t.get("stats")), target_of(t["dataset"], t.get("action"), t.get("params")))
+    by_ds = {}
+    for ds, runs, _ in want.values():
+        by_ds.setdefault(ds, set()).update(runs)
+    per_run = {}
+    if any(by_ds.values()):
+        with db.cursor() as cur:
+            for ds, runs in by_ds.items():
+                runs = sorted(runs)
+                if not runs:
+                    continue
+                rows = (_img_counts(cur, runs) if ds == "img" else _sen_counts(cur, runs, detail) if ds == "sen" else _gen_counts(cur, ds, runs))
+                for r in rows:
+                    per_run[(ds, r["run_id"])] = {k: int(v or 0) for k, v in r.items() if k != "run_id"}
+    out = {}
+    for tid, (ds, runs, target) in want.items():
+        c = {"labeled": 0}
+        for r in runs:
+            for k, v in (per_run.get((ds, r)) or {}).items():
+                c[k] = c.get(k, 0) + v
+        c["target"] = target
+        c["pending"] = max(0, target - c["labeled"]) if target else None
+        out[tid] = c
+    return out
+
+
+def table_counter(ds, stats):
+    """跑的时候用：返回一个函数，调用时数一下本任务现在在标注表里有几条（批次跟着 stats.run_id 走，续跑新加的批次也算）。"""
+    def count():
+        return task_counts([dict(id=0, dataset=ds, action="label", stats=stats)]).get(0, {}).get("labeled", 0)
+    return count
+
+
 def add_run_id(stats, rid):
     """任务的批次（逗号分隔）：标注结果按它筛；删结果时按它判断是不是这个任务的、要不要补标。续跑时接着加。"""
     have = [x for x in str(stats.get("run_id") or "").split(",") if x]
     if rid and rid not in have:
         stats["run_id"] = ",".join(have + [rid])
-
-
-def deleted(stats):
-    """标注结果里删掉的本任务结果条数（删了就要补满）。"""
-    return int(stats.get("deleted") or 0)
 
 
 def _generate(ds, p, cfg, ctx):
@@ -351,8 +451,14 @@ def _generate(ds, p, cfg, ctx):
     got = [int(ctx.stats.get("ok") or 0), 0]  # 本任务累计成功条数（「继续」时含之前跑的）、本轮成功条数
     run_ids = [x for x in str(ctx.stats.get("run_id") or "").split(",") if x]
 
-    def kept():  # 还在库里的：成功的减去在标注结果里删掉的（删了就接着生成补满）
-        return got[0] - deleted(ctx.stats)
+    in_table = table_counter(ds, ctx.stats)
+    memo = [0.0, 0]
+
+    def kept():  # 样本表里现在还在的本任务产出（标注结果里删了就少了，接着生成补满）；1 秒内复用，不每次都查库
+        now = time.time()
+        if now - memo[0] > 1:
+            memo[0], memo[1] = now, in_table()
+        return memo[1]
 
     def reached():
         return kept() >= target
@@ -372,6 +478,7 @@ def _generate(ds, p, cfg, ctx):
         if it.get("kind") == "ok":
             got[0] += 1
             got[1] += 1
+            memo[0] = 0  # 新写了一条：下次重新数
         count_item(ds, ctx.stats, it)
         ctx.on_item(it)
         ctx.progress(max(0, min(kept(), target)), target)
@@ -412,7 +519,7 @@ def _generate(ds, p, cfg, ctx):
         ctx.stats["cancelled"] = 1
         ctx.log(f"已停止（生成 {kept()} / {target} 条）：生成时思维链失败的 {len(failed)} 条没有补写；「继续」会接着生成到目标条数")
         return ctx.stats
-    ctx.log(f"生成完成：{kept()} / {target} 条" + (f"（其中补了标注结果里删掉的 {deleted(ctx.stats)} 条）" if deleted(ctx.stats) else ""))
+    ctx.log(f"生成完成：样本表里本任务 {kept()} / {target} 条")
     ctx.stage("repair")
     ctx.log("② 补写失败的思维链")
     rep = repair(kind, failed, cfg, run_id or "repair", base.workers, ctx)
@@ -444,10 +551,17 @@ def _img(p, cfg, ctx):
     ctx.stage("label")
     ctx.log(f"AI 标注 · 景点图像识别：模型 {cfg['ai_model']}（需支持图片输入；非流式，不联网），并发 {a.workers}")
     from workbench.repositories import watermark
-    run_id, del0 = watermark.new_run_id(), deleted(ctx.stats)
+    run_id = watermark.new_run_id()
     add_run_id(ctx.stats, run_id)
-    img_label.run(a, cfg, log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress, on_item=on_item,
-                  run_id=run_id, extra=lambda: deleted(ctx.stats) - del0)
+    lim = int(a.limit or 0)
+    if lim:  # 有目标条数：按标注表里本任务现有的条数标到目标（删了就补）
+        cnt = table_counter("img", ctx.stats)
+        have = cnt()
+        ctx.log(f"目标 {lim} 条，标注表里本任务已有 {have} 条，待标注 {max(0, lim - have)} 条")
+        img_label.run(a, cfg, log=ctx.log, should_stop=ctx.should_stop, on_item=on_item, run_id=run_id, count=cnt,
+                      progress=lambda d, t: ctx.progress(min(cnt(), lim), lim))
+    else:
+        img_label.run(a, cfg, log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress, on_item=on_item, run_id=run_id)
     return ctx.stats
 
 
@@ -460,10 +574,15 @@ def _sen(p, cfg, ctx):
         ctx.on_item(it)
     ctx.stage("sen")
     ctx.log(f"AI 标注 · 评价情感：模型 {cfg['ai_model']}（评论带图时送图，需支持图片输入），重写 {a.retry} 次")
-    run_id, del0 = f"lt{int(time.time())}", deleted(ctx.stats)
+    run_id = f"lt{int(time.time())}"
     add_run_id(ctx.stats, run_id)
-    st = sen_label.run(a, cfg, run_id=run_id, log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress, on_item=on_item,
-                       extra=lambda: deleted(ctx.stats) - del0)
+    kw = {}
+    if int(a.limit or 0):  # 有目标条数：按标注表（思维链表）里本任务现有的条数标到目标（删了就补）
+        cnt = table_counter("sen", ctx.stats)
+        have = cnt()
+        ctx.log(f"目标 {a.limit} 条，标注表里本任务已有 {have} 条，待标注 {max(0, int(a.limit) - have)} 条")
+        kw = dict(labeled=cnt, progress=lambda d, t: ctx.progress(min(cnt(), int(a.limit)), int(a.limit)))
+    st = sen_label.run(a, cfg, run_id=run_id, log=ctx.log, should_stop=ctx.should_stop, on_item=on_item, **({"progress": ctx.progress} | kw))
     ctx.stats.update({k: v for k, v in st.items() if k not in ctx.stats or k in ("total", "written")})
     return ctx.stats
 

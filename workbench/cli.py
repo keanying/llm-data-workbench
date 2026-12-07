@@ -9,6 +9,7 @@ COMMANDS = {
     # 名称: (模块, 函数, 说明)
     "serve": ("workbench.api.app", "main", "启动数据工作台（网页 + 接口）；直接 python run.py 就是它"),
     "review": ("workbench.services.poi.review", "main", "景区 ↔ 携程 POI 核对：run 交互核对 / prefetch 预搜索 / auto 自动审核 / images 采集点评图片 / export 导出"),
+    "faces": ("workbench.services.poi.face_mask", "main", "人脸打码：检测图片库点评图片里的人脸、记下打码区（本地模型，不调 AI）；--file 单张试"),
     "dump-page": ("workbench.services.poi.dump_page", "cli", "抓携程 POI 主页结构（采集规则对不上时排查用）"),
     "cs-rewrite": ("workbench.services.synth.cs_synth", "main", "智能客服对话：大模型改写真实客服问答"),
     "cs-expand": ("workbench.services.synth.cs_expand", "main", "智能客服对话：按景区表真实字段扩展（百万级）"),

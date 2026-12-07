@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 MIN_PY = (3, 9)
 # import 名 → pip 包名
-REQUIRED = {"yaml": "pyyaml", "pymysql": "pymysql", "fastapi": "fastapi", "uvicorn": "uvicorn", "playwright": "playwright", "PIL": "pillow"}
+REQUIRED = {"yaml": "pyyaml", "pymysql": "pymysql", "fastapi": "fastapi", "uvicorn": "uvicorn", "playwright": "playwright", "PIL": "pillow", "cv2": "opencv-python-headless"}
 
 
 def say(msg="", ok=None):

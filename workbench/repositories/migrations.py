@@ -32,6 +32,7 @@ def init_db():
             align_collation(cur, t, col)
     ensure_poi_info_column()
     ensure_image_columns()
+    ensure_cot_index()
     n = mark_no_image()
     if n:
         print(f"{n} 个 POI 之前记为「失败 · 没读到第一页点评」，已改为「疑似限流」，之后会重采", flush=True)
@@ -225,6 +226,13 @@ def migrate_image_ids(batch=5000, log=print):
     return done
 
 
+def ensure_cot_index():
+    from workbench.repositories import cot_store
+    with cursor() as cur:
+        if table_exists(cur, cot_store.TABLE):
+            cot_store.ensure_run_index(cur)
+
+
 def ensure_image_columns():
     with cursor() as cur:
         if not table_exists(cur, IMAGE_TABLE):
@@ -244,3 +252,13 @@ def ensure_image_columns():
                             ADD COLUMN tourist_type VARCHAR(32) NULL COMMENT '出游类型' AFTER review_url""")
         if "old_record_id" not in cols:
             cur.execute(f"ALTER TABLE {IMAGE_TABLE} ADD COLUMN old_record_id VARCHAR(64) NULL COMMENT '旧版 record_id' AFTER ctrip_image_id")
+        if "mask_qty" not in cols:
+            print(f"图片表 {IMAGE_TABLE} 增加人脸打码字段（只做一次）…", flush=True)
+            cur.execute(f"""ALTER TABLE {IMAGE_TABLE} ADD COLUMN mask_qty SMALLINT NULL COMMENT '打码区个数：NULL-还没检测 0-没有 -1-图片打不开',
+                            ADD COLUMN mask_regions JSON NULL COMMENT '打码区（人脸等），bbox 按宽高归一化到 0~1000',
+                            ADD COLUMN mask_source VARCHAR(16) NULL COMMENT 'auto-自动检测 manual-人工改过',
+                            ADD COLUMN mask_at DATETIME NULL COMMENT '打码区更新时间',
+                            ADD KEY idx_mask (mask_qty)""")
+        cur.execute(f"SHOW INDEX FROM {IMAGE_TABLE} WHERE Key_name = 'idx_image'")
+        if not cur.fetchall():
+            cur.execute(f"ALTER TABLE {IMAGE_TABLE} ADD KEY idx_image (image_id)")  # 打码区按图片写（同一张图在几个景区下共用）
