@@ -462,4 +462,7 @@ def test_pri_stop_price_missing_not_zero():
     probs = " | ".join(standard.validate(y))
     assert "缺 最高限价" in probs and "不是 0" in probs
     y["output"]["missing"] = ["当前执行价 cur_price（null）", "max_guaranteed_price（null）", "最低保底价", "溢价系数 / 折扣系数", "最小调价间隔与上次调价时间"]
+    assert any("不是 0" in p for p in standard.validate(y))  # checks 里还照抄样例写着 cur_price = 0.0
+    for c in y["output"]["checks"]:
+        c["value"] = c["value"].replace("0.0", "null")
     assert not [p for p in standard.validate(y) if "missing" in p or "不是 0" in p]
