@@ -605,6 +605,20 @@ a:hover { color: var(--semi-color-link-hover); }
 .term-body .tl.sec { color: #ffffff; font-weight: 600; margin-top: 6px; }
 .term-body .tl.empty { color: #5d5d6e; }
 .term-body .cursor { display: inline-block; width: 8px; height: 15px; margin-top: 3px; background: #c9cad6; animation: term-blink 1s steps(1) infinite; }
+.term-body .tl.hov { background: rgba(255,255,255,.06); }
+.term-copy { position: absolute; right: 12px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px;
+  background: #2c2c38; border: 1px solid #3c3c4a; color: #d4d4de; font-size: 12px; cursor: pointer; box-shadow: -10px 0 12px #15151b; }
+.term-copy:hover { background: #6c4dff; border-color: #6c4dff; color: #fff; }
+.term-pop { position: absolute; left: 12px; right: 12px; z-index: 2; pointer-events: none; max-height: 45%; overflow: hidden; border-radius: 10px;
+  background: #22222c; border: 1px solid #3a3a48; border-left: 3px solid #5aa9ff; box-shadow: 0 12px 32px rgba(0,0,0,.45);
+  font: 12.5px/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", monospace; color: #e4e4ec; animation: term-pop .12s ease-out; }
+.term-pop.warn { border-left-color: #f5b041; } .term-pop.err { border-left-color: #ff6b6b; } .term-pop.dbg { border-left-color: #6f6f80; } .term-pop.ok { border-left-color: #5fd38d; }
+.term-pop .hd { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #30303c; font-size: 11.5px; }
+.term-pop .hd .ts { color: #7a7a8c; } .term-pop .hd .grow { flex: 1; } .term-pop .hd .muted { color: #6f6f80; font-family: inherit; }
+.term-pop .lv { font-weight: 700; font-size: 11px; } .term-pop .lv.info { color: #5aa9ff; } .term-pop .lv.debug { color: #8d8d9e; } .term-pop .lv.warn { color: #f5b041; } .term-pop .lv.error { color: #ff6b6b; }
+.term-pop .bd { padding: 8px 12px 10px; white-space: pre-wrap; word-break: break-all; }
+.term-pop .n { color: #8ab4ff; } .term-pop .id { color: #c4a5ff; } .term-pop .q { color: #ffd38a; }
+@keyframes term-pop { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 .term-down { position: absolute; right: 14px; bottom: 12px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px;
   background: #6c4dff; color: #fff; font-size: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.3); cursor: pointer; }
 @keyframes term-blink { 50% { opacity: 0; } }

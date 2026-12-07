@@ -260,27 +260,71 @@
     if (i < m.length) out.push(m.slice(i));
     return out;
   }
-  /** lines：字符串数组（行首可带 HH:MM:SS 时间）；live：在跑（显示闪烁光标、标题栏绿点）。贴底时自动跟随，往上翻就不打扰，右下角可回到底部。 */
+  /** 复制文字：优先 clipboard API；用局域网 IP 打开（非安全上下文）时退回 execCommand */
+  async function copyText(text, ok = '已复制') {
+    try {
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+      else {
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.cssText = 'position:fixed;top:-9999px;opacity:0';
+        document.body.appendChild(ta); ta.select();
+        const done = document.execCommand('copy'); ta.remove();
+        if (!done) throw new Error('copy');
+      }
+      Toast.success(ok);
+    } catch (e) { Toast.error('浏览器不让复制'); }
+  }
+
+  const logParse = (l) => {
+    const m = /^(\d\d:\d\d:\d\d)\s?(.*)$/s.exec(l);
+    const msg = (m ? m[2] : l), lv = logLevel(msg);
+    return { ts: m ? m[1] : '', msg, flat: msg.replace(/\s*\n\s*/g, ' '), lv, tag: LOG_TAG[lv] || 'INFO' };
+  };
+  const logLine = (x) => [x.ts, x.tag, x.flat].filter(Boolean).join(' ');
+
+  /** lines：字符串数组（行首可带 HH:MM:SS 时间）；live：在跑（显示闪烁光标、标题栏绿点）。贴底时自动跟随，往上翻就不打扰，右下角可回到底部。
+   *  一条一行不折行；鼠标停在行上：右侧出「复制」（复制整行：时间 级别 内容），行被截断时稍停一下浮出整行全文（只看，不挡鼠标）。 */
   function LogBox({ lines, style, live, title = '日志' }) {
-    const ref = useRef(null);
+    const ref = useRef(null), termRef = useRef(null), timer = useRef(0);
     const [stick, setStick] = useState(true);
+    const [hov, setHov] = useState(null); // { i, top, h, cut, pop }
     const list = lines || [];
     useEffect(() => { const el = ref.current; if (el && stick) el.scrollTop = el.scrollHeight; }, [list.length, list[list.length - 1], stick]);
-    const onScroll = () => { const el = ref.current; if (el) setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 40); };
-    const copy = () => { try { navigator.clipboard.writeText(list.join('\n')); Toast.success('已复制'); } catch (e) { Toast.error('复制失败'); } };
-    return html`<div className="term" style=${style}>
+    useEffect(() => () => clearTimeout(timer.current), []);
+    const leave = () => { clearTimeout(timer.current); setHov(null); };
+    const onScroll = () => { const el = ref.current; if (el) setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 40); leave(); };
+    const enter = (i, e) => {
+      const row = e.currentTarget, body = ref.current, term = termRef.current;
+      if (!body || !term) return;
+      const top = row.getBoundingClientRect().top - term.getBoundingClientRect().top;
+      const msg = row.querySelector('.msg');
+      const cut = !!msg && msg.getBoundingClientRect().right > body.getBoundingClientRect().left + body.clientWidth - 40;
+      clearTimeout(timer.current);
+      setHov({ i, top, h: row.offsetHeight, cut, pop: false });
+      if (cut) timer.current = setTimeout(() => setHov((o) => (o && o.i === i ? { ...o, pop: true } : o)), 450);
+    };
+    const cur = hov && list[hov.i] != null ? logParse(list[hov.i]) : null;
+    const termH = termRef.current ? termRef.current.clientHeight : 0;
+    const below = hov && hov.top < termH * 0.55; // 上半截往下弹，下半截往上弹
+    return html`<div className="term" style=${style} ref=${termRef} onMouseLeave=${leave}>
       <div className="term-bar"><i></i><i></i><i></i><span className="tt">${title}</span>
         ${live ? html`<span className="live"><b></b>实时</span>` : ''}<span className="grow"></span>
         <span className="cnt">${fmt(list.length)} 行</span>
-        <a onClick=${copy} title="复制全部日志"><${Ic.IconCopy} size="small" /></a></div>
+        <${Tooltip} content="复制全部日志"><a onClick=${() => copyText(list.join('\n'), `已复制 ${fmt(list.length)} 行`)}><${Ic.IconCopy} size="small" /></a><//></div>
       <div className="term-body" ref=${ref} onScroll=${onScroll}>
         ${list.length ? list.map((l, i) => {
-          const m = /^(\d\d:\d\d:\d\d)\s?(.*)$/s.exec(l);
-          const msg = m ? m[2] : l, lv = logLevel(msg), tag = LOG_TAG[lv] || 'INFO';
-          return html`<div key=${i} className=${'tl ' + lv} title=${l}>${m ? html`<span className="ts">${m[1]}</span>` : ''}<span className=${'lv ' + tag.toLowerCase()}>${tag}</span><span className="msg">${logMsg(msg.replace(/\s*\n\s*/g, ' '))}</span></div>`;
+          const x = logParse(l);
+          return html`<div key=${i} className=${'tl ' + x.lv + (hov && hov.i === i ? ' hov' : '')} onMouseEnter=${(e) => enter(i, e)}>
+            ${x.ts && html`<span className="ts">${x.ts}</span>`}<span className=${'lv ' + x.tag.toLowerCase()}>${x.tag}</span><span className="msg">${logMsg(x.flat)}</span></div>`;
         }) : html`<div className="tl empty">暂无日志</div>`}
         ${live && html`<div className="tl"><span className="cursor"></span></div>`}
       </div>
+      ${cur && html`<a className="term-copy" style=${{ top: hov.top + (hov.h - 22) / 2 }} onClick=${() => copyText(logLine(cur), '已复制这一行')}>
+        <${Ic.IconCopy} size="small" />复制</a>`}
+      ${cur && hov.pop && html`<div className=${'term-pop ' + cur.lv} style=${below ? { top: hov.top + hov.h + 4 } : { bottom: termH - hov.top + 4 }}>
+        <div className="hd">${cur.ts && html`<span className="ts">${cur.ts}</span>`}<span className=${'lv ' + cur.tag.toLowerCase()}>${cur.tag}</span>
+          <span className="grow"></span><span className="muted">${fmt(cur.flat.length)} 字 · 点右侧「复制」复制整行</span></div>
+        <div className="bd">${logMsg(cur.flat)}</div></div>`}
       ${!stick && list.length > 0 && html`<a className="term-down" onClick=${() => setStick(true)}><${Ic.IconArrowDown} size="small" /> 回到底部</a>`}
     </div>`;
   }
