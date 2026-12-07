@@ -167,3 +167,61 @@ def clear(datasets, scope="all", log=print, batch=2000):
                                             else f"已从水印 / 进度里去掉 {wm} 条，下次会重新生成"))
         done[ds_id] = n
     return done
+
+
+def delete_records(kind, ids, log=print):
+    """删掉选中的标注结果（工作台「标注结果」多选删除）：kind = cs / eval / narr，ids = 记录 ID（会话 ID / eval_task_id / request_id）。
+    生成的样本、它的思维链一起删，并从水印 / 本机进度里去掉，下次会重新生成。返回 (删掉的条数, {run_id: 条数})。"""
+    ids = [str(x) for x in ids or [] if x]
+    if not ids:
+        return 0, {}
+    sets = ["cs_rewrite", "cs_expand"] if kind == "cs" else [kind]
+    n, runs = 0, {}
+    ph = ",".join(["%s"] * len(ids))
+    for ds_id in sets:
+        ds = DATASETS[ds_id]
+        keys, rids = [], []
+        with db.cursor() as cur:
+            if ds["kind"] == "cs":
+                st, tt = db.ident(cs_synth.SESSION_TABLE), db.ident(cs_synth.TURN_TABLE)
+                if not db.table_exists(cur, st):
+                    continue
+                cur.execute(f"SELECT s.session_id, s.travel_date, t.source FROM {st} s JOIN {tt} t ON t.session_id = s.session_id "
+                            f"AND t.travel_date = s.travel_date AND t.turn_no = 1 WHERE s.session_id IN ({ph}) AND t.source LIKE %s",
+                            [*ids, f'%"generate_method": "{ds["method"]}"%'])
+                rows = cur.fetchall()
+                if not rows:
+                    continue
+                for r in rows:
+                    try:
+                        keys.append(_key(ds_id, json.loads(r["source"] or "{}")))
+                    except ValueError:
+                        pass
+                rids = [r["session_id"] for r in rows]
+                pairs = [x for r in rows for x in (r["session_id"], r["travel_date"])]
+                pp = ",".join(["(%s,%s)"] * len(rows))
+                cur.execute(f"DELETE FROM {tt} WHERE (session_id, travel_date) IN ({pp})", pairs)
+                cur.execute(f"DELETE FROM {st} WHERE (session_id, travel_date) IN ({pp})", pairs)
+            else:
+                t, idc = guide_synth.table(ds["task"]), ("eval_task_id" if ds["task"] == "eval" else "request_id")
+                cur.execute(guide_synth.ddl(ds["task"]))
+                cur.execute(f"SELECT {idc} id, record_json FROM {t} WHERE {idc} IN ({ph})", ids)
+                rows = cur.fetchall()
+                if not rows:
+                    continue
+                for r in rows:
+                    try:
+                        keys.append(_key(ds_id, json.loads(r["record_json"]).get("source")))
+                    except ValueError:
+                        pass
+                rids = [r["id"] for r in rows]
+                cur.execute(f"DELETE FROM {t} WHERE {idc} IN ({','.join(['%s'] * len(rids))})", rids)
+        for k, v in watermark.run_ids(WM[ds_id], record_ids=rids).items():
+            runs[k] = runs.get(k, 0) + v
+        watermark.unmark(WM[ds_id], keys=[k for k in keys if k], record_ids=rids)
+        _drop_progress(ds_id, keys)
+        n += len(rids)
+        log(f"{ds['name']}：删了 {len(rids)} 条，已从水印 / 进度里去掉，下次会重新生成")
+    cot_runs = cot_store.run_ids(COT_DS[kind], ids) if not runs else {}  # 老数据没有水印：按思维链表的批次算
+    c = cot_store.delete(COT_DS[kind], ids)
+    return max(n, c or 0), runs or cot_runs

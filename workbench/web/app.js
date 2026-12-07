@@ -1530,6 +1530,7 @@
         : [chip('目标', p.count || 0), chip('已生成', s.ok || 0), chip('样本需复核', s.review || 0, 'warn'), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
           ...(s.skipped ? [chip('跳过·非本景区', s.skipped)] : []), chip('思维链通过', s.cot_ok || 0), chip('思维链需复核', s.cot_review || 0, 'warn'), chip('思维链失败', s.cot_failed || 0, 'bad'),
           ...(s.repair && s.repair.total ? [chip('补写', `${fmt(s.repair.ok + s.repair.review)} / ${fmt(s.repair.total)}`)] : [])];
+    if (s.deleted) chips.push(chip('删后补标', s.deleted, 'warn'));  // 标注结果里删了本任务的结果，任务多标同样条数补满
     const params = Object.entries(p).filter(([k, v]) => LT_PARAM[k] && v !== '' && v != null && v !== false && !(Array.isArray(v) && !v.length) && !(k === 'mode' && t.dataset !== 'cs'));
     const cols = sen ? [
       { title: '#', dataIndex: 'n', width: 50, render: (v) => html`<span className="num muted">${v}</span>` },
@@ -1895,12 +1896,48 @@
     <//>`;
   }
 
+  /** 标注结果多选删除：勾选（表头勾选 = 已加载的全选）→ 删除所选。删的是正在跑的任务的结果时，后端让那个任务多标同样条数补满。 */
+  function useResultDelete(ds, list, keyOf, resetKey, onDone) {
+    const [sel, setSel] = useState([]);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => setSel([]), [resetKey]);
+    const has = new Set(sel);
+    const what = ds === 'img' ? '四张表里的这些标注（任务、候选、图特征、推理步骤）'
+      : ds === 'sen' ? '评论表这些行的 AI 结果列（置空，flag 回 0；人工复核过的不动）和思维链'
+      : '这些生成样本和它们的思维链';
+    const remove = () => Modal.confirm({
+      title: `删除所选 ${fmt(sel.length)} 条标注结果？`,
+      content: html`<div style=${{ lineHeight: 1.8 }}>删除${what}，同时从断点水印去掉，下次跑任务会重新标。<br />
+        <b>有标注任务在跑、删的是它标的</b>：这个任务会自动多标同样条数，补满目标条数。</div>`,
+      okText: '删除', cancelText: '取消', okButtonProps: { type: 'danger' },
+      onOk: async () => {
+        setBusy(true);
+        try {
+          const r = await post('/api/lt/results/delete', { ds, ids: sel });
+          Toast.success({ content: r.message, duration: 4 });
+          list.remove((x) => has.has(keyOf(x)));
+          setSel([]);
+          onDone && onDone(r);
+        } catch (e) { Toast.error(e.message); } finally { setBusy(false); }
+      },
+    });
+    const rowSelection = { selectedRowKeys: sel, onChange: (keys) => setSel(keys || []), fixed: true };
+    const bar = sel.length ? html`<span className="sel-bar">
+        <b>已选 ${fmt(sel.length)} 条</b>
+        <${Button} theme="borderless" type="tertiary" onClick=${() => setSel([])}>取消选择<//>
+        <${Button} type="danger" theme="solid" icon=${html`<${Ic.IconDelete} />`} loading=${busy} onClick=${remove}>删除所选<//>
+      </span>` : null;
+    return { rowSelection, bar };
+  }
+
   function CotResults({ ds, meta, query, tick }) {
     const f = { ds, review: query.review || '', run_id: query.run_id || '', q: query.q || '' };
     const setQ = (patch) => go('label', { ds, view: 'results', review: f.review, run_id: f.run_id, q: f.q, ...patch });
     const list = useInfinite('/api/lt/results', { ...f, tick }, 50);
-    const [sum] = usePoll(() => api(`/api/lt/results/summary?ds=${ds}`).catch((e) => ({ error: e.message })), 0, [ds, tick]);
+    const [sumTick, setSumTick] = useState(0);
+    const [sum] = usePoll(() => api(`/api/lt/results/summary?ds=${ds}`).catch((e) => ({ error: e.message })), 0, [ds, tick, sumTick]);
     const [cur, setCur] = useState(-1);
+    const dsel = useResultDelete(ds, list, (x) => x.record_id, `${ds}|${f.review}|${f.run_id}|${f.q}|${tick}`, () => { setCur(-1); setSumTick((n) => n + 1); });
     const [kw, setKw] = useState(f.q);
     const [rid, setRid] = useState(f.run_id);
     useEffect(() => { setKw(f.q); setRid(f.run_id); setCur(-1); }, [ds, f.q, f.run_id, f.review]);
@@ -1921,7 +1958,7 @@
     return html`<${Card} title="标注结果" className="fill" bodyClass="flush"
         sub=${s.error ? s.error : ds === 'sen' && s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 评论表：${Object.entries(s.flags || {}).map(([k, v]) => `${k} ${fmt(v)}`).join('，')}`
           : s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 生成样本 ${fmt(s.samples)} 条（需复核 ${fmt(s.samples_review)}）${s.no_cot ? ` · 没有思维链 ${fmt(s.no_cot)} 条，可建「补写」任务` : ''}` : ''}
-        extra=${html`<span className="toolbar">
+        extra=${dsel.bar || html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
           <${ExportButton} name=${`${LT_NAME[ds]} · 标注结果`} total=${list.total} sftTotal=${filtered ? null : s.ok} filtered=${filtered} disabled=${!list.total}
             fullFmt="std_jsonl" fullNote=${`一行一条 ai-label/2.0 多模态思维链：${LT_TD[ds] ? '生成样本原文（raw）' : '原始记录（raw）'} + 感知 + 五步推理 + 结果 + 质检`}
@@ -1937,7 +1974,7 @@
           placeholder="任务批次 run_id，回车" style=${{ width: 210 }} />
         ${filtered && html`<a className="sm" onClick=${() => go('label', { ds, view: 'results' })}>清空筛选</a>`}
       </div>
-      <${InfiniteTable} list=${list} columns=${cols} rowKey="record_id" unit="条" onRowClick=${(r) => setCur(list.items.indexOf(r))}
+      <${InfiniteTable} list=${list} columns=${cols} rowKey="record_id" unit="条" onRowClick=${(r) => setCur(list.items.indexOf(r))} rowSelection=${dsel.rowSelection}
         rowClassName=${(r) => (row && r.record_id === row.record_id ? 'td-cur' : '')}
         emptyText=${filtered ? '没有符合条件的数据' : '还没有标注结果：切到「标注任务」新建任务'} />
       <${CotSheet} ds=${ds} row=${row} onClose=${() => setCur(-1)} pos=${row ? { i: cur, n: list.items.length, total: list.total, more: list.hasMore } : null}
@@ -1955,8 +1992,10 @@
     const [sidKw, setSidKw] = useState(f.sid);
     const [cur, setCur] = useState(-1);
     useEffect(() => { setKw(query.scenic || ''); setSidKw(query.sid || ''); setCur(-1); }, [fkey]); // eslint-disable-line
-    const [sum] = usePoll(() => api('/api/label/summary').catch(() => null), 0, [tick]);
+    const [sumTick, setSumTick] = useState(0);
+    const [sum] = usePoll(() => api('/api/label/summary').catch(() => null), 0, [tick, sumTick]);
     const list = useInfinite('/api/label/list', { ...f, tick }, 50);
+    const dsel = useResultDelete('img', list, (x) => x.id, `${fkey}|${tick}`, () => { setCur(-1); setSumTick((n) => n + 1); });
     const row = cur >= 0 ? list.items[cur] : null;
     const filtered = LB_KEYS.some((k) => f[k]);
     const go2 = (i) => {
@@ -1980,7 +2019,7 @@
     const s = sum || {};
     return html`<${Card} title="标注结果" className="fill" bodyClass="flush"
         sub=${list.total != null ? `${filtered ? '符合条件' : '共'} ${fmt(list.total)} 条 · 可出微调样本 ${fmt(s.sft_n)} 条` : ''} note="点一行看图片、候选、图特征、推理链和四张表"
-        extra=${html`<span className="toolbar">
+        extra=${dsel.bar || html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
           <${ExportButton} name="IMG 景点图像识别 · 标注结果" total=${list.total} sftTotal=${filtered ? null : s.sft_n} filtered=${filtered} disabled=${!list.total}
             fullFmt="full_jsonl" fullNote="一行一条：任务 + 三个候选 + 图特征 + 推理步骤四张表拼好（含 ai-label/2.0 全部内容）"
@@ -2008,7 +2047,7 @@
         <${Input} value=${sidKw} onChange=${setSidKw} onEnterPress=${() => setK('sid')(sidKw.trim())} onClear=${() => setK('sid')('')} showClear placeholder="label_task_id，回车" style=${{ width: 190 }} />
         ${filtered && html`<a className="sm" onClick=${() => go('label', { ds: 'img', view: 'results' })}>清空筛选</a>`}
       </div>
-      <${InfiniteTable} list=${list} columns=${cols} rowKey="id" unit="条"
+      <${InfiniteTable} list=${list} columns=${cols} rowKey="id" unit="条" rowSelection=${dsel.rowSelection}
         onRowClick=${(r) => setCur(list.items.indexOf(r))} rowClassName=${(r) => (row && r.id === row.id ? 'td-cur' : '')}
         emptyText=${filtered ? '没有符合条件的数据，换个筛选条件试试' : '还没有 AI 标注数据：切到「标注任务」新建任务'} />
       <${LbItemSheet} row=${row} onClose=${() => setCur(-1)} pos=${row ? { i: cur, n: list.items.length, total: list.total, more: list.hasMore } : null}

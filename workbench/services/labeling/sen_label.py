@@ -379,14 +379,40 @@ def clear(a, cur=None):
     return len(uks)
 
 
+def delete_ids(uks, cur=None):
+    """删掉选中的 AI 标注（按 comment_uk）：AI 结果列置空、flag 回 0，思维链删掉；人工复核过的不动。返回 (清掉的行数, {run_id: 条数})。"""
+    from workbench.core import db
+    from workbench.repositories import cot_store
+    uks = [str(x) for x in uks or [] if x]
+    if not uks:
+        return 0, {}
+    if cur is None:
+        with db.cursor() as c:
+            return delete_ids(uks, c)
+    runs = cot_store.run_ids(DATASET, uks)
+    sets = ", ".join(f"`{c}` = NULL" for c in AI_COLS)
+    n = 0
+    for i in range(0, len(uks), 500):
+        part = uks[i:i + 500]
+        n += cur.execute(f"UPDATE {table()} SET {sets}, label_review_flag = {sen_codes.FLAG_NONE} WHERE comment_uk IN ({','.join(['%s'] * len(part))}) "
+                         f"AND label_review_flag IN ({sen_codes.FLAG_AI_OK},{sen_codes.FLAG_AI_REVIEW})", part) or 0
+    cot_store.delete(DATASET, uks)
+    return max(n, sum(runs.values())), runs
+
+
 # ---------------------------------------------------------------- 跑一批
-def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda d, t: None, on_item=lambda it: None, label=None):
-    """按条件取行、并发标注、逐条存思维链并写回。返回统计 {total, ok, review, failed, written}。"""
+def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda d, t: None, on_item=lambda it: None, label=None,
+        extra=lambda: 0):
+    """按条件取行、并发标注、逐条存思维链并写回。返回统计 {total, ok, review, failed, written}。
+    extra()：跑的过程中「本次最多」要再加几条（标注结果里删了本任务的结果 → 接着补满）。"""
     from workbench.core import db
     label = label or label_one
     with db.cursor() as cur:
-        total = count(a, cur)
-    total = min(total, a.limit) if a.limit else total
+        avail = count(a, cur)
+
+    def cap():
+        return min(avail, a.limit + max(0, int(extra() or 0))) if a.limit else avail
+    total = cap()
     st = dict(total=total, ok=0, review=0, failed=0, written=0)
     log(f"SEN 评价情感：评论表 {settings.tables.sen_comment}，范围「{SCOPES[a.scope]}」"
         + (f"，景区 {a.scenic}" if a.scenic else "") + (f"，渠道 {a.channel}" if a.channel else "")
@@ -395,7 +421,8 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         return st
     progress(0, total)
     done, after, seen = 0, 0, set()
-    while done < total and not should_stop():
+    while done < cap() and not should_stop():
+        total = st["total"] = cap()
         with db.cursor() as cur:
             rows = [r for r in fetch(cur, a, after, min(200, total - done)) if r["comment_uk"] not in seen]
             th = threads(cur, rows) if rows else {}
@@ -425,7 +452,7 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
                 if res["status"] == "failed":
                     log(f"  {r.get('channel')}/{r.get('comment_id')} 失败：{'；'.join(res['problems'][:2])[:200]}")
                 on_item(dict(kind=res["status"], row=r, result=res, error=None if res["status"] != "failed" else res["problems"][0]))
-                progress(done, total)
+                progress(done, cap())
     log(f"SEN 完成：通过 {st['ok']}，需复核 {st['review']}，失败 {st['failed']}（未写回，下次再跑），写回评论表 {st['written']} 行")
     return st
 

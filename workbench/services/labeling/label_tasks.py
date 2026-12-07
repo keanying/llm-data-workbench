@@ -329,17 +329,33 @@ def wm_done(mode):
     return int(x.get("done") or 0) + int(x.get("skipped") or 0)
 
 
+def add_run_id(stats, rid):
+    """任务的批次（逗号分隔）：标注结果按它筛；删结果时按它判断是不是这个任务的、要不要补标。续跑时接着加。"""
+    have = [x for x in str(stats.get("run_id") or "").split(",") if x]
+    if rid and rid not in have:
+        stats["run_id"] = ",".join(have + [rid])
+
+
+def deleted(stats):
+    """标注结果里删掉的本任务结果条数（删了就要补满）。"""
+    return int(stats.get("deleted") or 0)
+
+
 def _generate(ds, p, cfg, ctx):
     mode = gen_mode(ds, p)
     base = gen_args(dict(p, mode=mode))
     target = base.count
     kind = DATASETS[ds]["cot"]
     mod = gen_module(mode)
-    failed, run_ids = [], []
+    failed = []
     got = [int(ctx.stats.get("ok") or 0), 0]  # 本任务累计成功条数（「继续」时含之前跑的）、本轮成功条数
+    run_ids = [x for x in str(ctx.stats.get("run_id") or "").split(",") if x]
+
+    def kept():  # 还在库里的：成功的减去在标注结果里删掉的（删了就接着生成补满）
+        return got[0] - deleted(ctx.stats)
 
     def reached():
-        return got[0] >= target
+        return kept() >= target
 
     def on_item(it):
         rec = it.get("record")
@@ -350,6 +366,7 @@ def _generate(ds, p, cfg, ctx):
             rid = (src.get("watermark") or {}).get("run_id")
             if rid and rid not in run_ids:
                 run_ids.append(rid)
+                add_run_id(ctx.stats, rid)
             if (src.get("cot") or {}).get("status") == "failed":
                 failed.append(rec)
         if it.get("kind") == "ok":
@@ -357,21 +374,21 @@ def _generate(ds, p, cfg, ctx):
             got[1] += 1
         count_item(ds, ctx.stats, it)
         ctx.on_item(it)
-        ctx.progress(min(got[0], target), target)
+        ctx.progress(max(0, min(kept(), target)), target)
     ctx.stage("gen")
     ctx.progress(0, target)
     pv = mod.preview(SimpleNamespace(**dict(vars(base), variants=1, limit=0)), lambda *_: None)
     units, done = units_of(mode, pv), wm_done(mode)
     name = DATASETS[ds]["name"] + (" · " + CS_MODES[mode] if mode in CS_MODES else "")
-    ctx.log(f"① 生成训练数据 + 思维链（{name}）：目标 {target} 条{f'（之前已生成 {got[0]} 条）' if got[0] else ''}；模型 {cfg.get('ai_model')}，联网{'开' if cfg.get('ai_web_search') else '关'}，并发 {base.workers}")
-    plan = auto_plan(mode, units, done, max(1, target - got[0]))
+    ctx.log(f"① 生成训练数据 + 思维链（{name}）：目标 {target} 条{f'（之前已生成 {kept()} 条）' if kept() else ''}；模型 {cfg.get('ai_model')}，联网{'开' if cfg.get('ai_web_search') else '关'}，并发 {base.workers}")
+    plan = auto_plan(mode, units, done, max(1, target - kept()))
     ctx.stats["plan"] = dict(units=units, done_before=done, passes=list((ctx.stats.get("plan") or {}).get("passes") or []))
     if not plan:
         ctx.log("按当前范围没有可用的资料（0 个生成单元），换个范围再试")
     for k in range(MAX_PASSES):
         if not plan or reached() or ctx.should_stop():
             break
-        need = target - got[0]
+        need = target - kept()
         if mode != "rewrite":
             plan["limit"] = need
         ctx.stats["plan"]["passes"].append(dict(plan))
@@ -384,19 +401,18 @@ def _generate(ds, p, cfg, ctx):
         mod.run(a, cfg, log=ctx.log, should_stop=lambda: ctx.should_stop() or reached(), progress=lambda d, t: None, on_item=on_item)
         if reached() or ctx.should_stop():
             break
-        plan = auto_plan(mode, units, done, target - got[0], prev=plan) if got[1] == 0 else plan  # 一条没出：资料用完了就放大范围；出了但不够（有失败）：同样配置再来一轮，失败的会重试
+        plan = auto_plan(mode, units, done, target - kept(), prev=plan) if got[1] == 0 else plan  # 一条没出：资料用完了就放大范围；出了但不够（有失败）：同样配置再来一轮，失败的会重试
         if not plan:
-            ctx.log(f"可生成的已经用完（每份资料已到 {CAP[mode]} 版上限，或范围内没有更多资料），共生成 {got[0]} 条")
-    ctx.stats["count"] = got[0]
-    if got[0] < target and not ctx.should_stop() and plan:
-        ctx.log(f"跑了 {MAX_PASSES} 轮仍差 {target - got[0]} 条（多是调用失败 / 不合格），看日志里的失败原因")
-    run_id = run_ids[0] if run_ids else ""
-    ctx.stats["run_id"] = ",".join(run_ids)  # 标注结果按这几批筛（每轮生成一个批次）
+            ctx.log(f"可生成的已经用完（每份资料已到 {CAP[mode]} 版上限，或范围内没有更多资料），共生成 {kept()} 条")
+    ctx.stats["count"] = kept()
+    if kept() < target and not ctx.should_stop() and plan:
+        ctx.log(f"跑了 {MAX_PASSES} 轮仍差 {target - kept()} 条（多是调用失败 / 不合格），看日志里的失败原因")
+    run_id = run_ids[-1] if run_ids else ""
     if ctx.should_stop():
         ctx.stats["cancelled"] = 1
-        ctx.log(f"已停止（生成 {got[0]} / {target} 条）：生成时思维链失败的 {len(failed)} 条没有补写；「继续」会接着生成到目标条数")
+        ctx.log(f"已停止（生成 {kept()} / {target} 条）：生成时思维链失败的 {len(failed)} 条没有补写；「继续」会接着生成到目标条数")
         return ctx.stats
-    ctx.log(f"生成完成：{got[0]} / {target} 条")
+    ctx.log(f"生成完成：{kept()} / {target} 条" + (f"（其中补了标注结果里删掉的 {deleted(ctx.stats)} 条）" if deleted(ctx.stats) else ""))
     ctx.stage("repair")
     ctx.log("② 补写失败的思维链")
     rep = repair(kind, failed, cfg, run_id or "repair", base.workers, ctx)
@@ -427,7 +443,11 @@ def _img(p, cfg, ctx):
         ctx.on_item(it)
     ctx.stage("label")
     ctx.log(f"AI 标注 · 景点图像识别：模型 {cfg['ai_model']}（需支持图片输入；非流式，不联网），并发 {a.workers}")
-    img_label.run(a, cfg, log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress, on_item=on_item)
+    from workbench.repositories import watermark
+    run_id, del0 = watermark.new_run_id(), deleted(ctx.stats)
+    add_run_id(ctx.stats, run_id)
+    img_label.run(a, cfg, log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress, on_item=on_item,
+                  run_id=run_id, extra=lambda: deleted(ctx.stats) - del0)
     return ctx.stats
 
 
@@ -440,7 +460,10 @@ def _sen(p, cfg, ctx):
         ctx.on_item(it)
     ctx.stage("sen")
     ctx.log(f"AI 标注 · 评价情感：模型 {cfg['ai_model']}（评论带图时送图，需支持图片输入），重写 {a.retry} 次")
-    st = sen_label.run(a, cfg, run_id=f"lt{int(time.time())}", log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress, on_item=on_item)
+    run_id, del0 = f"lt{int(time.time())}", deleted(ctx.stats)
+    add_run_id(ctx.stats, run_id)
+    st = sen_label.run(a, cfg, run_id=run_id, log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress, on_item=on_item,
+                       extra=lambda: deleted(ctx.stats) - del0)
     ctx.stats.update({k: v for k, v in st.items() if k not in ctx.stats or k in ("total", "written")})
     return ctx.stats
 
