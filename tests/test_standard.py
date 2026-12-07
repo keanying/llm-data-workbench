@@ -451,3 +451,15 @@ def test_pri_stop_rules():
     z["raw"]["pricing_rules"]["cur_price"] = 99.5
     z["output"].update(rule_id="T5", action="维持", current_price=99.5, suggest_price=100, change_ratio=0.005)
     assert any("维持不了 → 停标上报" in p for p in standard.validate(z))
+
+
+def test_pri_stop_price_missing_not_zero():
+    """停标：raw 的 cur_price / max_guaranteed_price 为 null 时，missing 要列执行价、最高限价；不能写成 0。"""
+    y = copy.deepcopy(BY_ID["pril_dp_2026-10-05_433572_5027984_v1"])
+    y["raw"]["pricing_rules"].update(cur_price=None, max_guaranteed_price=None)
+    y["output"]["current_price"] = None
+    y["output"]["missing"] = ["当前执行价（cur_price = 0.0 / 缺失）", "最低保底价", "溢价系数 / 折扣系数", "最小调价间隔与上次调价时间"]
+    probs = " | ".join(standard.validate(y))
+    assert "缺 最高限价" in probs and "不是 0" in probs
+    y["output"]["missing"] = ["当前执行价 cur_price（null）", "max_guaranteed_price（null）", "最低保底价", "溢价系数 / 折扣系数", "最小调价间隔与上次调价时间"]
+    assert not [p for p in standard.validate(y) if "missing" in p or "不是 0" in p]
