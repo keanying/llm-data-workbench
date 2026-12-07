@@ -6,11 +6,11 @@
 
 - **raw**：评论表一行，字段名和表一致，分两部分：
   - **核心字段**：`scenic_id, scenic_name, channel, work_id, comment_level, comment_parent_id, comment_id, content, image_list[]`，回复类评论另有 `thread`（上级评论）。
-  - **表里已有的标注**：`sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[]`（标注前表里的值，客户已标或上一版 AI；没标过为 null）。标注后辅助分析靠它和本次结果对照。
+  - **表里已有的标注**：`sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[]`（标注前表里的值，客户已标或上一版 AI；表里没值的一律为 `[]`，不是 null）。标注后辅助分析靠它和本次结果对照。
   - 评论人、点赞数、评分、采集时间等其他列不读也不存。
 - **raw_hidden**：`sentiment_label, sentiment_score, dimension_tags, entity_tags, keyword_tags`——表里已有的标注就是答案，**不给模型看、推理不能引用**（MM7），按 content 独立标注。标完程序逐项对比（整体情感、维度、实体、关键词：一致几条、表里有本次没有的、本次新增的），写进 `quality.checks`「与表里原标注对比」，只作分析，不影响校验和复核。
 - 主键 `comment_uk` = md5(scenic_id␟channel␟work_id␟comment_id)，由核心字段算出，和表里的生成列一致，写在 `meta.source_record_id`。
-- 表里的 JSON 文本列（`image_list`、`dimension_tags`、`entity_tags`、`keyword_tags`）进 raw 前解析成数组，`sentiment_score` 转整数；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理。
+- 表里的 JSON 文本列（`image_list`、`dimension_tags`、`entity_tags`、`keyword_tags`）进 raw 前解析成数组，`sentiment_score` 转整数，空值写 `[]`；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理。
 - 本次结果由 output 写回同名列（覆盖表里原值；原值保留在思维链表这条记录的 raw 里）。
 - **media**：`image_list[i]` → `img1…`。视频只留在 raw，不进媒体。没有配图时没有媒体。
 - 情感以 `content` 为准；`thread`（上级评论）只作背景，帮助理解回复里的指代，不参与标注。

@@ -238,7 +238,9 @@ def test_sen_table_row_and_writeback():
            "entity_tags": None, "keyword_tags": '["不值155"]', "label_review_flag": 4, "mark_word_tags": None, "source_box": "", "crawl_time": None}
     raw = standard.sen_raw(row)
     assert list(raw) == standard.SEN_RAW_COLS and raw["image_list"] == [] and raw["content"] == "一般，感觉不值155"
-    assert (raw["sentiment_label"], raw["sentiment_score"], raw["entity_tags"], raw["keyword_tags"]) == ("负向", -1, None, ["不值155"])  # 表里已有的标注
+    assert (raw["sentiment_label"], raw["sentiment_score"], raw["entity_tags"], raw["keyword_tags"]) == ("负向", -1, [], ["不值155"])  # 表里已有的标注；空值为 []
+    empty = standard.sen_raw(dict(row, sentiment_label=None, sentiment_score=None, dimension_tags=None, entity_tags="", keyword_tags="\\N"))
+    assert all(empty[k] == [] for k in standard.SEN_TABLE_LABEL_COLS)
     assert raw["dimension_tags"][0]["dim3"] == "门票价格"
     view = standard.model_view({"raw": raw, "raw_hidden": standard.SEN_HIDDEN})
     assert not set(standard.SEN_TABLE_LABEL_COLS) & set(view) and view["content"] == raw["content"]  # 已有标注不给模型看
@@ -252,7 +254,7 @@ def test_sen_table_row_and_writeback():
     y["raw"].update(sentiment_label="正向", keyword_tags=["一般"])
     c = standard.sen_table_check(y)
     assert not c["pass"] and "表里「正向」≠本次「负向」" in c["note"] and "表里有本次没有「一般」" in c["note"] and "本次新增「不值155」" in c["note"]
-    y["raw"].update(dict.fromkeys(standard.SEN_TABLE_LABEL_COLS))
+    y["raw"].update({k: [] for k in standard.SEN_TABLE_LABEL_COLS})
     assert standard.sen_table_check(y) is None  # 表里没标过：不对比
     y = copy.deepcopy(x)
     y["reasoning"]["steps"][2]["evidence"].append({"type": "raw", "ref": "sentiment_label", "quote": "负向"})

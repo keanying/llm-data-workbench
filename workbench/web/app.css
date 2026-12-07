@@ -126,6 +126,8 @@ a:hover { color: var(--semi-color-link-hover); }
 .card .semi-table-tbody > .semi-table-row > .semi-table-row-cell:first-child { padding-left: 18px; }
 .table-foot { height: 34px; line-height: 34px; padding: 0 18px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); flex: none; }
 .cell-2 { line-height: 1.45; min-width: 0; }
+.cell-2.clip { overflow: hidden; max-width: 100%; }
+.cell-2.clip .ell { display: block; }
 .cell-2 .t { font-weight: 550; color: var(--ink); }
 .cell-2 .d { font-size: 12px; color: var(--ink-3); margin-top: 1px; }
 .card .semi-table-tbody > .semi-table-row > .semi-table-row-cell { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }

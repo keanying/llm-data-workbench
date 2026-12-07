@@ -2508,11 +2508,11 @@
       "image_list": [
         "https://dimg04.c-ctrip.com/images/r/20260809/a1.jpg"
       ],
-      "sentiment_label": null,
-      "sentiment_score": null,
-      "dimension_tags": null,
-      "entity_tags": null,
-      "keyword_tags": null
+      "sentiment_label": [],
+      "sentiment_score": [],
+      "dimension_tags": [],
+      "entity_tags": [],
+      "keyword_tags": []
     },
     "raw_hidden": [
       "sentiment_label",
@@ -2791,11 +2791,11 @@
       "comment_id": "684169702",
       "content": "带娃来的，检票员小姐姐超有耐心，帮我们推车过了闸机😭 但是！！中间那个休息区连个遮阳的都没有，娃差点中暑。观光车等了40分钟…算了不说了",
       "image_list": [],
-      "sentiment_label": null,
-      "sentiment_score": null,
-      "dimension_tags": null,
-      "entity_tags": null,
-      "keyword_tags": null
+      "sentiment_label": [],
+      "sentiment_score": [],
+      "dimension_tags": [],
+      "entity_tags": [],
+      "keyword_tags": []
     },
     "raw_hidden": [
       "sentiment_label",
@@ -3063,11 +3063,11 @@
       "comment_id": "684169815",
       "content": "早上八点来的，人还不多，走完中轴线大概两个半小时。指示牌有点少，绕了两圈才找到出口。索道没坐，价格劝退。",
       "image_list": [],
-      "sentiment_label": null,
-      "sentiment_score": null,
-      "dimension_tags": null,
-      "entity_tags": null,
-      "keyword_tags": null
+      "sentiment_label": [],
+      "sentiment_score": [],
+      "dimension_tags": [],
+      "entity_tags": [],
+      "keyword_tags": []
     },
     "raw_hidden": [
       "sentiment_label",
@@ -3350,11 +3350,11 @@
       "comment_id": "772157863",
       "content": "故事吸引人，天池也好看，但是这个性价比不高。不过有一个地方点赞的，就是区间车很新很干净，而且不需要排队，效率高，坐车要系安全带，安全意识点赞",
       "image_list": [],
-      "sentiment_label": null,
-      "sentiment_score": null,
-      "dimension_tags": null,
-      "entity_tags": null,
-      "keyword_tags": null
+      "sentiment_label": [],
+      "sentiment_score": [],
+      "dimension_tags": [],
+      "entity_tags": [],
+      "keyword_tags": []
     },
     "raw_hidden": [
       "sentiment_label",
@@ -4052,7 +4052,7 @@
           "sentiment": 1
         }
       ],
-      "entity_tags": null,
+      "entity_tags": [],
       "keyword_tags": [
         "天池很美",
         "清晰可见"

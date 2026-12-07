@@ -1021,7 +1021,7 @@ def _json_col(v):
 
 def sen_raw(row, thread=None):
     """评论表一行（dict）→ raw_sen：只取 SEN_RAW_COLS。image_list 解析成链接数组；表里已有的标注列原样带上
-    （JSON 文本解析成数组，sentiment_score 转整数，空值为 null）；回复类评论带上级评论（thread，只作背景）。"""
+    （JSON 文本解析成数组，sentiment_score 转整数；表里没值的一律为 []）；回复类评论带上级评论（thread，只作背景）。"""
     r = {}
     for k in SEN_RAW_COLS:
         v = row.get(k)
@@ -1035,14 +1035,14 @@ def sen_raw(row, thread=None):
             v = str(v or "")
         elif k in SEN_JSON_COLS:  # dimension_tags / entity_tags / keyword_tags
             v = _json_col(v)
-            v = v if isinstance(v, list) else None
+            v = v if isinstance(v, list) else []
         elif k == "sentiment_score":
             try:
-                v = None if v in (None, "", "\\N") else int(float(v))
+                v = [] if v in (None, "", "\\N", []) else int(float(v))
             except (TypeError, ValueError):
-                v = None
+                v = []
         elif k == "sentiment_label":
-            v = None if v in (None, "", "\\N") else str(v)
+            v = [] if v in (None, "", "\\N", []) else str(v)
         else:
             v = "" if v is None else str(v)
         r[k] = v
@@ -1055,7 +1055,7 @@ def sen_table_check(std):
     """表里已有的标注（raw 的 sentiment_label…keyword_tags）和本次 output 逐项对比 → 一条 quality.checks；表里没有标注时返回 None。
     只作辅助分析：pass = 整体情感一致，不一致不算校验不过、不触发复核。"""
     raw = std.get("raw") or {}
-    if all(raw.get(c) in (None, []) for c in SEN_TABLE_LABEL_COLS):
+    if all(raw.get(c) in (None, [], "") for c in SEN_TABLE_LABEL_COLS):
         return None
     ours = sen_writeback(std.get("output") or {})
 
@@ -1085,7 +1085,7 @@ def sen_table_check(std):
             t += "，本次新增「" + "、".join(only_o[:5]) + "」"
         return t
 
-    t_lab, o_lab = raw.get("sentiment_label"), ours["sentiment_label"]
+    t_lab, o_lab = raw.get("sentiment_label") or None, ours["sentiment_label"]  # 表里没值为 []
     same = t_lab == o_lab
     note = "；".join([f"整体情感：表里「{t_lab or '空'}」{'=' if same else '≠'}本次「{o_lab or '空'}」",
                       cmp("维度", dims(raw.get("dimension_tags")), dims(ours["dimension_tags"])),
