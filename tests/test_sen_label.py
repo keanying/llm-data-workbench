@@ -17,7 +17,7 @@ def table_row(x, **kw):
     r.pop("thread", None)
     for k in standard.SEN_JSON_COLS:
         r[k] = None if r[k] is None else json.dumps(r[k], ensure_ascii=False)
-    r.update(sentiment_label=None, label_review_flag=0, id=r["id"] or 1)
+    r.update(sentiment_label=None, label_review_flag=0, id=1, comment_uk=standard.sen_uk(x["raw"]))
     r.update(kw)
     return r
 
@@ -44,7 +44,7 @@ def test_label_one_text_ok():
     res = sen_label.label_one(table_row(x), {"ai_model": "m"}, "r1", call=fake_call([model_answer(x)], prompts))
     assert res["status"] == "ok", res["problems"]
     std = res["std"]
-    assert std["output"] == x["output"] and std["meta"]["source_record_id"] == x["raw"]["comment_uk"] and std["sample_id"] == x["sample_id"]
+    assert std["output"] == x["output"] and std["meta"]["source_record_id"] == standard.sen_uk(x["raw"]) and std["sample_id"] == x["sample_id"]
     p = prompts[0]
     assert "commenter_name" not in p and "（已脱敏）" not in p and "天池很美" in p  # 隐私字段不进提示词
     assert "游玩体验 / 景色观赏" in p and "T4-情感判定(4)" in p
@@ -143,7 +143,7 @@ def test_writeback_sql():
     sen_label.writeback(cur, x)
     sql, ps = cur.sql[0]
     assert sql.startswith("UPDATE `src_opinion_social_work_comment_di` SET `sentiment_label` = %s") and "label_review_flag NOT IN (1,2,3,5)" in sql
-    assert ps[0] == "负向" and ps[-2] == 4 and ps[-1] == x["raw"]["comment_uk"]
+    assert ps[0] == "负向" and ps[-2] == 4 and ps[-1] == standard.sen_uk(x["raw"])
     assert json.loads(ps[sen_label.AI_COLS.index("attribution_details")])[0]["word"] == "不值155"
 
 
@@ -159,3 +159,15 @@ def test_threads_context():
     th = sen_label.threads(cur, rows)
     assert list(th) == ["u2"] and th["u2"]["parent"] == {"comment_id": "c1", "content": "上山的索道几点开？"}
     assert "commenter" not in cur.sql[0][0]
+
+
+def test_dimension_regex_hints():
+    """评价维度表的正则列：每个维度都有；逐句匹配给模型当提示（跨句不连）；提示进提示词。"""
+    assert set(sen_codes.DIM_RE) == sen_codes.DIMS
+    got = {(a, b, c, p) for a, b, c, p, _ in sen_codes.mark_dims("天池风景太美了！观光车排队等了一个小时太久了。厕所很脏没纸。")}
+    assert {("游玩体验", "景色观赏", "自然风光", "正面"), ("游玩体验", "排队时长", "", "负面"), ("设施环境", "基础设施", "厕所", "负面")} <= got
+    assert not sen_codes.mark_dims("风景。很美")  # 对象和评价词在两句里：不连
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    base = sen_label.skeleton(standard.sen_raw(table_row(x, content="天池风景太美了，像仙境一样")))
+    assert "【维度正则命中】" in sen_label.build_prompt(base) and "自然风光 正面" in sen_label.build_prompt(base)
+    assert "门票" not in sen_codes.ENTITY["票务类型"][0][2].split("|")  # 和客户表一致

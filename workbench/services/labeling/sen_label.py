@@ -109,7 +109,7 @@ def count(a, cur=None):
 
 def fetch(cur, a, after_id=0, n=200):
     w, ps = where(a)
-    cols = ", ".join(f"`{c}`" for c in standard.SEN_TABLE_COLS)
+    cols = ", ".join(f"`{c}`" for c in standard.SEN_FETCH_COLS)
     cur.execute(f"SELECT {cols} FROM {table()} WHERE {w} AND id > %s ORDER BY id LIMIT %s", ps + [after_id, n])
     return list(cur.fetchall())
 
@@ -142,6 +142,7 @@ def threads(cur, rows):
 
 # ---------------------------------------------------------------- 标准 JSON
 def skeleton(raw, run_id=""):
+    uk = standard.sen_uk(raw)
     imgs = (raw.get("image_list") or [])[:MAX_IMAGES]
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": f"senl_{raw['channel']}_{raw['comment_id']}_v1", "task": "SEN",
            "task_name": standard.TASK_NAME["SEN"], "modalities": [], "raw": raw, "raw_hidden": list(standard.SEN_HIDDEN), "prelabel": None,
@@ -151,9 +152,9 @@ def skeleton(raw, run_id=""):
            "output": {"discard": "正常标注", "sentiment": None, "entities": [], "feedbacks": []},
            "quality": {"needs_review": False, "checks": [], "flags": []},
            "meta": {"dataset": DATASET, "model": "", "prompt_version": PROMPT_VERSION, "labeled_at": "",
-                    "watermark": {"dataset": DATASET, "key": raw["comment_uk"], "run_id": run_id or ""},
-                    "source_record_id": raw["comment_uk"], "origin": "真实",
-                    "notes": f"客户评论表 {settings.tables.sen_comment} 的一行；评论用户 ID / 昵称不存，采集信息不给模型看"}}
+                    "watermark": {"dataset": DATASET, "key": uk, "run_id": run_id or ""},
+                    "source_record_id": uk, "origin": "真实",
+                    "notes": f"客户评论表 {settings.tables.sen_comment} 的一行（raw 只取景区、渠道、作品、评论层级与 ID、正文、配图）"}}
     std["modalities"] = standard.modalities_of(std)
     return std
 
@@ -245,6 +246,7 @@ def build_prompt(std, media_note=None, problems=None):
     media = "\n".join(f"- {m['id']}（图片，{m['role']}）：{media_note.get(m['id']) or '已按顺序附在本条消息里'}" for m in std["media"]) \
         or "（这条评论没有配图，perception 返回 []，image_support 一律写「无图」，推理证据引用 raw / rule）"
     hits = sen_codes.mark_words(raw.get("content") or "")
+    dims = sen_codes.mark_dims(raw.get("content") or "")
     hint = "；".join(f"{s} = {h}" for s, h in zip(standard.STAGES, standard.STAGE_HINT["SEN"]))
     fix = ("\n【上一次输出没通过校验，请逐条改正后重新输出完整 JSON】\n" + "\n".join(f"- {p}" for p in problems[:20])) if problems else ""
     return f"""你是文旅多模态数据标注员。{standard.SFT_SYSTEM_TASK['SEN']}
@@ -259,6 +261,7 @@ def build_prompt(std, media_note=None, problems=None):
 【评论 raw 的字段】（推理里 raw 证据的 ref 写这里的路径；thread 是上级评论，只作背景）
 {chr(10).join(cot_gen._leaves(raw))}
 {('【码表关键词命中】（程序按识别关键词匹配，只作提示，不一定对）' + chr(10) + '、'.join(f'{w}→{a}/{b}' for a, b, w in hits[:20])) if hits else ''}
+{('【维度正则命中】（程序按评价维度表的正则逐句匹配，只作提示：极性、维度以原文语义为准，反讽、否定、疑问要自己判断）' + chr(10) + '、'.join(f'「{w}」→{a}/{b}/{c or "（无三级）"} {p}' for a, b, c, p, w in dims[:12])) if dims else ''}
 
 【媒体】
 {media}
@@ -270,7 +273,7 @@ def build_prompt(std, media_note=None, problems=None):
 1. perception：每张图至少 1 条，编号 p1、p2…，字段 media（img1…）、aspect（主体形态 / 人流 / 设施状况 / 环境光线 / 画面质量…）、desc（只写看到的，不认景区名、不下结论）、bbox（[x1,y1,x2,y2]，按宽高归一化到 0~1000 的整数；说整图属性时不写）、clarity（清晰 / 模糊 / 推测）。图看不到（链接失效）也写一条「画面质量」。
 2. reasoning.steps：固定 5 步，stage 依次为 观察、提取、对照、排除、结论（本任务含义：{hint}），每步 {{"no":1,"stage":"观察","title":"这一步做什么","content":"具体点名对象、关键词和码表项","evidence":[…]}}。
    evidence 写法：{{"type":"perception","ref":"p1"}}；{{"type":"raw","ref":"content","quote":"原文片段"}}；{{"type":"rule","ref":"T4-情感判定(4)","quote":"规则要点"}}。
-   raw 的 quote 必须逐字取自该路径的值（数字字段写数字本身，如 extra_content.score 写 4.0）；第 2~4 步必须有证据；有配图时第 1、2 步必须引用感知；每条感知至少被一步引用。
+   raw 的 quote 必须逐字取自该路径的值（如 content 写原文里的一段，comment_level 写 level_1）；第 2~4 步必须有证据；有配图时第 1、2 步必须引用感知；每条感知至少被一步引用。
 3. reasoning.summary：80~200 字，概括整条推理和结论。
 4. 不写「显然」「一看就是」「毫无疑问」；不用评论以外的常识补充评价。
 5. review_reason：拿不准、疑似串景区、图文严重矛盾等需要人工复核时写原因，否则写 null。
@@ -343,7 +346,6 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
     from workbench.core import llm
     t0 = time.time()
     raw = standard.sen_raw(row, thread)
-    raw.update(commenter_id="", commenter_name="")  # 评论用户信息不进思维链表和导出（写回只按 comment_uk）
     base = skeleton(raw, run_id)
     if not raw["content"].strip() and not base["media"]:
         std = no_text(base)
@@ -396,7 +398,7 @@ def writeback(cur, std):
     cols = AI_COLS + ["label_review_flag"]
     human = ",".join(str(f) for f in sen_codes.FLAG_HUMAN)
     cur.execute(f"UPDATE {table()} SET {', '.join(f'`{c}` = %s' for c in cols)} WHERE comment_uk = %s AND label_review_flag NOT IN ({human})",
-                [v[c] for c in cols] + [std["raw"]["comment_uk"]])
+                [v[c] for c in cols] + [std["meta"]["source_record_id"]])
     return cur.rowcount
 
 

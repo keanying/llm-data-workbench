@@ -9,7 +9,6 @@
       "text"
     ],
     "raw": {
-      "id": null,
       "scenic_id": "SAMPLE-GUGONG",
       "scenic_name": "故宫博物院",
       "channel": "ctrip",
@@ -17,34 +16,12 @@
       "comment_level": "level_1",
       "comment_parent_id": "",
       "comment_id": "684169641",
-      "root_comment_id": "684169641",
-      "commenter_id": "（已脱敏）",
-      "commenter_name": "（已脱敏）",
+      "content": "这景区的演出太敷衍了，音响还差，而且门票卖这么贵，简直是坑人！不过厕所倒是挺干净的。",
       "image_list": [
         "https://dimg04.c-ctrip.com/images/r/20260809/a1.jpg"
-      ],
-      "video_list": null,
-      "location": "",
-      "content": "这景区的演出太敷衍了，音响还差，而且门票卖这么贵，简直是坑人！不过厕所倒是挺干净的。",
-      "likes": 12,
-      "sub_comment_count": 0,
-      "extra_content": {
-        "score": 2.0,
-        "useful_count": 12
-      },
-      "publish_time": "2026-08-09 18:42:07",
-      "crawl_time": null,
-      "source_box": "",
-      "mark_word_tags": null,
-      "comment_uk": "62427b86f98d44647ad79657b049b3d7"
+      ]
     },
-    "raw_hidden": [
-      "id",
-      "commenter_id",
-      "commenter_name",
-      "crawl_time",
-      "source_box"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [
       {
@@ -73,7 +50,7 @@
           "no": 1,
           "stage": "观察",
           "title": "看图与文字",
-          "content": "评分 2 分（只作参考），1 张配图但链接失效、看不到画面（p1）。正文先批评演出、音响和门票价格，再用「不过」转到夸厕所干净。",
+          "content": "1 张配图但链接失效、看不到画面（p1）。正文先批评演出、音响和门票价格，再用「不过」转到夸厕所干净。",
           "evidence": [
             {
               "type": "perception",
@@ -81,13 +58,8 @@
             },
             {
               "type": "raw",
-              "ref": "extra_content.score",
-              "quote": "2.0"
-            },
-            {
-              "type": "rule",
-              "ref": "T4-情感判定(4)",
-              "quote": "评分不作为依据，必须独立判断文本情感"
+              "ref": "content",
+              "quote": "不过厕所倒是挺干净的"
             }
           ]
         },
@@ -168,7 +140,7 @@
           ]
         }
       ],
-      "summary": "评分2分只作参考，配图链接失效看不到画面。正文拆成三条：演出敷衍且音响差合并为演艺表演负面，门票贵、坑人记门票价格负面，厕所干净记基础设施厕所正面。配图不能佐证任何一条，图证记无关；批评为主，整体负面。"
+      "summary": "一条图文评论，配图链接失效看不到画面。正文拆成三条：演出敷衍且音响差合并为演艺表演负面，门票贵、坑人记门票价格负面，厕所干净记基础设施厕所正面。配图不能佐证任何一条，图证记无关；批评为主，整体负面。"
     },
     "output": {
       "discard": "正常标注",
@@ -299,7 +271,7 @@
         "一评多维",
         "配图失效"
       ],
-      "notes": "正文、发布时间、评分等取自客户语料（携程故宫博物院），按评论表结构放进对应列；scenic_id 为样例占位。commenter_id / commenter_name 已脱敏；extra_content 里的头像、详情链接按隐私规则不进 raw。配图链接 404，感知如实记录。"
+      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。配图链接 404，感知如实记录。"
     }
   },
   {
@@ -311,7 +283,6 @@
       "text"
     ],
     "raw": {
-      "id": null,
       "scenic_id": "SAMPLE-GUGONG",
       "scenic_name": "故宫博物院",
       "channel": "ctrip",
@@ -319,34 +290,10 @@
       "comment_level": "level_1",
       "comment_parent_id": "",
       "comment_id": "684169702",
-      "root_comment_id": "684169702",
-      "commenter_id": "（已脱敏）",
-      "commenter_name": "（已脱敏）",
-      "image_list": [],
-      "video_list": null,
-      "location": "",
       "content": "带娃来的，检票员小姐姐超有耐心，帮我们推车过了闸机😭 但是！！中间那个休息区连个遮阳的都没有，娃差点中暑。观光车等了40分钟…算了不说了",
-      "likes": 3,
-      "sub_comment_count": 0,
-      "extra_content": {
-        "score": 5.0,
-        "tourist_type": "家庭亲子",
-        "useful_count": 3,
-        "reply": "感谢您的建议，我们已增设备用遮阳棚。"
-      },
-      "publish_time": "2026-08-09 20:11:36",
-      "crawl_time": null,
-      "source_box": "",
-      "mark_word_tags": null,
-      "comment_uk": "b8d63c073a0a8ffeb04459e48131c172"
+      "image_list": []
     },
-    "raw_hidden": [
-      "id",
-      "commenter_id",
-      "commenter_name",
-      "crawl_time",
-      "source_box"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -355,23 +302,18 @@
         {
           "no": 1,
           "stage": "观察",
-          "title": "读评论原文和元数据",
-          "content": "评分 5 分，但正文有 2 处不满，情感以文字为准；没有配图；商家回复不是游客评价，不参与标注。",
+          "title": "读评论原文",
+          "content": "没有配图。正文先夸检票员，「但是！！」之后有 2 处不满（休息区、观光车），转折后的不满是重点。",
           "evidence": [
             {
               "type": "raw",
-              "ref": "extra_content.score",
-              "quote": "5.0"
+              "ref": "content",
+              "quote": "检票员小姐姐超有耐心"
             },
             {
               "type": "raw",
-              "ref": "extra_content.reply",
-              "quote": "感谢您的建议"
-            },
-            {
-              "type": "rule",
-              "ref": "T4-情感判定(4)",
-              "quote": "评分不作为依据，必须独立判断文本情感"
+              "ref": "content",
+              "quote": "但是！！"
             }
           ]
         },
@@ -398,8 +340,8 @@
             },
             {
               "type": "raw",
-              "ref": "extra_content.tourist_type",
-              "quote": "家庭亲子"
+              "ref": "content",
+              "quote": "带娃来的"
             }
           ]
         },
@@ -453,7 +395,7 @@
           ]
         }
       ],
-      "summary": "评分5分但正文有两处不满，情感以文字为准，商家回复不参与标注。检票员有耐心帮推车记工作人员态度正面，休息区没有遮阳孩子差点中暑记休息区负面，观光车等了40分钟记观光车负面。表情是感动不改极性，带娃来的只进实体；无配图，整体负面。"
+      "summary": "正文先夸后抱怨，「但是」之后的两处不满是重点。检票员有耐心帮推车记工作人员态度正面，休息区没有遮阳孩子差点中暑记休息区负面，观光车等了40分钟记观光车负面。表情是感动不改极性，带娃来的只进实体；无配图，整体负面。"
     },
     "output": {
       "discard": "正常标注",
@@ -587,10 +529,10 @@
       "origin": "真实",
       "difficulty": "中",
       "tags": [
-        "评分与情感不一致",
-        "商家回复"
+        "先褒后贬",
+        "表情符号"
       ],
-      "notes": "正文、发布时间、评分等取自客户语料（携程故宫博物院），按评论表结构放进对应列；scenic_id 为样例占位。commenter_id / commenter_name 已脱敏；extra_content 里的头像、详情链接按隐私规则不进 raw。商家回复原样放在 extra_content.reply。"
+      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
     }
   },
   {
@@ -602,7 +544,6 @@
       "text"
     ],
     "raw": {
-      "id": null,
       "scenic_id": "SAMPLE-GUGONG",
       "scenic_name": "故宫博物院",
       "channel": "ctrip",
@@ -610,32 +551,10 @@
       "comment_level": "level_1",
       "comment_parent_id": "",
       "comment_id": "684169815",
-      "root_comment_id": "684169815",
-      "commenter_id": "（已脱敏）",
-      "commenter_name": "（已脱敏）",
-      "image_list": [],
-      "video_list": null,
-      "location": "",
       "content": "早上八点来的，人还不多，走完中轴线大概两个半小时。指示牌有点少，绕了两圈才找到出口。索道没坐，价格劝退。",
-      "likes": 8,
-      "sub_comment_count": 0,
-      "extra_content": {
-        "score": 3.0,
-        "useful_count": 8
-      },
-      "publish_time": "2026-08-10 08:03:55",
-      "crawl_time": null,
-      "source_box": "",
-      "mark_word_tags": null,
-      "comment_uk": "9c76eb6e90c01333aa739169f707cde1"
+      "image_list": []
     },
-    "raw_hidden": [
-      "id",
-      "commenter_id",
-      "commenter_name",
-      "crawl_time",
-      "source_box"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -644,18 +563,18 @@
         {
           "no": 1,
           "stage": "观察",
-          "title": "读评论原文和元数据",
-          "content": "评分 3 分，没有配图。正文讲入园时间、游览时长、指示牌和索道四件事。",
+          "title": "读评论原文",
+          "content": "评论在故宫博物院下，没有配图。正文讲入园时间、游览时长、指示牌和索道四件事。",
           "evidence": [
-            {
-              "type": "raw",
-              "ref": "extra_content.score",
-              "quote": "3.0"
-            },
             {
               "type": "raw",
               "ref": "scenic_name",
               "quote": "故宫博物院"
+            },
+            {
+              "type": "raw",
+              "ref": "content",
+              "quote": "早上八点来的"
             }
           ]
         },
@@ -737,7 +656,7 @@
           ]
         }
       ],
-      "summary": "评分3分、无配图，正文讲了入园时间、游览时长、指示牌和索道。早上八点人不多记人流疏导正面，中轴线两个半小时是事实陈述记内部步行中性，指示牌少导致绕路找出口合并为导览标识负面，索道价格劝退记二次消费负面，整体负面。故宫没有索道，疑似串景区，转人工复核。"
+      "summary": "故宫博物院下的一条评论，无配图，正文讲了入园时间、游览时长、指示牌和索道。早上八点人不多记人流疏导正面，中轴线两个半小时是事实陈述记内部步行中性，指示牌少导致绕路找出口合并为导览标识负面，索道价格劝退记二次消费负面，整体负面。故宫没有索道，疑似串景区，转人工复核。"
     },
     "output": {
       "discard": "正常标注",
@@ -889,7 +808,7 @@
         "中性陈述",
         "疑似串景区"
       ],
-      "notes": "正文、发布时间、评分等取自客户语料（携程故宫博物院），按评论表结构放进对应列；scenic_id 为样例占位。commenter_id / commenter_name 已脱敏；extra_content 里的头像、详情链接按隐私规则不进 raw。"
+      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
     }
   },
   {
@@ -901,7 +820,6 @@
       "text"
     ],
     "raw": {
-      "id": null,
       "scenic_id": "PFTSCA01009835",
       "scenic_name": "天山天池",
       "channel": "ctrip",
@@ -909,31 +827,10 @@
       "comment_level": "level_1",
       "comment_parent_id": "",
       "comment_id": "772157863",
-      "root_comment_id": "772157863",
-      "commenter_id": "（已脱敏）",
-      "commenter_name": "（已脱敏）",
-      "image_list": null,
-      "video_list": null,
-      "location": "",
       "content": "故事吸引人，天池也好看，但是这个性价比不高。不过有一个地方点赞的，就是区间车很新很干净，而且不需要排队，效率高，坐车要系安全带，安全意识点赞",
-      "likes": 0,
-      "sub_comment_count": 0,
-      "extra_content": {
-        "score": 3.0
-      },
-      "publish_time": "2026-07-31 14:52:40",
-      "crawl_time": null,
-      "source_box": "",
-      "mark_word_tags": null,
-      "comment_uk": "9ee1a8cbe1ea8c11118e4b0fd8b0d60e"
+      "image_list": []
     },
-    "raw_hidden": [
-      "id",
-      "commenter_id",
-      "commenter_name",
-      "crawl_time",
-      "source_box"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -942,8 +839,8 @@
         {
           "no": 1,
           "stage": "观察",
-          "title": "读评论原文和元数据",
-          "content": "评论 70 字，没有配图，评分 3 分（只作参考）。先夸故事和天池，再用「但是」说性价比不高，又用「不过」转回夸区间车和坐车系安全带。",
+          "title": "读评论原文",
+          "content": "评论 70 字，没有配图。先夸故事和天池，再用「但是」说性价比不高，又用「不过」转回夸区间车和坐车系安全带。",
           "evidence": [
             {
               "type": "raw",
@@ -952,13 +849,8 @@
             },
             {
               "type": "raw",
-              "ref": "extra_content.score",
-              "quote": "3.0"
-            },
-            {
-              "type": "rule",
-              "ref": "T4-情感判定(4)",
-              "quote": "评分不作为依据，必须独立判断文本情感"
+              "ref": "content",
+              "quote": "不过有一个地方点赞的"
             }
           ]
         },
@@ -1040,7 +932,7 @@
           ]
         }
       ],
-      "summary": "评论无配图，先夸故事和天池，再说性价比不高，又夸区间车与安全提示，3分评分只作参考。按维度表拆为5条：故事人文正面、天池自然风光正面、门票性价比负面、区间车接驳正面（新、干净、不排队合并）、系安全带防护措施正面；整体正面。"
+      "summary": "评论无配图，先夸故事和天池，再说性价比不高，又夸区间车与安全提示。按维度表拆为5条：故事人文正面、天池自然风光正面、门票性价比负面、区间车接驳正面（新、干净、不排队合并）、系安全带防护措施正面；整体正面。"
     },
     "output": {
       "discard": "正常标注",
@@ -1195,9 +1087,9 @@
       "difficulty": "中",
       "tags": [
         "一评多维",
-        "评分与情感不一致"
+        "转折"
       ],
-      "notes": "正文、发布时间、评分取自客户语料（携程天山天池）；评论表的其余列手头没有原值，按表结构补默认值，commenter_id / commenter_name 已脱敏；extra_content 里的头像、详情链接按隐私规则不进 raw。"
+      "notes": "正文取自客户语料（携程天山天池）；raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
     }
   },
   {
@@ -1210,7 +1102,6 @@
       "text"
     ],
     "raw": {
-      "id": null,
       "scenic_id": "SAMPLE-TIANTAN",
       "scenic_name": "天坛公园",
       "channel": "ctrip",
@@ -1218,35 +1109,12 @@
       "comment_level": "level_1",
       "comment_parent_id": "",
       "comment_id": "684170023",
-      "root_comment_id": "684170023",
-      "commenter_id": "（已脱敏）",
-      "commenter_name": "（已脱敏）",
+      "content": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看！就是人也太多了吧，台阶上全是人，想拍张没人的照片根本不可能😅 检票倒是挺快的",
       "image_list": [
         "https://dimg04.c-ctrip.com/images/1mh6c12000h7w8zjk3C96_W_640_10000.jpg?proc=autoorient"
-      ],
-      "video_list": null,
-      "location": "北京",
-      "content": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看！就是人也太多了吧，台阶上全是人，想拍张没人的照片根本不可能😅 检票倒是挺快的",
-      "likes": 6,
-      "sub_comment_count": 0,
-      "extra_content": {
-        "score": 4.0,
-        "tourist_type": "朋友结伴",
-        "useful_count": 6
-      },
-      "publish_time": "2026-08-10 17:26:41",
-      "crawl_time": null,
-      "source_box": "",
-      "mark_word_tags": null,
-      "comment_uk": "370b5187f47ba27e1fa27cded14e5a21"
+      ]
     },
-    "raw_hidden": [
-      "id",
-      "commenter_id",
-      "commenter_name",
-      "crawl_time",
-      "source_box"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [
       {
@@ -1315,7 +1183,7 @@
           "no": 1,
           "stage": "观察",
           "title": "看图与文字",
-          "content": "1 张配图：晴天正面拍的圆形三重檐蓝瓦殿宇（p1、p3），殿前和台阶挤满游客（p2）。文字先夸祈年殿震撼好看，再抱怨人太多，最后说检票快；评分 4 分只作参考。",
+          "content": "1 张配图：晴天正面拍的圆形三重檐蓝瓦殿宇（p1、p3），殿前和台阶挤满游客（p2）。文字先夸祈年殿震撼好看，再抱怨人太多，最后说检票快。",
           "evidence": [
             {
               "type": "perception",
@@ -1331,13 +1199,8 @@
             },
             {
               "type": "raw",
-              "ref": "extra_content.score",
-              "quote": "4.0"
-            },
-            {
-              "type": "rule",
-              "ref": "T4-情感判定(4)",
-              "quote": "评分不作为依据，必须独立判断文本情感"
+              "ref": "content",
+              "quote": "祈年殿真的太震撼了"
             }
           ]
         },
@@ -1578,7 +1441,7 @@
         "图文互证",
         "一评多维"
       ],
-      "notes": "按评论表结构构造的图文评论，配图为真实游客点评图；scenic_id 为样例占位。commenter_id / commenter_name 已脱敏；extra_content 里的头像、详情链接按隐私规则不进 raw。"
+      "notes": "按评论表结构构造的图文评论，配图为真实游客点评图；scenic_id 为样例占位。raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
     }
   },
   {
@@ -1590,7 +1453,6 @@
       "text"
     ],
     "raw": {
-      "id": 2,
       "scenic_id": "PFTSCA01009835",
       "scenic_name": "天山天池",
       "channel": "ctrip",
@@ -1598,40 +1460,10 @@
       "comment_level": "level_1",
       "comment_parent_id": "",
       "comment_id": "805192382",
-      "root_comment_id": "805192382",
-      "commenter_id": "（已脱敏）",
-      "commenter_name": "（已脱敏）",
-      "image_list": null,
-      "video_list": null,
-      "location": "上海",
       "content": "去的那天天气晴朗，天池很美，博格达雪山顶清晰可见。索道上山后还有很多台阶路要走，体力有限，只走到了第二观景台就回头了。",
-      "likes": 0,
-      "sub_comment_count": 0,
-      "extra_content": {
-        "score": 5.0,
-        "landscape_score": 5.0,
-        "fun_score": 5.0,
-        "price_quality_score": 5.0,
-        "tourist_type": "家庭亲子",
-        "useful_count": 0,
-        "collect_count": 0,
-        "from_type": "来自订单",
-        "user_member": "钻石贵宾",
-        "poi_id": "76471"
-      },
-      "publish_time": "2026-08-27 01:46:56",
-      "crawl_time": "2026-08-27 09:27:44",
-      "source_box": "",
-      "mark_word_tags": null,
-      "comment_uk": "1e5d9b327344401d4b0d6f847f535f97"
+      "image_list": []
     },
-    "raw_hidden": [
-      "id",
-      "commenter_id",
-      "commenter_name",
-      "crawl_time",
-      "source_box"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -1640,28 +1472,18 @@
         {
           "no": 1,
           "stage": "观察",
-          "title": "读评论原文和元数据",
-          "content": "一级评论，没有配图和视频。先说天气晴朗、天池很美、雪山顶看得清，再说索道上山后台阶路多、体力不够只走到第二观景台。5 分只作参考；出游类型「家庭亲子」是渠道字段，正文没提，不算实体。",
+          "title": "读评论原文",
+          "content": "一级评论，没有配图。先说天气晴朗、天池很美、雪山顶看得清，再说索道上山后台阶路多、体力不够只走到第二观景台。",
           "evidence": [
+            {
+              "type": "raw",
+              "ref": "comment_level",
+              "quote": "level_1"
+            },
             {
               "type": "raw",
               "ref": "content",
               "quote": "天池很美，博格达雪山顶清晰可见"
-            },
-            {
-              "type": "raw",
-              "ref": "extra_content.score",
-              "quote": "5.0"
-            },
-            {
-              "type": "raw",
-              "ref": "extra_content.tourist_type",
-              "quote": "家庭亲子"
-            },
-            {
-              "type": "rule",
-              "ref": "T4-情感判定(4)",
-              "quote": "评分不作为依据，必须独立判断文本情感"
             }
           ]
         },
@@ -1738,7 +1560,7 @@
           ]
         }
       ],
-      "summary": "无配图的一级评论。夸天池很美、博格达雪山顶清晰可见，两条都归游玩体验/景色观赏/自然风光，记正面；索道上山后台阶路多、体力不够只走到第二观景台，归交通接驳/内部交通/内部步行，记负面。索道只交代上山方式、不出评价点；5分评分只作参考，整体正面。"
+      "summary": "无配图的一级评论。夸天池很美、博格达雪山顶清晰可见，两条都归游玩体验/景色观赏/自然风光，记正面；索道上山后台阶路多、体力不够只走到第二观景台，归交通接驳/内部交通/内部步行，记负面。索道只交代上山方式、不出评价点；夸景色是主体，台阶路是体力上的遗憾，整体正面。"
     },
     "output": {
       "discard": "正常标注",
@@ -1881,7 +1703,7 @@
         "一评多维",
         "实体只出现不评价"
       ],
-      "notes": "客户表 id 2 的原行（commenter_id / commenter_name 已脱敏；extra_content 里的头像、详情链接按隐私规则不进 raw。）。表里旧标签只有自然风光一个维度、关键词「天池很美、清晰可见」；本样例按维度表补了内部步行负面，关键词取完整短语。"
+      "notes": "客户表 id 2 的原行（raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。）。表里旧标签只有自然风光一个维度、关键词「天池很美、清晰可见」；本样例按维度表补了内部步行负面，关键词取完整短语。"
     }
   },
   {
@@ -1893,7 +1715,6 @@
       "text"
     ],
     "raw": {
-      "id": 7,
       "scenic_id": "PFTSCA01009835",
       "scenic_name": "天山天池",
       "channel": "ctrip",
@@ -1901,40 +1722,10 @@
       "comment_level": "level_1",
       "comment_parent_id": "",
       "comment_id": "804326447",
-      "root_comment_id": "804326447",
-      "commenter_id": "（已脱敏）",
-      "commenter_name": "（已脱敏）",
-      "image_list": null,
-      "video_list": null,
-      "location": "陕西",
       "content": "一般，感觉不值155",
-      "likes": 0,
-      "sub_comment_count": 0,
-      "extra_content": {
-        "score": 4.0,
-        "landscape_score": 4.0,
-        "fun_score": 4.0,
-        "price_quality_score": 4.0,
-        "tourist_type": "情侣夫妻",
-        "useful_count": 0,
-        "collect_count": 0,
-        "from_type": "来自订单",
-        "user_member": "铂金贵宾",
-        "poi_id": "76471"
-      },
-      "publish_time": "2026-08-26 16:55:25",
-      "crawl_time": "2026-08-27 09:27:44",
-      "source_box": "",
-      "mark_word_tags": null,
-      "comment_uk": "b1f723a11b51461980896647a31ddc84"
+      "image_list": []
     },
-    "raw_hidden": [
-      "id",
-      "commenter_id",
-      "commenter_name",
-      "crawl_time",
-      "source_box"
-    ],
+    "raw_hidden": [],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -1943,23 +1734,18 @@
         {
           "no": 1,
           "stage": "观察",
-          "title": "读评论原文和元数据",
-          "content": "一级评论 9 个字，没有配图。评分 4 分、性价比分 4 分，但正文说「一般」「不值155」，情感以文字为准。",
+          "title": "读评论原文",
+          "content": "一级评论 9 个字，没有配图。正文说「一般」「不值155」，对价格不满意。",
           "evidence": [
+            {
+              "type": "raw",
+              "ref": "comment_level",
+              "quote": "level_1"
+            },
             {
               "type": "raw",
               "ref": "content",
               "quote": "一般，感觉不值155"
-            },
-            {
-              "type": "raw",
-              "ref": "extra_content.price_quality_score",
-              "quote": "4.0"
-            },
-            {
-              "type": "rule",
-              "ref": "T4-情感判定(4)",
-              "quote": "评分不作为依据，必须独立判断文本情感"
             }
           ]
         },
@@ -2026,7 +1812,7 @@
           ]
         }
       ],
-      "summary": "只有9个字的短评，无配图。评分4分只作参考，正文说一般、不值155，对象是门票价格，归游玩体验/性价比/门票价格，记负面；一般是整体感受，并进整体情感不另出条目。有对象有评价，不算纯情绪，正常标注，整体负面。"
+      "summary": "只有9个字的短评，无配图。正文说一般、不值155，对象是门票价格，归游玩体验/性价比/门票价格，记负面；一般是整体感受，并进整体情感不另出条目。有对象有评价，不算纯情绪，正常标注，整体负面。"
     },
     "output": {
       "discard": "正常标注",
@@ -2116,10 +1902,9 @@
       "origin": "真实",
       "difficulty": "中",
       "tags": [
-        "短评",
-        "评分与情感不一致"
+        "短评"
       ],
-      "notes": "客户表 id 7 的原行（commenter_id / commenter_name 已脱敏；extra_content 里的头像、详情链接按隐私规则不进 raw。）。表里旧标签与本样例一致。"
+      "notes": "客户表 id 7 的原行（raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。）。表里旧标签与本样例一致。"
     }
   }
 ]

@@ -85,9 +85,9 @@ def media_of(task, raw):
 def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="真实"):
     exs = example(task)
     ex = exs[0]
-    if task == "SEN":  # 评论表导出的一行也能直接用：JSON 文本列解析、算 comment_uk、去掉头像 / 详情链接和 AI 结果列
+    if task == "SEN":  # 评论表导出的一行也能直接用：只留核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），image_list 解析成数组
         raw = standard.sen_raw(raw, raw.get("thread"))
-    rid = raw.get(standard.RAW_ID[task])
+    rid = standard.record_id_of(task, raw) if raw.get(standard.RAW_ID[task]) is None and task == "SEN" else raw.get(standard.RAW_ID[task])
     if rid is None:
         raise SystemExit(f"raw 里没有主键 {standard.RAW_ID[task]}：确认数据集选对了（{task} {standard.TASK_NAME[task]}）")
     if sample_id:
