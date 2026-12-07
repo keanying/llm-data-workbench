@@ -12,11 +12,11 @@ server:
   open_browser: true       # run.py 启动后自动打开工作台
 
 mysql:
-  host: 192.168.110.113
+  host: 192.168.110.250
   port: 3306
-  user: opinionhub
-  password: "8drfEYnxAdcW5aP3"             # 建议放 config.local.yaml 或环境变量 MYSQL_PASSWORD
-  database: opinionhub
+  user: llmdataworkbench
+  password: "AGtX7Af8ASCHGS4b"             # 建议放 config.local.yaml 或环境变量 MYSQL_PASSWORD
+  database: llmdataworkbench
   charset: utf8mb4
 
 llm:                       # 大模型：火山方舟 Responses API（OpenAI Responses 兼容格式）
