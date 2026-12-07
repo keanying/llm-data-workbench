@@ -239,10 +239,50 @@
     </div>`);
   }
 
-  function LogBox({ lines, style }) {
+  // ------------------------------------------------------------ 日志：终端风格，实时滚动
+  const LOG_ERR = /失败|错误|出错|异常|报错|Error|Exception|Traceback|超时|没返回|断开|连不上|拒绝|不对|没有.*Key/;
+  const LOG_WARN = /需复核|暂停|限流|冷却|跳过|重试|停止|中断|警告|注意|不合格|不一致|没时间/;
+  const LOG_OK = /完成|成功|通过|已保存|已写入|已就绪|全部完成|接着跑/;
+  const LOG_DBG = /MySQL|^(候选|读取|查询|配置|参数|SQL|请求|响应)|：模型 /;
+  const logLevel = (m) => (/^[-—=]{2,}|^[①②③④⑤]/.test(m) ? 'sec' : LOG_ERR.test(m) ? 'err' : LOG_WARN.test(m) ? 'warn' : LOG_OK.test(m) ? 'ok' : LOG_DBG.test(m) ? 'dbg' : '');
+  const LOG_TAG = { err: 'ERROR', warn: 'WARN', dbg: 'DEBUG' };
+  /** 一行消息：数字、引号里的名字、路径 / 表名 高亮 */
+  function logMsg(m) {
+    const out = [];
+    const re = /(「[^」]{1,40}」|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|#\d+|(?<![\w.\-/])\d[\d,]*(?:\.\d+)?%?(?![\w\-/]))/g;
+    let i = 0, x, k = 0;
+    while ((x = re.exec(m))) {
+      if (x.index > i) out.push(m.slice(i, x.index));
+      const t = x[0];
+      out.push(html`<span key=${k++} className=${t[0] === '「' ? 'q' : /^[a-z]/.test(t) ? 'id' : 'n'}>${t}</span>`);
+      i = x.index + t.length;
+    }
+    if (i < m.length) out.push(m.slice(i));
+    return out;
+  }
+  /** lines：字符串数组（行首可带 HH:MM:SS 时间）；live：在跑（显示闪烁光标、标题栏绿点）。贴底时自动跟随，往上翻就不打扰，右下角可回到底部。 */
+  function LogBox({ lines, style, live, title = '日志' }) {
     const ref = useRef(null);
-    useEffect(() => { const el = ref.current; if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight; });
-    return html`<pre className="log" ref=${ref} style=${style}>${(lines || []).join('\n') || '暂无日志'}</pre>`;
+    const [stick, setStick] = useState(true);
+    const list = lines || [];
+    useEffect(() => { const el = ref.current; if (el && stick) el.scrollTop = el.scrollHeight; }, [list.length, list[list.length - 1], stick]);
+    const onScroll = () => { const el = ref.current; if (el) setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 40); };
+    const copy = () => { try { navigator.clipboard.writeText(list.join('\n')); Toast.success('已复制'); } catch (e) { Toast.error('复制失败'); } };
+    return html`<div className="term" style=${style}>
+      <div className="term-bar"><i></i><i></i><i></i><span className="tt">${title}</span>
+        ${live ? html`<span className="live"><b></b>实时</span>` : ''}<span className="grow"></span>
+        <span className="cnt">${fmt(list.length)} 行</span>
+        <a onClick=${copy} title="复制全部日志"><${Ic.IconCopy} size="small" /></a></div>
+      <div className="term-body" ref=${ref} onScroll=${onScroll}>
+        ${list.length ? list.map((l, i) => {
+          const m = /^(\d\d:\d\d:\d\d)\s?(.*)$/s.exec(l);
+          const msg = m ? m[2] : l, lv = logLevel(msg), tag = LOG_TAG[lv] || 'INFO';
+          return html`<div key=${i} className=${'tl ' + lv} title=${l}>${m ? html`<span className="ts">${m[1]}</span>` : ''}<span className=${'lv ' + tag.toLowerCase()}>${tag}</span><span className="msg">${logMsg(msg.replace(/\s*\n\s*/g, ' '))}</span></div>`;
+        }) : html`<div className="tl empty">暂无日志</div>`}
+        ${live && html`<div className="tl"><span className="cursor"></span></div>`}
+      </div>
+      ${!stick && list.length > 0 && html`<a className="term-down" onClick=${() => setStick(true)}><${Ic.IconArrowDown} size="small" /> 回到底部</a>`}
+    </div>`;
   }
 
   // ------------------------------------------------------------ 总览
@@ -457,7 +497,7 @@
             ${follow && follow.paused && follow.message && html`<${Banner} type="warning" description=${follow.message} closeIcon=${null} style=${{ marginBottom: 8 }} />`}
             <${CrawlNow} active=${follow && follow.active} refresh=${refreshFollow} />
           </div>
-          <div style=${{ flex: 1, minHeight: 90, padding: '0 18px 16px', display: 'flex' }}><${LogBox} lines=${follow && follow.log} style=${{ flex: 1 }} /></div>
+          <div style=${{ flex: 1, minHeight: 90, padding: '0 18px 16px', display: 'flex' }}><${LogBox} lines=${follow && follow.log} live=${!!(follow && follow.current)} title="边核对边采集" style=${{ flex: 1 }} /></div>
         <//>
       </div>
       <${Card} title="POI 采集记录" sub=${list.total != null ? `${fmt(list.total)} 个` : ''} className="fill" bodyClass="flush"
@@ -717,8 +757,8 @@
     const poiOpts = (facets.pois || []).map((x) => ({ value: String(x.id), label: `${x.name} · ${fmt(x.n)}` }));
     const filtered = f.city || f.scenic_id || f.poi_id || f.score_min || f.q || f.sort !== 'collect';
     return html`<div className="page">
-      <${Card} title="点评图片" sub=${list.total != null ? `共 ${fmt(list.total)} 张` : ''} className="fill" bodyClass="flush"
-        extra=${html`<span className="toolbar">
+      <${HeadExtra}><span className="toolbar" style=${{ flex: 1, justifyContent: 'flex-end' }}>
+          ${list.total != null && html`<span className="sub" style=${{ marginRight: 'auto' }}>共 ${fmt(list.total)} 张</span>`}
           ${selMode ? html`<span className="sel-bar">
               <b>已选 ${fmt(sel.size)} 张</b>
               <${Button} size="small" theme="borderless" onClick=${() => setSel(new Set(list.items.map((x) => x.record_id)))}>全选已加载（${fmt(list.items.length)}）<//>
@@ -737,7 +777,8 @@
           <${Select} value=${f.sort} onChange=${(v) => set({ sort: v })} optionList=${SORT_OPTS} style=${{ width: 140 }}
             prefix=${html`<${Ic.IconSort} style=${{ marginLeft: 8, color: 'var(--ink-3)' }} />`} />
           ${filtered && html`<${Button} theme="borderless" type="tertiary" onClick=${() => { setF({ city: '', scenic_id: '', poi_id: '', score_min: '', sort: 'collect', q: '' }); go('gallery'); }}>重置<//>`}
-        </span>`}>
+        </span><//>
+      <${Card} className="fill" bodyClass="flush">
         <div className="gallery" ref=${box}>
           ${list.items.length ? html`<div className="grid">${list.items.map((x, i) => html`<${Thumb} key=${x.record_id} x=${x} onOpen=${() => setVi(i)}
               selecting=${selMode} selected=${sel.has(x.record_id)} onToggle=${(e) => toggle(i, e)} />`)}</div>`
@@ -922,12 +963,10 @@
           scroll=${{ y: h - 41 }} loading=${!jobs} empty=${html`<${Empty} description="还没有任务：右上角「批量自动审核」，或到「图片采集」页批量采集" />`}
           onRow=${(r) => ({ onClick: () => setSel(r.id), style: { cursor: 'pointer', background: r.id === selId ? 'var(--semi-color-primary-light-default)' : undefined } })} />`}</div>
       <//>
-      <${Card} title=${detail ? `日志 · #${detail.id} ${detail.type_name}` : '日志'} extra=${detail && jobTag(detail.status)} bodyClass="flush">
-        <div style=${{ flex: 1, minHeight: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          ${detail && detail.type === 'images' && detail.status === 'running' && html`<${CrawlNowForJob} jobId=${detail.id} />`}
-          <${LogBox} lines=${detail && detail.log} style=${{ flex: 1, minHeight: 0 }} />
-        </div>
-      <//>
+      <div style=${{ minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        ${detail && detail.type === 'images' && detail.status === 'running' && html`<div className="card" style=${{ flex: 'none', padding: 12 }}><${CrawlNowForJob} jobId=${detail.id} /></div>`}
+        <${LogBox} lines=${detail && detail.log} live=${!!detail && ['running', 'queued'].includes(detail.status)} title=${detail ? `#${detail.id} ${detail.type_name} 日志` : '日志（点左边一行看）'} style=${{ flex: 1, minHeight: 0 }} />
+      </div>
     </div>`;
   }
 
@@ -944,7 +983,7 @@
     const ltItems = (lt && lt.items) || [];
     const dmItems = (dmj && dmj.items) || [];
     return html`<div className="page">
-      <div className="td-bar" style=${{ flex: 'none' }}>
+      <${HeadExtra}>
         <${RadioGroup} type="button" value=${tab} onChange=${(e) => go('jobs', e.target.value === 'crawl' ? {} : { tab: e.target.value })}>
           <${Radio} value="crawl">采集 / 审核${count((jobs || []).length, live(jobs))}<//>
           <${Radio} value="label">AI 标注${count(lt ? lt.total : 0, live(ltItems))}<//>
@@ -955,7 +994,7 @@
           <${Button} icon=${html`<${Ic.IconCamera} />`} onClick=${() => go('images')}>批量采集图片…<//>`}
         ${tab === 'label' && html`<${Button} icon=${html`<${Ic.IconPlus} />`} onClick=${() => go('label')}>到「AI 标注」新建<//>`}
         ${tab === 'dm' && html`<${Button} icon=${html`<${Ic.IconServer} />`} onClick=${() => go('dmap')}>到「数据地图」迁移 / 补表<//>`}
-      </div>
+      <//>
       ${tab === 'crawl' ? html`<${CrawlJobs} jobs=${jobs} refresh=${refresh} sel=${sel} setSel=${setSel} />`
         : tab === 'label' ? html`<${LtTaskList} ds="" onOpen=${(id, r) => go('label', { ds: r.dataset, task: id })} />`
           : html`<${MigrationsCard} empty="还没有迁移 / 补表任务：到「数据地图」勾选表点「迁移选中」，或点「补齐缺的表」" />`}
@@ -1437,7 +1476,7 @@
     const box = useRef(null); const h = useHeight(box);
     const idx = d.stages.findIndex(([k]) => k === t.stage);
     const stepCls = (i) => (t.status === 'done' ? 'done' : i < idx ? 'done' : i === idx ? (t.status === 'running' ? 'on' : 'stop') : '');
-    const chip = (k, v, cls) => html`<span key=${k} className=${cls || ''}><em>${k}</em><b>${typeof v === 'number' ? fmt(v) : v}</b></span>`;
+    const chip = (k, v, cls) => html`<div key=${k} className=${'lt-tile ' + (cls && v ? cls : '')}><em>${k}</em><b>${typeof v === 'number' ? fmt(v) : v}</b></div>`;
     const chips = sen ? [chip('要标', s.total ?? '—'), chip('通过', s.ok || 0), chip('需复核', s.review || 0, 'warn'), chip('失败', s.failed || 0, 'bad'),
       chip('正面', s['s_正面'] || 0), chip('中性', s['s_中性'] || 0), chip('负面', s['s_负面'] || 0), chip('剔除', s['s_剔除'] || 0), chip('写回评论表', s.written || 0)]
       : img ? [chip('选中', s.match || 0), chip('与来源一致', s.consistent || 0), chip('不一致', s.inconsistent || 0, 'warn'), chip('无法判断', s.unsure || 0),
@@ -1477,39 +1516,49 @@
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ];
     const toResults = () => go('label', { ds: t.dataset, view: 'results', ...(img || sen ? {} : { run_id: s.run_id || '' }) });
+    const running = t.status === 'running';
+    const last = (t.log || []).length ? t.log[t.log.length - 1].replace(/^\d\d:\d\d:\d\d /, '') : '';
+    const [showP, setShowP] = useState(false);
     return html`<div className="page">
-      <div className="row2 even" style=${{ flex: 'none' }}>
-        <${Card} title=${html`<span><a onClick=${onBack}>标注任务</a> / #${t.id} ${t.name}</span>`} extra=${ltTag(t.status)} bodyClass="scroll">
-          <div className="lt-steps">${d.stages.map(([k, n], i) => html`<div key=${k} className=${'lt-step ' + stepCls(i)}><b>${i + 1}</b>${n}</div>`)}</div>
-          <div style=${{ margin: '10px 0 4px' }}><${LtProgress} t=${t} h=${10} /></div>
-          <div className="cs-stats">${chips}</div>
-          ${t.action !== 'fill' && !sen && html`<${WatermarkLine} ds=${img ? 'img_label' : t.dataset === 'cs' ? (p.mode === 'expand' ? 'cs_expand' : 'cs_rewrite') : t.dataset === 'ge' ? 'guide_eval' : 'guide_narr'} tick=${t.status} />`}
-          ${t.error && html`<${Banner} type="danger" closeIcon=${null} description=${t.error} style=${{ marginTop: 8 }} />`}
-          <div className="toolbar" style=${{ marginTop: 10 }}>
-            <${LtOps} t=${t} size="default" onChanged=${(r) => { if (r && r.deleted != null) onBack(); else refresh(); }} />
-            <span className="grow"></span>
-            <${Button} icon=${html`<${Ic.IconArticle} />`} onClick=${toResults}>${img ? '看标注结果' : '看本任务的标注结果'}<//>
+      <div className="card lt-hero" style=${{ flex: 'none' }}>
+        <div className="lt-top">
+          <a className="lt-back" onClick=${onBack}><${Ic.IconArrowLeft} /> 标注任务</a>
+          <h3><span className="muted num">#${t.id}</span> ${t.name}</h3>${ltTag(t.status)}
+          <span className="muted sm ell">${LT_NAME[t.dataset]} · ${LT_ACT[t.action]}</span>
+          <span className="grow"></span>
+          <${Button} icon=${html`<${Ic.IconArticle} />`} onClick=${toResults}>${img || sen ? '看标注结果' : '看本任务的标注结果'}<//>
+          <${LtOps} t=${t} size="default" onChanged=${(r) => { if (r && r.deleted != null) onBack(); else refresh(); }} />
+        </div>
+        <div className="lt-prog">
+          <div className="lt-steps">${d.stages.map(([k, n], i) => html`<div key=${k} className=${'lt-step ' + stepCls(i)}><b>${stepCls(i) === 'done' ? '✓' : i + 1}</b>${n}</div>`)}</div>
+          <div className="lt-bar">
+            ${t.total ? html`<${Progress} percent=${pct(t.done, t.total)} showInfo=${false} stroke=${t.status === 'done' ? '#2e9e57' : '#6c4dff'} style=${{ height: 10, margin: 0 }} />
+              <span className="num"><b>${fmt(t.done)}</b> / ${fmt(t.total)} · ${pct(t.done, t.total)}%</span>`
+              : html`<span className="muted sm">${running ? html`<${Spin} size="small" /> 准备中…` : t.status === 'queued' ? '排队中，等前面的任务跑完' : t.status === 'created' ? '还没开始' : ''}</span>`}
           </div>
-        <//>
-        <${Card} title="参数" bodyClass="scroll">
-          <div className="kv sm">
-            <span>数据集</span><div>${LT_NAME[t.dataset]} · ${LT_ACT[t.action]}</div>
-            ${params.map(([k, v]) => html`<span key=${'k' + k}>${LT_PARAM[k]}</span><div key=${'v' + k} className="ell" title=${ltVal(k, v)}>${ltVal(k, v)}</div>`)}
-            ${s.plan && html`<span>自动配置</span><div>每版 ${fmt(s.plan.units)} 个生成单元，开始前已生成 ${fmt(s.plan.done_before)}；${(s.plan.passes || []).map((x, i) =>
-              `第 ${i + 1} 轮 ${p.mode === 'rewrite' && t.dataset === 'cs' ? `取 ${fmt(x.limit)} 通 × ${x.variants} 版` : `最多 ${x.variants} 版、${fmt(x.limit)} 条`}`).join('；') || '—'}</div>`}
-            <span>创建</span><div>${t.created_at || '—'}${t.created_by ? ' · ' + t.created_by : ''}</div>
-            <span>开始 / 结束</span><div>${t.started_at || '—'} → ${t.finished_at || '—'}</div>
-          </div>
-        <//>
+          ${running && last && html`<div className="lt-last muted sm ell" title=${last}>最新：${last}</div>`}
+        </div>
+        <div className="lt-tiles">${chips}</div>
+        ${t.action !== 'fill' && !sen && html`<${WatermarkLine} ds=${img ? 'img_label' : t.dataset === 'cs' ? (p.mode === 'expand' ? 'cs_expand' : 'cs_rewrite') : t.dataset === 'ge' ? 'guide_eval' : 'guide_narr'} tick=${t.status} />`}
+        ${t.error && html`<${Banner} type="danger" closeIcon=${null} description=${t.error} style=${{ marginTop: 10 }} />`}
+        <div className="lt-params">
+          <a className="sm" onClick=${() => setShowP((x) => !x)}><${showP ? Ic.IconChevronDown : Ic.IconChevronRight} size="small" /> 参数</a>
+          ${!showP && html`<span className="muted sm ell">${params.slice(0, 6).map(([k, v]) => `${LT_PARAM[k]} ${ltVal(k, v)}`).join(' · ')}</span>`}
+          <span className="grow"></span>
+          <span className="muted sm num nw">创建 ${(t.created_at || '—').slice(5, 16)}${t.created_by ? ' · ' + t.created_by : ''} · 开始 ${(t.started_at || '—').slice(5, 16)}${t.finished_at ? ' → 结束 ' + t.finished_at.slice(5, 16) : ''}</span>
+        </div>
+        ${showP && html`<div className="lt-pgrid">
+          ${params.map(([k, v]) => html`<div key=${k}><span>${LT_PARAM[k]}</span><b className="ell" title=${ltVal(k, v)}>${ltVal(k, v)}</b></div>`)}
+          ${s.plan && html`<div className="wide"><span>自动配置</span><b>每版 ${fmt(s.plan.units)} 个生成单元，开始前已生成 ${fmt(s.plan.done_before)}；${(s.plan.passes || []).map((x, i) =>
+            `第 ${i + 1} 轮 ${p.mode === 'rewrite' && t.dataset === 'cs' ? `取 ${fmt(x.limit)} 通 × ${x.variants} 版` : `最多 ${x.variants} 版、${fmt(x.limit)} 条`}`).join('；') || '—'}</b></div>`}
+        </div>`}
       </div>
-      <div className="row2 fill">
+      <div className="row2 lt-row fill">
         <${Card} title="处理记录" sub=${`最近 ${fmt(d.total_items)} 条`} note=${(d.items_note ? d.items_note + '；' : '') + '点一行看提示词和模型返回'} bodyClass="flush">
           <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${d.items || []} rowKey="n" pagination=${false}
             scroll=${{ y: h - 41 }} empty=${html`<${Empty} description=${d.items_note || '还没有处理记录'} />`} onRow=${(r) => ({ onClick: () => setCur(r.n), style: { cursor: 'pointer' } })} />`}</div>
         <//>
-        <${Card} title="日志" className="fill" bodyClass="flush">
-          <div style=${{ flex: 1, minHeight: 0, padding: '0 16px 14px', display: 'flex' }}><${LogBox} lines=${t.log} style=${{ flex: 1 }} /></div>
-        <//>
+        <${LogBox} lines=${t.log} live=${t.status === 'running'} title=${`任务 #${t.id} 日志`} style=${{ minHeight: 0 }} />
       </div>
       ${sen ? html`<${SenItemSheet} url=${`/api/lt/tasks/${t.id}/item`} n=${cur} onClose=${() => setCur(0)} />`
         : img ? html`<${LbRunSheet} url=${`/api/lt/tasks/${t.id}/item`} n=${cur} onClose=${() => setCur(0)} />`
@@ -1825,7 +1874,7 @@
       { title: '时间', dataIndex: 'updated_at', width: 100, render: tdTime },
     ];
     const s = sum || {};
-    return html`<${Card} title=${`${LT_NAME[ds]} · 标注结果`} className="fill" bodyClass="flush"
+    return html`<${Card} title="标注结果" className="fill" bodyClass="flush"
         sub=${s.error ? s.error : ds === 'sen' && s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 评论表：${Object.entries(s.flags || {}).map(([k, v]) => `${k} ${fmt(v)}`).join('，')}`
           : s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 生成样本 ${fmt(s.samples)} 条（需复核 ${fmt(s.samples_review)}）${s.no_cot ? ` · 没有思维链 ${fmt(s.no_cot)} 条，可建「补写」任务` : ''}` : ''}
         extra=${html`<span className="toolbar">
@@ -1885,7 +1934,7 @@
       { title: '标注时间', dataIndex: 'labeled_at', width: 100, render: tdTime },
     ];
     const s = sum || {};
-    return html`<${Card} title="IMG 景点图像识别 · 标注结果" className="fill" bodyClass="flush"
+    return html`<${Card} title="标注结果" className="fill" bodyClass="flush"
         sub=${list.total != null ? `${filtered ? '符合条件' : '共'} ${fmt(list.total)} 条 · 可出微调样本 ${fmt(s.sft_n)} 条` : ''} note="点一行看图片、候选、图特征、推理链和四张表"
         extra=${html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
@@ -2044,14 +2093,16 @@
   function CorpusPage({ query }) {
     const ds = LT_DS.some(([k]) => k === query.ds) ? query.ds : 'img';
     return html`<div className="page">
-      <div className="td-bar" style=${{ flex: 'none' }}>
+      <${HeadExtra}>
         <${RadioGroup} type="button" value=${ds} onChange=${(e) => go('corpus', { ds: e.target.value })}>
           ${LT_DS.map(([k, n]) => html`<${Radio} key=${k} value=${k}>${n}<//>`)}
         <//>
-      </div>
+      <//>
       <${CorpusView} key=${ds} ds=${ds} query=${query} />
     </div>`;
   }
+
+  const LT_HELP = '按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 直接读客户评论表，看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列（人工复核过的不动）。任务记录、进度、日志存 MySQL，服务重启后还在。「标注结果」看思维链和生成样本（交付格式也从这里导出）。每个数据集用到的原始资料在左侧「原始语料」页。';
 
   function LabelPage({ query, cities }) {
     const ds = LT_DS.some(([k]) => k === query.ds) ? query.ds : 'img';
@@ -2067,27 +2118,24 @@
       : ds === 'sen' ? [['review', '清理 AI 需复核的（flag 6）'], ['all', '清理全部 AI 标注（flag 4、6）']]
       : [['review', '清理需复核的（样本或思维链）'], ['all', '清理全部标注结果']];
     return html`<div className="page">
-      <${Card} title=${LT_NAME[ds]} style=${{ flex: 'none' }}
-        help="按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 直接读客户评论表，看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列（人工复核过的不动）。任务记录、进度、日志存 MySQL，服务重启后还在。「标注结果」看思维链和生成样本（交付格式也从这里导出）。每个数据集用到的原始资料在左侧「原始语料」页。"
-        note=${info ? info.flow : ''}
-        extra=${html`<span className="toolbar">
-          <${RadioGroup} type="button" value=${tid ? '' : view} onChange=${(e) => go('label', { ds, view: e.target.value === 'tasks' ? '' : e.target.value })}>
-            <${Radio} value="tasks">标注任务<//><${Radio} value="results">标注结果<//>
-          <//>
-          <${Dropdown} trigger="click" position="bottomRight" disabled=${!ready} render=${html`<${Dropdown.Menu}>
-              ${clearItems.map(([k, t]) => html`<${Dropdown.Item} key=${k} type=${k === 'all' ? 'danger' : undefined} onClick=${() => setClr(k)}>${t}<//>`)}
-              <${Dropdown.Divider} /><${Dropdown.Item} onClick=${() => setClr('runs')}>清理运行记录<//><//>`}>
-            <${Button} type="danger" theme="light" disabled=${!ready} icon=${html`<${Ic.IconDelete} />`}>清理<//>
-          <//>
-          <${Button} theme="solid" icon=${html`<${Ic.IconPlus} />`} disabled=${!ready} onClick=${() => { refreshMeta(); setCreating(true); }}>新建标注任务<//>
-        </span>`}>
-        <div className="td-bar">
-          <${RadioGroup} type="button" value=${ds} onChange=${(e) => go('label', { ds: e.target.value, view: view === 'tasks' ? '' : view })}>
-            ${LT_DS.map(([k, n]) => html`<${Radio} key=${k} value=${k}>${n}${meta && meta.busy && meta.busy[k] ? html` <span className="run-dot" title="运行中"></span>` : ''}<//>`)}
-          <//>
-          ${meta && !meta.has_key && html`<span className="lb-bad sm">还没有 AI 的 API Key：先到「设置 → AI 判断」填写</span>`}
-        </div>
+      <${HeadExtra}>
+        <${RadioGroup} type="button" value=${ds} onChange=${(e) => go('label', { ds: e.target.value, view: view === 'tasks' ? '' : view })}>
+          ${LT_DS.map(([k, n]) => html`<${Radio} key=${k} value=${k}>${n}${meta && meta.busy && meta.busy[k] ? html` <span className="run-dot" title="运行中"></span>` : ''}<//>`)}
+        <//>
+        ${info && info.flow && html`<${Help} text=${LT_HELP} note=${html`<b>${LT_NAME[ds]}：</b>${info.flow}`} />`}
+        <span className="grow"></span>
+        <${RadioGroup} type="button" value=${tid ? '' : view} onChange=${(e) => go('label', { ds, view: e.target.value === 'tasks' ? '' : e.target.value })}>
+          <${Radio} value="tasks">标注任务<//><${Radio} value="results">标注结果<//>
+        <//>
+        <${Dropdown} trigger="click" position="bottomRight" disabled=${!ready} render=${html`<${Dropdown.Menu}>
+            ${clearItems.map(([k, t]) => html`<${Dropdown.Item} key=${k} type=${k === 'all' ? 'danger' : undefined} onClick=${() => setClr(k)}>${t}<//>`)}
+            <${Dropdown.Divider} /><${Dropdown.Item} onClick=${() => setClr('runs')}>清理运行记录<//><//>`}>
+          <${Button} type="danger" theme="light" disabled=${!ready} icon=${html`<${Ic.IconDelete} />`}>清理<//>
+        <//>
+        <${Button} theme="solid" icon=${html`<${Ic.IconPlus} />`} disabled=${!ready} onClick=${() => { refreshMeta(); setCreating(true); }}>新建标注任务<//>
       <//>
+      ${meta && !meta.has_key && html`<${Banner} type="danger" fullMode=${false} bordered closeIcon=${null} style=${{ flex: 'none' }}
+        description=${html`<span>还没有 AI 的 API Key，任务跑不起来：先到 <a onClick=${() => go('settings')}>设置 → AI 判断</a> 填写</span>`} />`}
       ${!ready ? html`<${Card} title=${LT_NAME[ds]} className="fill"><${Banner} type="info" closeIcon=${null} description=${info.reason} />
 <//>`
         : tid ? html`<${LtTaskDetail} id=${tid} onBack=${() => go('label', { ds })} />`
@@ -2329,7 +2377,6 @@
     const [list, refresh] = usePoll(() => api('/api/dm/migrations'), 3000);
     const [cur, setCur] = useState(null);
     const [job, setJob] = useState(null);
-    const logRef = useRef(null);
     useEffect(() => { if (focus) { setCur(focus.id); refresh(); } }, [focus]);
     useEffect(() => {
       if (!cur) { setJob(null); return undefined; }
@@ -2346,7 +2393,6 @@
       const t = setInterval(tick, 1000); tick();
       return () => { alive = false; clearInterval(t); };
     }, [cur]);
-    useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [job && job.log && job.log.length]);
     const ST = { running: ['blue', '进行中'], done: ['green', '完成'], failed: ['red', '有失败'], stopped: ['grey', '已停止'] };
     const stop = async () => { try { await post(`/api/dm/migrations/${cur}/stop`); Toast.info('正在停止'); } catch (e) { Toast.error(e.message); } };
     const items = (list && list.items) || [];
@@ -2364,7 +2410,7 @@
           <b className="sm">日志</b><span className="grow" style=${{ flex: 1 }}></span>
           ${job.status === 'running' && html`<${Button} size="small" type="danger" onClick=${stop} disabled=${job.stopping}>${job.stopping ? '停止中…' : '停止'}<//>`}
         </div>
-        <pre className="log" ref=${logRef} style=${{ maxHeight: 360 }}>${job.log.map((l) => l.msg).join('\n')}</pre>
+        <${LogBox} lines=${job.log.map((l) => l.msg)} live=${job.status === 'running'} title=${`迁移 / 补表 #${job.id}`} style=${{ height: 360 }} />
       </div>`}
     <//>`;
   }
@@ -2465,7 +2511,7 @@
     const canSel = (i) => i.exists || !i.schema; // 缺的表也能选：迁移时在目标库按项目建表语句建、从 data/ 补数据
     const sm = d && d.summary;
     return html`<div className="page">
-      <div className="dm-bar">
+      <${HeadExtra}>
         <${Select} value=${ds} onChange=${(v) => go('dmap', { ds: v })} style=${{ width: 300 }}
           optionList=${(sources || []).map((s) => ({ value: s.id, label: dsLabel(s) }))} />
         <${Button} icon=${html`<${Ic.IconPlus} />`} onClick=${() => setEdit({})} title="新增数据源" aria-label="新增数据源" />
@@ -2475,7 +2521,7 @@
         ${sm && sm.missing > 0 && html`<${Button} icon=${html`<${Ic.IconPlusCircle} />`} onClick=${() => setEnsure(true)}>补齐缺的表（${sm.missing}）<//>`}
         <${Button} icon=${html`<${Ic.IconEdit} />`} disabled=${!d} onClick=${() => setComments(true)}>同步注释<//>
         <${Button} theme="solid" icon=${html`<${Ic.IconExport} />`} disabled=${!sel.length} onClick=${() => setMigrate(true)}>迁移选中${sel.length ? `（${sel.length}）` : ''}<//>
-      </div>
+      <//>
       <div className="row2 fill" style=${{ gridTemplateColumns: 'minmax(0, 1fr) 380px' }}>
         <${Card} className="fill" bodyClass="scroll flush" title="表清单" sub=${cur ? `${cur.name} · ${cur.database}${d ? ' · ' + d.version : ''}` : ''}
           extra=${html`<${Input} size="small" value=${kw} onChange=${setKw} showClear placeholder="搜表名 / 说明" style=${{ width: 200 }} prefix=${html`<${Ic.IconSearch} style=${{ marginLeft: 6 }} />`} />
@@ -2846,7 +2892,14 @@
   /** 页面顶部：所在分组 › 页面名 + 这页做什么 */
   function PageHead({ route }) {
     const [t, , d] = PAGES[route];
-    return html`<div className="phead"><h2>${t}</h2>${d && html`<${Help} text=${d} />`}</div>`;
+    return html`<div className="phead"><h2>${t}</h2>${d && html`<${Help} text=${d} />`}<div className="phead-x" id="phead-x"></div></div>`;
+  }
+
+  /** 页面级控件（切数据集 / 视图、主按钮）放进页面标题那一行，不再单独占一张卡片 */
+  function HeadExtra({ children }) {
+    const [el, setEl] = useState(null);
+    useEffect(() => { setEl(document.getElementById('phead-x')); }, []);
+    return el ? ReactDOM.createPortal(children, el) : null;
   }
 
   function ReviewerModal({ visible, current, onClose, onSaved }) {
