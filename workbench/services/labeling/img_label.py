@@ -774,6 +774,17 @@ def done_ids(log=print):
     return have | watermark.resume_keys("img_label", log=log)
 
 
+def done_count():
+    """已完成的标注单元数（结果表 ∪ 水印表，和断点续跑用的是同一个口径）。"""
+    from workbench.core import db
+    with db.cursor() as cur:
+        ensure_tables(cur)
+        watermark.ensure(cur)
+        cur.execute(f"""SELECT COUNT(*) n FROM (SELECT label_task_id k FROM {_t(TASK_TABLE)}
+                        UNION SELECT gen_key FROM {watermark.TABLE} WHERE dataset='img_label' AND status IN ('done','skipped')) u""")
+        return int(cur.fetchone()["n"] or 0)
+
+
 def _where(f):
     w, p = [], []
     if f.get("city"):

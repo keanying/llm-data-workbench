@@ -74,9 +74,18 @@ def register(app, svc, store=None):
         tid, ds, action, p = row["id"], row["dataset"], row["action"], row["params"] or {}
         job = Job("label_task", dict(task_id=tid, dataset=ds, action=action, mode=p.get("mode")))
         job.items, job.stats, job.stage, job.synced = collections.deque(maxlen=1000), {}, None, 0
-        if action == "generate" and row["status"] in ("cancelled", "interrupted", "failed"):
-            job.stats = dict(row.get("stats") or {})  # 继续：已生成的算在目标条数里，统计接着累加
+        prev = dict(row.get("stats") or {})
+        resume = prev.pop("resume_from", None)  # 从哪个状态接着跑：interrupted（服务重启）/ cancelled / failed；None = 新任务或完成后再跑
+        done0 = 0  # 断点续跑时上次已处理的条数：进度、统计接着算，「本次最多」只跑剩下的
+        if resume:
+            job.log.extend((row.get("log") or [])[-300:])  # 接着上次的日志写
+            job.stats = prev  # 统计接着累加（生成任务：已生成的算在目标条数里）
             job.stats.pop("repair", None)
+            if action != "generate":
+                done0 = int(row.get("done") or 0)
+                lim = int(p.get("limit") or 0)
+                if lim:
+                    p = dict(p, limit=max(lim - done0, 0))
         live[tid] = job
         log = job.write
 
@@ -94,7 +103,7 @@ def register(app, svc, store=None):
 
         def fn(progress):
             def prog(d, t):
-                progress(d, t)
+                progress(done0 + d, done0 + t)  # 续跑：接着上次的进度
                 persist(tid, job)
 
             def on_item(it):
@@ -110,8 +119,17 @@ def register(app, svc, store=None):
             ctx = lt.Ctx(log=write, should_stop=lambda: job.cancel, progress=prog, on_item=on_item, stage=stage)
             ctx.stats = job.stats
             return lt.execute(ds, action, p, cfg, ctx)
-        await asyncio.to_thread(store.update, tid, status="running", stage=None, done=0, total=0, error=None, started_at=_now(), finished_at=None)
-        write(f"开始：{row.get('name') or ''}（{lt.ACTIONS[action]}）· 模型 {cfg.get('ai_model')}")
+        if resume and action != "generate" and int((row.get("params") or {}).get("limit") or 0) and not p.get("limit"):
+            job.status, job.done, job.total = "done", done0, done0
+            job.write(f"本次最多 {done0} 条已经跑满，没有剩下的")
+            persist(tid, job, final=True)
+            return
+        await asyncio.to_thread(store.update, tid, status="running", stage=None, done=done0, total=done0, error=None, started_at=_now(), finished_at=None)
+        rest = int(p.get("limit") or 0) if done0 else 0
+        how = {"interrupted": "服务重启后自动接着跑", "cancelled": "继续", "failed": "失败后重跑"}.get(resume)
+        write(f"{'—— ' + how + '（断点续跑：已完成的不会重复调用模型）' if how else '开始'}：{row.get('name') or ''}（{lt.ACTIONS[action]}）· 模型 {cfg.get('ai_model')}"
+              + (f" · 之前已生成 {int(job.stats.get('ok') or 0)} 条" if resume and action == "generate" and job.stats.get("ok") else "")
+              + (f" · 之前已处理 {done0} 条" + (f"，这次只跑剩下的 {rest} 条" if rest else "") if done0 else ""))
         await svc.launch(job, fn)
         if job.status == "done":
             job.write("全部完成")
@@ -123,10 +141,10 @@ def register(app, svc, store=None):
 
     async def queue_loop():
         """排队执行：按创建顺序一个一个跑；同一个数据集正被旧接口的任务占着就先跑后面的。"""
-        try:  # 服务刚起来：上次没跑完的记成中断（排队的接着排）
-            n = await asyncio.to_thread(store.interrupt_running)
-            if n:
-                print(f"AI 标注：上次没跑完的 {n} 个任务记成「中断」，可在页面上点「继续」", flush=True)
+        try:  # 服务刚起来：上次被重启打断的放回队列，自动接着跑（排队的照常接着排）
+            ids = await asyncio.to_thread(store.requeue_running)
+            if ids:
+                print(f"AI 标注：上次没跑完的 {len(ids)} 个任务（#{', #'.join(map(str, ids))}）自动接着跑", flush=True)
         except Exception as e:  # noqa: BLE001  数据库暂时连不上不影响服务
             print(f"AI 标注任务表检查失败：{type(e).__name__}: {e}", flush=True)
         while True:
@@ -286,7 +304,10 @@ def register(app, svc, store=None):
         j = live.get(tid)
         if (j and j.status in LIVE) or row["status"] in ("queued", "running"):
             raise HTTPException(409, "这个任务已经在排队或在跑")
-        await asyncio.to_thread(store.update, tid, status="queued", error=None)
+        upd = dict(status="queued", error=None)
+        if row["status"] in ("cancelled", "interrupted", "failed"):  # 继续：记下从哪接着跑（生成任务的已生成条数接着算）
+            upd["stats"] = dict(row.get("stats") or {}, resume_from=row["status"])
+        await asyncio.to_thread(store.update, tid, **upd)
         kick()
         return merge(store.get(tid))
 

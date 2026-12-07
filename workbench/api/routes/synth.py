@@ -63,9 +63,17 @@ def register(app, svc):
     def watermark_summary():
         """断点水印：每个数据集已完成 / 跳过的生成单元数、其中需复核、最近一次任务（停了再开始会从这里接着跑）。"""
         try:
-            return watermark.summary()
+            out = watermark.summary()
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+        try:  # IMG 早先的结果可能没记水印：按结果表 ∪ 水印表算，和断点续跑跳过的数一致
+            from workbench.services.labeling import img_label
+            x = out.get("img_label")
+            if x is not None:
+                x["done"] = max(x["done"], img_label.done_count() - x.get("skipped", 0))
+        except Exception:  # noqa: BLE001
+            pass
+        return out
 
     @app.get("/api/cs/params")
     def cs_params():
