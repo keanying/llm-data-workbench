@@ -214,9 +214,14 @@ def _in_text(q, text):
     return q in text or html.unescape(q) in html.unescape(text)
 
 
+_EMPTY_QUOTES = {"[]", "null", "空", "无", "没有", "（没有）", ""}
+
+
 def _quote_ok(val, quote):
     if quote is None:
         return True
+    if val in (None, [], ""):  # 引用空字段：写 [] / null / 没有 都算（提示词里空字段显示为「[]（没有）」）
+        return re.sub(r"[（(]没有[）)]|\s", "", str(quote)) in _EMPTY_QUOTES or str(quote).strip() in _EMPTY_QUOTES
     if isinstance(val, str):
         return _in_text(quote, val)
     if isinstance(val, (int, float)) and not isinstance(val, bool):
@@ -1080,7 +1085,7 @@ def from_img_record(rec, run_id=None):
 SEN_TABLE_LABEL_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags"]
 SEN_RAW_COLS = ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "root_comment_id",
                 "image_list", "video_list", "location", "content", "likes", "sub_comment_count", *SEN_TABLE_LABEL_COLS, "publish_time"]
-SEN_FETCH_COLS = [*SEN_RAW_COLS, "comment_uk", "id"]  # 标注时从表里取的列：comment_uk 写回 / 去重、id 分页取数用，两个都不进 raw
+SEN_FETCH_COLS = [*SEN_RAW_COLS, "comment_uk", "id", "label_review_flag"]  # 标注时从表里取的列：comment_uk 写回 / 去重、id 分页、flag 判断已有标注是不是 AI 写的，都不进 raw
 SEN_JSON_COLS = ("image_list", "video_list", "dimension_tags", "entity_tags", "keyword_tags")
 SEN_HIDDEN = []  # raw 里没有隐私 / 运维字段，全部给模型看
 SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # 评论表 extra_content 里的头像、详情链接：隐私（语料阅览、迁移时去掉；extra_content 不进 raw）
