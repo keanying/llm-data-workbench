@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import pytest
 
 from workbench.services.labeling import sen_codes, sen_label, standard
 
@@ -82,6 +83,31 @@ def test_empty_content_no_model():
     assert res["status"] == "ok", res["problems"]
     assert res["std"]["output"]["discard"] == "只有评分无文字"
     assert standard.sen_writeback(res["std"]["output"])["sentiment_label"] == sen_codes.INVALID_LABEL
+
+
+@pytest.mark.parametrize("content,discard", [("😀😀👍[微笑]！！", "纯表情/符号"), ("https://t.cn/abc123 戳", "链接/联系方式"),
+                                             ("需要门票的加我微信 abc12345 优惠", "广告/竞品引流"), ("门票折扣票找我 13812345678", "广告/竞品引流")])
+def test_obvious_junk_discarded_without_model(content, discard):
+    """纯表情、只有链接、留联系方式拉客的：规则直接剔除，不调模型；推理、结论齐全，过校验，写回「无效」。"""
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    res = sen_label.label_one(table_row(x, content=content), {"ai_model": "m"}, call=lambda t: 1 / 0)
+    assert res["status"] == "ok", res["problems"]
+    out = res["std"]["output"]
+    assert out == {"discard": discard, "sentiment": None, "entities": [], "feedbacks": []}
+    assert res["std"]["meta"]["model"] == "规则（不调模型）" and len(res["std"]["reasoning"]["steps"]) == 5
+    assert standard.sen_writeback(out)["sentiment_label"] == sen_codes.INVALID_LABEL
+
+
+@pytest.mark.parametrize("content,has_media", [("天池很美，湖水清澈，观光车排队半小时，工作人员态度好，有问题打景区电话13812345678", False),
+                                               ("景色很美，就是排队太久了，大家可以看看攻略 https://a.com/x", False),
+                                               ("[微笑]", True), ("哈哈哈哈", False), ("好", False)])
+def test_prefilter_leaves_real_reviews_to_model(content, has_media):
+    """有正经评价、顺带留了电话 / 链接的，配图可能是表情包的，纯情绪词：规则不判，交给模型按 T4-剔除 判断。"""
+    assert sen_label.prefilter(content, has_media) is None
+
+
+def test_rules_tell_model_new_discards():
+    assert "纯表情/符号" in sen_label.RULES and "链接/联系方式" in sen_label.RULES and "纯表情/符号" in sen_label.MODEL_OUTPUT
 
 
 def test_output_of_sanitizes():
