@@ -125,9 +125,90 @@
     </div>`;
   }
 
-  function Help({ text, note }) {
-    return html`<${Tooltip} content=${html`<div style=${{ maxWidth: 360, lineHeight: 1.7 }}>${note && html`<div style=${{ marginBottom: text ? 6 : 0 }}>${note}</div>`}${text}</div>`}>
+  // ------------------------------------------------------------ 提示与反馈：说明气泡、要点列表、确认框、消息、错误说明（全站统一）
+  /** 说明文字 → 要点：数组原样；长字符串按「。；」切成几条；短的一段 */
+  function helpItems(t) {
+    if (!t) return [];
+    if (Array.isArray(t)) return t.filter(Boolean);
+    if (typeof t !== 'string') return [t];
+    const parts = t.split(/(?<=[。；])\s*/).map((x) => x.replace(/[。；]$/, '')).filter((x) => x.trim());
+    return t.length > 50 && parts.length > 1 ? parts : [t];
+  }
+  /** 标题旁的 ⓘ：浅色卡片，note 是一句话概括，text 是要点（数组或长句自动分条） */
+  function Help({ text, note, title, position = 'bottomLeft' }) {
+    const items = helpItems(text);
+    const body = html`<div className="help-pop">
+      ${title && html`<div className="t">${title}</div>`}
+      ${note && html`<div className="lead">${note}</div>`}
+      ${items.length > 1 ? html`<ul>${items.map((x, i) => html`<li key=${i}>${x}</li>`)}</ul>` : items.length ? html`<div className="one">${items[0]}</div>` : ''}
+    </div>`;
+    return html`<${Popover} content=${body} position=${position} showArrow trigger="hover" mouseEnterDelay=${60} zIndex=${1100}>
       <span className="help"><${Ic.IconInfoCircle} /></span><//>`;
+  }
+
+  /** 要点列表：[[图标, 文字, 'bad' | 'run' | 'ok']]，确认框、弹窗说明都用它 */
+  const PT_IC = { del: 'IconDelete', redo: 'IconRefresh', keep: 'IconShield', run: 'IconPlay', img: 'IconImage', info: 'IconInfoCircle', warn: 'IconAlertTriangle',
+    db: 'IconServer', key: 'IconKey', time: 'IconClock', stop: 'IconStop', ok: 'IconTick', copy: 'IconCopy', file: 'IconFile', link: 'IconLink' };
+  function Points({ items, style }) {
+    const list = (items || []).filter(Boolean);
+    if (!list.length) return null;
+    return html`<ul className="pts" style=${style}>${list.map(([ic, t, cls], i) => {
+      const C = Ic[PT_IC[ic] || ic] || Ic.IconInfoCircle;
+      return html`<li key=${i} className=${cls || ''}><i><${C} /></i><span>${t}</span></li>`;
+    })}</ul>`;
+  }
+
+  /** 确认框：标题一句话 + 几条要点；danger 时按钮红色 */
+  function confirmBox({ title, points, extra, okText = '确定', danger = false, onOk }) {
+    return Modal.confirm({
+      title, width: 460, className: 'pts-modal', okText, cancelText: '取消',
+      icon: danger ? html`<span className="pts-ic bad"><${Ic.IconAlertTriangle} /></span>` : html`<span className="pts-ic"><${Ic.IconHelpCircle} /></span>`,
+      okButtonProps: danger ? { type: 'danger', theme: 'solid' } : { theme: 'solid' },
+      content: html`<div><${Points} items=${points} />${extra || ''}</div>`,
+      onOk,
+    });
+  }
+
+  /** 错误 → 看得懂的说明：{ title 归类, detail 说明, raw 原始信息（技术细节） } */
+  function friendlyErr(e) {
+    const m = String((e && e.message) || e || '').trim();
+    const strip = (x) => x.replace(/^(?:[A-Za-z_][\w.]*(?:Error|Exception|Warning)|HTTPException)\s*:\s*/, '');
+    if (/Failed to fetch|NetworkError|Load failed|ERR_CONNECTION/i.test(m)) return { title: '连不上工作台服务', detail: '服务可能停了或正在重启，稍后刷新页面再试' };
+    if (/Can't connect to MySQL|Lost connection to MySQL|\(2003|\(2013|Connection refused/i.test(m)) return { title: '连不上数据库', detail: '确认数据库在运行，或到「设置 → 数据源」核对地址和端口', raw: m };
+    if (/Access denied for user/i.test(m)) return { title: '数据库拒绝登录', detail: '用户名或密码不对，到「设置 → 数据源」修改', raw: m };
+    if (/Unknown database/i.test(m)) return { title: '库不存在', detail: '目标库还没建，或库名写错了', raw: m };
+    if (/^(502|503|504)\b|Bad Gateway|Service Unavailable/i.test(m)) return { title: '服务暂时不可用', detail: '稍后再试', raw: m };
+    if (/^500 Internal Server Error$/i.test(m)) return { title: '服务内部出错', detail: '到「任务中心」或服务日志里看具体原因', raw: m };
+    if (/^404 Not Found$/i.test(m)) return { title: '找不到', detail: '要找的内容可能已被删除，刷新页面再试', raw: m };
+    if (/timed? ?out|超时/i.test(m)) return { title: '超时了', detail: strip(m), raw: strip(m) !== m ? m : null };
+    const d = strip(m) || '未知错误';
+    return { detail: d, raw: d !== m ? m : null };
+  }
+  const tmsg = (t, d) => (d ? html`<div className="tmsg"><b>${t}</b><div>${d}</div></div>` : t);
+  /** 消息：标题一句话 + 可选说明；出错时归类成看得懂的原因 */
+  const say = {
+    ok: (t, d) => Toast.success({ content: tmsg(t, d), duration: d ? 4 : 2.5 }),
+    info: (t, d) => Toast.info({ content: tmsg(t, d), duration: d ? 4 : 3 }),
+    warn: (t, d) => Toast.warning({ content: tmsg(t, d), duration: 4 }),
+    err: (e, t = '操作失败') => {
+      const f = friendlyErr(e);
+      Toast.error({ content: tmsg(t, f.title ? `${f.title}：${f.detail}` : f.detail), duration: 6 });
+    },
+  };
+
+  /** 区块里的错误 / 提醒：标题 + 看得懂的原因 + 可展开的技术细节 + 可选「重试」 */
+  function Notice({ type = 'danger', title, err, children, onRetry, style }) {
+    const f = err != null ? friendlyErr(err) : null;
+    const desc = f ? (f.title ? html`<b>${f.title}</b>：${f.detail}` : f.detail) : children;
+    return html`<div className=${'notice ' + type} style=${style}>
+      <i>${type === 'danger' ? html`<${Ic.IconAlertCircle} />` : type === 'warning' ? html`<${Ic.IconAlertTriangle} />` : type === 'success' ? html`<${Ic.IconTickCircle} />` : html`<${Ic.IconInfoCircle} />`}</i>
+      <div className="nb">
+        ${title && html`<div className="nt">${title}</div>`}
+        ${desc && html`<div className="nd">${desc}</div>`}
+        ${f && f.raw && html`<details><summary>技术细节</summary><code>${f.raw}</code></details>`}
+      </div>
+      ${onRetry && html`<${Button} size="small" onClick=${onRetry}>重试<//>`}
+    </div>`;
   }
   function Field({ label, children }) {
     return html`<label className="f-l">${label}</label><div className="f-c">${children}</div>`;
@@ -188,12 +269,12 @@
   async function skipPoi(source, refresh) {
     try {
       const r = await post('/api/crawl/skip', { source });
-      if (r.skipped) Toast.success('已跳到下一个 POI'); else Toast.info('当前没有在采集的 POI');
-    } catch (e) { Toast.error(e.message); }
+      if (r.skipped) say.ok('已跳到下一个 POI'); else say.info('现在没有在采的 POI');
+    } catch (e) { say.err(e, '跳过失败'); }
     if (refresh) refresh();
   }
   async function setFollow(body, refresh) {
-    try { await post('/api/follow', body); } catch (e) { Toast.error(e.message); }
+    try { await post('/api/follow', body); } catch (e) { say.err(e, '边核对边采集设置没改成'); }
     if (refresh) refresh();
   }
 
@@ -206,7 +287,7 @@
     return html`<span className="fc">
       <${Switch} size="small" checked=${!!f.enabled} onChange=${(v) => setFollow({ enabled: v }, refresh)} />
       <b className="fc-name">边核对边采集</b>
-      <${Help} text="打开后，核对页里审核通过（含规则自动通过、AI 审核完成）的景区会自动排进队列，服务在后台另一个标签页里打开它保留的携程 POI，翻点评、把图片写进 MySQL。数字是本次启动服务以来的累计，重启后从 0 开始。" />
+      <${Help} note="核对通过一个景区，就自动去采它的图片" text=${['审核通过的景区（含规则自动通过、AI 通过）自动排队', '后台另开一个标签页，翻携程 POI 的点评，把图片写进 MySQL', '数字是本次启动以来的累计，重启后从 0 开始']} />
       <${Tooltip} content=${f.enabled ? `${desc}；点击${action}采集` : desc}>
         <button className=${'fc-btn ' + c} disabled=${!f.enabled} onClick=${toggle}>
           <span className="st"><i></i>${t}</span>
@@ -271,8 +352,8 @@
         const done = document.execCommand('copy'); ta.remove();
         if (!done) throw new Error('copy');
       }
-      Toast.success(ok);
-    } catch (e) { Toast.error('浏览器不让复制'); }
+      say.ok(ok);
+    } catch (e) { say.warn('没能复制', '浏览器不允许网页写剪贴板，手动选中文字复制'); }
   }
 
   const logParse = (l) => {
@@ -430,7 +511,7 @@
       <div className="ov-bottom-right">
         <${Card} title="正在采集" bodyClass="scroll" style=${{ maxHeight: 260 }}>
           <div style=${{ marginBottom: 10 }}><${FollowControls} follow=${follow} refresh=${refreshFollow} /></div>
-          ${follow && follow.paused && follow.message && html`<${Banner} type="warning" description=${follow.message} closeIcon=${null} style=${{ marginBottom: 8 }} />`}
+          ${follow && follow.paused && follow.message && html`<${Notice} type="warning" title="边核对边采集已暂停" style=${{ marginBottom: 8 }}>${follow.message}<//>`}
           <${CrawlNow} active=${follow && follow.active} refresh=${refreshFollow} />
         <//>
         <${Card} title="最近任务" extra=${html`<a onClick=${() => go('jobs')}>任务中心</a>`} bodyClass="scroll">
@@ -486,9 +567,9 @@
     const submit = async () => {
       try {
         const j = await post('/api/jobs', { type: 'images', params: p });
-        Toast.success(`已提交采集任务 #${j.id}`);
+        say.ok(`采集任务 #${j.id} 已提交`, '在「任务中心」看进度和日志');
         refreshFollow();
-      } catch (e) { Toast.error(e.message); }
+      } catch (e) { say.err(e, '采集任务没提交'); }
     };
     // 正在采集时，每 5 秒刷新一次记录表的第一屏
     useEffect(() => {
@@ -513,7 +594,8 @@
     return html`<div className="page">
       <div className="row2 even" style=${{ flex: 'none' }}>
         <${Card} title="批量采集" sub="已审核景区保留的 POI"
-          help="对已审核（approval=1）景区保留的每个 POI：打开携程主页，第一页读页面里的 __NEXT_DATA__，之后点「下一页」读 getCommentCollapseList，把点评图片写进 MySQL。采过的 POI 自动跳过；没有图片的 POI 记为「无图」并立即换下一个。数字填 0 表示不限。">
+          note="已审核景区保留的每个 POI，翻点评把图片写进 MySQL"
+          help=${['逐页翻携程主页的点评，图片连同点评内容一起存', '采过的 POI 自动跳过；没有图片的记为「无图」，马上换下一个', '数字填 0 = 不限']}>
           <div className="form">
             <${Field} label="采集范围">
               <${CitySelect} value=${p.city} onChange=${set('city')} cities=${cities} style=${{ width: 130 }} />
@@ -538,7 +620,7 @@
         <//>
         <${Card} title="正在采集" extra=${html`<${FollowControls} follow=${follow} refresh=${refreshFollow} />`} bodyClass="flush">
           <div style=${{ padding: '4px 18px 10px', flex: 'none' }}>
-            ${follow && follow.paused && follow.message && html`<${Banner} type="warning" description=${follow.message} closeIcon=${null} style=${{ marginBottom: 8 }} />`}
+            ${follow && follow.paused && follow.message && html`<${Notice} type="warning" title="边核对边采集已暂停" style=${{ marginBottom: 8 }}>${follow.message}<//>`}
             <${CrawlNow} active=${follow && follow.active} refresh=${refreshFollow} />
           </div>
           <div style=${{ flex: 1, minHeight: 90, padding: '0 18px 16px', display: 'flex' }}><${LogBox} lines=${follow && follow.log} live=${!!(follow && follow.current)} title="边核对边采集" style=${{ flex: 1 }} /></div>
@@ -713,22 +795,24 @@
     const q = scope === 'city' && city ? `city=${encodeURIComponent(city)}` : '';
     useEffect(() => {
       setBusy(true); setSt(null);
-      api('/api/images/delivery/stats' + (q ? '?' + q : '')).then(setSt).catch((e) => Toast.error(e.message)).finally(() => setBusy(false));
+      api('/api/images/delivery/stats' + (q ? '?' + q : '')).then(setSt).catch((e) => say.err(e, '统计导出条数失败')).finally(() => setBusy(false));
     }, [q]);
     return html`<${Modal} title="导出图片数据（CSV）" visible onCancel=${onClose} footer=${null} width=${560}>
       <div className="form" style=${{ gridTemplateColumns: '84px minmax(0, 1fr)' }}>
         <${Field} label="范围"><${RadioGroup} type="button" value=${scope} onChange=${(e) => setScope(e.target.value)}>
           <${Radio} value="all">全部数据<//><${Radio} value="city" disabled=${!city}>${city ? `只要 ${city}` : '当前城市（未选）'}<//><//><//>
         <${Field} label="量级">${busy || !st ? html`<${Spin} size="small" />` : html`<span><b>${fmt(st.scenics)}</b> 个景区 · <b>${fmt(st.pois)}</b> 个 POI · <b>${fmt(st.images)}</b> 张图片
-          ${st.dropped_unconfirmed ? html`<span className="muted sm">（${fmt(st.dropped_unconfirmed)} 张因景区未审核或 POI 已取消，不导出）</span>` : ''}</span>`}<//>
-        <${Field} label="字段"><span className="muted sm">${'record_id、poi_id、poi_name、scenic_id、scenic_name、image_url、lon、lat、province、city、district、total_count、review_id、image_id、width、height、collect_time、data_source、is_modified'}（手册字段，不含分区字段 travel_date）</span><//>
-        <${Field} label="规则"><span className="muted sm">只含已审核景区当前保留的 POI 的图片（景区 ↔ POI 强对应）；真实数据不截断；按景区、POI 排序；UTF-8 带 BOM，Excel 直接打开</span><//>
+          ${st.dropped_unconfirmed ? html`<div className="muted sm">另有 ${fmt(st.dropped_unconfirmed)} 张不导出：景区还没审核，或 POI 已取消保留</div>` : ''}</span>`}<//>
+        <${Field} label="内容"><${Points} style=${{ gap: 6 }} items=${[
+          ['file', html`手册里的 19 个字段 <${Help} title="导出字段" text=${'record_id、poi_id、poi_name、scenic_id、scenic_name、image_url、lon、lat、province、city、district、total_count、review_id、image_id、width、height、collect_time、data_source、is_modified（不含分区字段 travel_date）'} />`],
+          ['keep', '只含已审核景区当前保留的 POI 的图片'],
+          ['ok', '真实数据不截断，按景区、POI 排序；Excel 直接打开']]} /><//>
       </div>
       <div style=${{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
         <${Button} onClick=${onClose}>取消<//>
         <a className="semi-button semi-button-primary semi-button-solid" style=${{ padding: '0 16px', height: 32, display: 'inline-flex', alignItems: 'center', gap: 6, borderRadius: 6, color: '#fff', textDecoration: 'none',
             pointerEvents: st && st.images ? 'auto' : 'none', opacity: st && st.images ? 1 : 0.5 }}
-          href=${'/api/images/delivery?fmt=csv' + (q ? '&' + q : '')} onClick=${() => { Toast.info('开始下载，数据多时浏览器会持续下载一会儿'); onClose(); }}><${Ic.IconDownload} />下载 CSV<//a>
+          href=${'/api/images/delivery?fmt=csv' + (q ? '&' + q : '')} onClick=${() => { say.info('开始下载', '数据多时浏览器会持续下载一会儿，别关页面'); onClose(); }}><${Ic.IconDownload} />下载 CSV<//a>
       </div>
     <//>`;
   }
@@ -766,18 +850,19 @@
     };
     const doDelete = (ids, after) => {
       if (!ids.length) return;
-      Modal.confirm({
-        title: `删除 ${ids.length} 张图片？`,
-        content: '会同时从图片表和交付表 ods_prd_poi_image_di 删除；删掉的图片会记下来，之后再采集同一景区也不会写回。',
-        okText: '删除', cancelText: '取消', okButtonProps: { type: 'danger', theme: 'solid' },
+      confirmBox({
+        title: `删除 ${fmt(ids.length)} 张图片`, danger: true, okText: '删除',
+        points: [['del', html`从图片库删除，交付表 <code>ods_prd_poi_image_di</code> 同步删除，不可恢复`],
+          ['keep', '记进已删除名单，以后重新采集同一景区也不会写回'],
+          ['info', '已经用这些图做的 AI 标注不受影响；要一起删，去「AI 标注 → 标注结果」']],
         onOk: async () => {
           try {
             const r = await post('/api/images/delete', { record_ids: ids });
             const gone = new Set(ids);
             list.remove((x) => gone.has(x.record_id));
-            Toast.success(`已删除 ${r.deleted} 张（交付表 ${r.ods_deleted} 行）`);
+            say.ok(`已删除 ${fmt(r.deleted)} 张图片`, `交付表同步删了 ${fmt(r.ods_deleted)} 行；之后重采不会写回`);
             if (after) after();
-          } catch (e) { Toast.error(e.message); }
+          } catch (e) { say.err(e, '删除失败'); }
         },
       });
     };
@@ -864,7 +949,7 @@
   function RecordView({ rec }) {
     const src = rec.source || {};
     const flags = src.check_flags || [];
-    const review = src.needs_review && html`<${Banner} type="warning" closeIcon=${null} style=${{ marginBottom: 8 }} description=${'需复核：' + (flags.join('；') || '质检未通过')} />`;
+    const review = src.needs_review && html`<${Notice} type="warning" title="这条需复核" style=${{ marginBottom: 8 }}>${flags.length ? html`<${Points} items=${flags.map((x) => ['warn', x])} style=${{ gap: 4, marginTop: 4 }} />` : '质检未通过'}<//>`;
     const json = (what) => html`<details style=${{ marginTop: 8 }}><summary className="muted">完整 JSON（${what}）</summary><pre className="log" style=${{ maxHeight: 320 }}>${JSON.stringify(rec, null, 2)}</pre></details>`;
     const list = (x, sep = '、') => (x || []).join(sep) || '—';
     if (rec.eval_result) {
@@ -908,7 +993,7 @@
     const expand = src && (src.mode === 'expand' || (src.mode || '').startsWith('guide_'));
     return html`<${SideSheet} visible=${!!n} onCancel=${onClose} closeOnEsc width=${1100}
       title=${d && src ? (expand ? `数据交换 · ${src.scenic_name} · ${src.topic_name} 第 ${d.variant} 版` : `数据交换 · ${src.dialogue_id} 第 ${d.variant} 版`) : '数据交换'}>
-      ${!d ? html`<${Spin} />` : d.error && !src ? html`<${Banner} type="danger" description=${d.error} />` : html`
+      ${!d ? html`<${Spin} />` : d.error && !src ? html`<${Notice} title="读不到这一条的数据交换" err=${d.error} />` : html`
       <div className="xchg">
         ${expand ? html`<div className="col">
           <h4>① ${src.knowledge ? '讲解资料' : '景区资料'} <span className="muted">${src.scenic_id} · ${src.city || ''} · ${src.knowledge ? src.knowledge.spot : '景区表'}</span></h4>
@@ -939,9 +1024,10 @@
         <div className="col">
           <h4>④ 生成结果 ${rec ? html`<span className="muted">${rec.session_id || rec.eval_task_id || rec.request_id}${d.mysql ? ' · 已写 MySQL' : ''}</span>` : ''}</h4>
           ${rec ? html`<${RecordView} rec=${rec} />`
-            : d.kind === 'skipped' ? html`<${Banner} type="info" closeIcon=${null}
-                description=${html`<div><b>跳过：不是在问这个景区</b></div><div style=${{ marginTop: 4 }}>${d.error}</div><div className="muted sm" style=${{ marginTop: 6 }}>我们只按真实问答改写；换成本景区的问题就得编答案，所以不生成。这条不算不合格，再次开始时也不会重复调用模型。</div>`} />`
-            : html`<${Banner} type="danger" closeIcon=${null} description=${d.error || '没有生成结果'} />`}
+            : d.kind === 'skipped' ? html`<${Notice} type="info" title="跳过：原对话问的不是这个景区">
+                <div>${d.error}</div>
+                <${Points} style=${{ marginTop: 8, gap: 6 }} items=${[['info', '只按真实问答改写；换成本景区的问题就得编答案，所以不生成'], ['keep', '不算不合格，再次开始也不会重复调用模型']]} /><//>`
+            : html`<${Notice} title="这一条没有生成结果" err=${d.error || '模型没有返回可用内容'} />`}
         </div>
       </div>`}
     <//>`;
@@ -957,13 +1043,16 @@
     const sa = (k) => (v) => setAr((o) => ({ ...o, [k]: v }));
     const submit = async () => {
       setBusy(true);
-      try { const j = await post('/api/jobs', { type: 'auto_review', params: ar }); Toast.success(`已提交任务 #${j.id}`); onSubmitted(j); onClose(); } catch (e) { Toast.error(e.message); }
+      try { const j = await post('/api/jobs', { type: 'auto_review', params: ar }); say.ok(`批量自动审核 #${j.id} 已提交`, '在「任务中心」看进度'); onSubmitted(j); onClose(); } catch (e) { say.err(e, '提交失败'); }
       setBusy(false);
     };
     return html`<${Modal} title="批量自动审核" visible=${true} onCancel=${onClose} width=${640}
         footer=${html`<${Button} onClick=${onClose}>取消<//><${Button} theme="solid" icon=${html`<${Ic.IconPlay} />`} loading=${busy} onClick=${submit}>开始<//>`}>
-      <div className="muted sm" style=${{ marginBottom: 12 }}>名称一致且（地址相近 / 门牌一致 / 同省市区）的直接通过；规则判不了的交给 AI（「设置 → AI 判断」里开启并填 Key），
-        AI 有把握的也通过，备注以「AI审核：」开头，之后在核对页筛「AI 通过（待复核）」复核。通过后自动排进图片采集；拿不准的留给人工。</div>
+      <${Points} style=${{ marginBottom: 16 }} items=${[
+        ['ok', html`名称一致、且地址相近 / 门牌一致 / 同省市区的，<b>直接通过</b>`, 'ok'],
+        ['info', html`规则判不了的交给 AI：有把握的也通过，之后在核对页筛「AI 通过（待复核）」人工复核`],
+        ['keep', '拿不准的留给人工；通过的自动排进图片采集'],
+      ]} />
       <div className="form" style=${{ gridTemplateColumns: '72px minmax(0, 1fr)' }}>
         <${Field} label="范围">
           <${CitySelect} value=${ar.city} onChange=${sa('city')} cities=${cities} style=${{ width: 130 }} />
@@ -973,10 +1062,10 @@
         <${Field} label="数量"><span className="lbl">最多</span><${InputNumber} hideButtons value=${ar.limit} onChange=${sa('limit')} min=${0} style=${{ width: 110 }} suffix="个景区" />
           <span className="lbl">0 = 不限</span><//>
         <${Field} label="选项">
-          <${Checkbox} checked=${ar.use_ai} onChange=${(e) => sa('use_ai')(e.target.checked)}>规则判不了的交给 AI<//>
-          <${Checkbox} checked=${ar.spots} onChange=${(e) => sa('spots')(e.target.checked)}>再搜核心景点<//>
-          <${Checkbox} checked=${ar.cache_only} onChange=${(e) => sa('cache_only')(e.target.checked)}>只用缓存<//>
-          <${Checkbox} checked=${ar.dry_run} onChange=${(e) => sa('dry_run')(e.target.checked)}>试运行（只看结果不写库）<//>
+          <${Checkbox} checked=${ar.use_ai} onChange=${(e) => sa('use_ai')(e.target.checked)}>规则判不了的交给 AI <${Help} text="需要先在「设置 → AI 判断」里开启并填 API Key" /><//>
+          <${Checkbox} checked=${ar.spots} onChange=${(e) => sa('spots')(e.target.checked)}>再搜核心景点 <${Help} text="景区名搜不到合适 POI 时，再用核心景点名去搜一遍" /><//>
+          <${Checkbox} checked=${ar.cache_only} onChange=${(e) => sa('cache_only')(e.target.checked)}>只用缓存 <${Help} text="只用之前搜过的结果，不再打开携程搜索，快但可能漏" /><//>
+          <${Checkbox} checked=${ar.dry_run} onChange=${(e) => sa('dry_run')(e.target.checked)}>试运行 <${Help} text="只在日志里看会怎么判，不写库" /><//>
         <//>
       </div>
     <//>`;
@@ -986,7 +1075,7 @@
   function CrawlJobs({ jobs, refresh, sel, setSel }) {
     const selId = sel || (jobs && jobs[0] && jobs[0].id);
     const [detail] = usePoll(() => (selId ? api(`/api/jobs/${selId}?tail=500`) : null), 2000, [selId]);
-    const cancel = async (id) => { try { await post(`/api/jobs/${id}/cancel`); refresh(); } catch (e) { Toast.error(e.message); } };
+    const cancel = async (id) => { try { await post(`/api/jobs/${id}/cancel`); say.info(`任务 #${id} 正在取消`, '当前这一个处理完就停'); refresh(); } catch (e) { say.err(e, '取消失败'); } };
     const cols = [
       { title: '#', dataIndex: 'id', width: 50 },
       { title: '类型', dataIndex: 'type_name', width: 110, render: (v) => html`<span className="nw">${v}</span>` },
@@ -1002,7 +1091,7 @@
     const box = useRef(null); const h = useHeight(box);
     return html`<div className="row2 fill" style=${{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
       <${Card} title="采集 / 审核任务" sub=${jobs ? `共 ${jobs.length} 个` : ''} note="按提交顺序逐个执行" bodyClass="flush"
-          help="批量自动审核、批量采集图片都在后台按提交顺序逐个执行；遇到携程登录 / 验证会停在「需要人工」，处理后继续。">
+          help=${['批量自动审核、批量采集图片都在这里排队', '遇到携程登录 / 验证会停在「需要人工」，处理完自动继续']}>
         <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${jobs || []} rowKey="id" pagination=${false}
           scroll=${{ y: h - 41 }} loading=${!jobs} empty=${html`<${Empty} description="还没有任务：右上角「批量自动审核」，或到「图片采集」页批量采集" />`}
           onRow=${(r) => ({ onClick: () => setSel(r.id), style: { cursor: 'pointer', background: r.id === selId ? 'var(--semi-color-primary-light-default)' : undefined } })} />`}</div>
@@ -1069,13 +1158,22 @@
           title=${v || r.summary || ''}>${r.ok ? `${r.approve ? '可通过' : '拿不准'} · 置信度 ${Number(r.confidence || 0).toFixed(2)} · ${r.summary || r.raw || ''}` : v}</div>` },
     ];
     return html`<${Card} title="AI 调用记录" sub=${items.length ? `最近 ${items.length} 次` : ''} className=${style ? '' : 'fill'} style=${style} bodyClass="flush"
-        help=${`每次调用 AI 的结果都会记下来（成功 / 失败原因 / 用时 / request id / 返回片段），点一行看详情。完整日志：${(d && d.file) || 'logs/ai_calls.jsonl'}`}
+        note="每次调用 AI 都记一笔，点一行看详情"
+        help=${['记成功 / 失败原因、用时、request_id、返回片段', html`完整日志在 <code>${(d && d.file) || 'logs/ai_calls.jsonl'}</code>`]}
         extra=${html`<${Button} size="small" icon=${html`<${Ic.IconRefresh} />`} onClick=${refresh} />`}>
       <div className="fill" ref=${box} style=${{ minHeight: 160 }}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${items}
         rowKey=${(r) => (r.time || '') + (r.scenic_id || '') + (r.elapsed || '')} pagination=${false} scroll=${{ y: h - 41 }}
         onRow=${(r) => ({ onClick: () => setCur(r), style: { cursor: 'pointer' } })} empty=${html`<${Empty} description="还没有调用过 AI" />`} />`}</div>
-      <${Modal} title="AI 调用详情" visible=${!!cur} onCancel=${() => setCur(null)} footer=${null} width=${720}>
-        ${cur && html`<pre className="log" style=${{ maxHeight: 480 }}>${JSON.stringify(cur, null, 2)}</pre>`}
+      <${Modal} title=${cur ? `AI 调用 · ${cur.scenic_name || cur.scenic_id || ''}` : 'AI 调用'} visible=${!!cur} onCancel=${() => setCur(null)} footer=${null} width=${720}>
+        ${cur && html`<div>
+          ${cur.ok ? html`<${Notice} type=${cur.approve ? 'success' : 'info'} title=${`${cur.approve ? '可以通过' : '拿不准，留给人工'} · 置信度 ${Number(cur.confidence || 0).toFixed(2)}`}>${cur.summary || cur.raw || ''}<//>`
+            : html`<${Notice} title="调用失败" err=${cur.error || '没有返回'} />`}
+          <${Points} style=${{ margin: '14px 0', gap: 6 }} items=${[
+            ['time', html`${cur.time || ''} · 用时 <b>${cur.elapsed != null ? cur.elapsed + ' 秒' : '—'}</b>`],
+            ['info', html`模型 <b>${cur.model || '—'}</b>${cur.thinking ? ' · 深度思考' : ''}${cur.web_search ? ' · 联网搜索' : ''}${cur.items != null ? ` · ${cur.items} 个候选` : ''}`],
+            cur.request_id ? ['link', html`request_id <code>${cur.request_id}</code>（找火山方舟排查用）`] : null]} />
+          <details className="raw"><summary>完整记录（JSON）</summary><pre className="log" style=${{ maxHeight: 360 }}>${JSON.stringify(cur, null, 2)}</pre></details>
+        </div>`}
       <//>
     <//>`;
   }
@@ -1084,11 +1182,12 @@
   function BrowserCard({ st, set }) {
     const [b, refresh] = usePoll(() => api('/api/browser'), 3000);
     const dur = (sec) => (sec == null ? '—' : sec >= 3600 ? `${Math.floor(sec / 3600)} 小时 ${Math.floor((sec % 3600) / 60)} 分` : `${Math.floor(sec / 60)} 分 ${Math.floor(sec % 60)} 秒`);
-    const restart = async () => { try { const r = await post('/api/browser/restart'); Toast.info(r.message); refresh(); } catch (e) { Toast.error(e.message); } };
+    const restart = async () => { try { const r = await post('/api/browser/restart'); say.info('浏览器重建中', r.message); refresh(); } catch (e) { say.err(e, '重建浏览器失败'); } };
     const ua = (b && b.user_agent) || '';
     const ver = (ua.match(/(Chrome|Edg|HeadlessChrome)\/([\d.]+)/) || [])[0] || '';
     return html`<${Card} title="浏览器" sub=${b ? (b.restarting ? '重建中…' : b.running ? '运行中' : '未启动') : ''} style=${{ flex: 'none' }}
-        help="服务自己开的浏览器：核对搜索、边核对边采集、批量任务都用它（各用一个标签页）。重建 = 关掉整个浏览器、下次用到时重新启动；用户目录不变，携程登录状态保留。重建前会等正在搜索 / 正在采的那个 POI 做完（最多 5 分钟）。"
+        note="服务自己开的浏览器，核对搜索、采集、批量任务各用一个标签页"
+        help=${['重建 = 关掉整个浏览器，下次用到时重新启动', '携程登录状态会保留', '会先等正在搜 / 正在采的那个 POI 做完（最多 5 分钟）']}
         extra=${html`<${Button} size="small" icon=${html`<${Ic.IconRefresh} />`} loading=${b && b.restarting} onClick=${restart}>立即重启<//>`}>
       ${b && html`<div className="kv sm">
         <span>类型</span><div>${b.kind}${b.headless ? '（无界面）' : ''}${ver ? ` · ${ver}` : ''}</div>
@@ -1111,7 +1210,7 @@
     const [orig, setOrig] = useState(null);
     const [cur, setCur] = useState('ai');
     const bodyRef = useRef(null);
-    const load = async () => { try { const r = await api('/api/settings'); setSt(r); setOrig(r); } catch (e) { Toast.error(e.message); } };
+    const load = async () => { try { const r = await api('/api/settings'); setSt(r); setOrig(r); } catch (e) { say.err(e, '读取设置失败'); } };
     useEffect(() => { load(); }, []);
     if (!st) return html`<div className="page"><${Spin} /></div>`;
     const SECTIONS = [['ai', 'AI 判断'], ['review', '核对'], ['collect', '图片采集'], ['browser', '浏览器'], ['ds', '数据源'], ['ailog', 'AI 调用记录']];
@@ -1136,12 +1235,12 @@
         const r = await post('/api/settings', body);
         setSt(r); setOrig(r); setKey('');
         window.dispatchEvent(new CustomEvent('hq:prefs', { detail: r })); // 核对面板立即用上新设置
-        Toast.success('已保存'); refreshHealth && refreshHealth();
-      } catch (e) { Toast.error(e.message); }
+        say.ok('设置已保存', '立即生效，不用重启'); refreshHealth && refreshHealth();
+      } catch (e) { say.err(e, '保存失败'); }
       setBusy(false);
     };
     const clearKey = async () => {
-      try { const r = await post('/api/settings', { ai_api_key: '__clear__' }); setSt(r); window.dispatchEvent(new CustomEvent('hq:prefs', { detail: r })); Toast.success('已清除'); } catch (e) { Toast.error(e.message); }
+      try { const r = await post('/api/settings', { ai_api_key: '__clear__' }); setSt(r); window.dispatchEvent(new CustomEvent('hq:prefs', { detail: r })); say.ok('API Key 已清除'); } catch (e) { say.err(e, '清除失败'); }
     };
     const runTest = async () => {
       setTest({ loading: true });
@@ -1159,7 +1258,8 @@
         </div>
         <div className="set-body" ref=${bodyRef} onScroll=${onScroll}>
         <${Card} id="set-ai" title="AI 判断" sub=${st.ai_enabled ? (st.ai_key_set ? '已启用' : '已启用，缺 API Key') : '未启用'} style=${{ flex: 'none' }}
-          help="规则判不了的景区（名称不一致、同名不同区、地址对不上…），把景区名称 / 别名 / 省市区 / 地址 / 坐标 / 核心景点和携程候选的名称 / 类型 / 城市区县 / 地址 / 距离发给大模型，判断每个 POI 是否属于这个景区。有把握（置信度达到下限）就自动保留并通过，备注以「AI审核：」开头，最后在核对页筛「AI 通过（待复核）」由人复核。结果按景区缓存，不重复调用。">
+          note="规则判不了的景区，让大模型判断每个携程 POI 是不是它"
+          help=${['名称不一致、同名不同区、地址对不上这类交给 AI', '置信度够了就自动保留并通过，备注以「AI审核：」开头', '之后在核对页筛「AI 通过（待复核）」人工复核', '结果按景区缓存，不重复调用']}>
           <div className="form" style=${{ gridTemplateColumns: '96px minmax(0, 1fr)' }}>
             <${Field} label="启用">${sw('ai_enabled')}<span className="lbl">核对页搜完自动调用；任务中心的批量自动审核也会用</span><//>
             <${Field} label="判断范围"><${Select} value=${st.ai_mode || 'all'} onChange=${set('ai_mode')} style=${{ width: 420 }} optionList=${[
@@ -1183,9 +1283,11 @@
               <span className="lbl">用当前填的（还没保存的也算）试一次</span>
             <//>
           </div>
-          ${test && !test.loading && html`<${Banner} style=${{ marginTop: 14 }} type=${test.ok ? 'success' : 'danger'} closeIcon=${null}
-            description=${test.ok ? `连通了：${test.model}（${test.thinking ? '深度思考开' : '深度思考关'}，非流式${test.web_search ? '，联网搜索' : ''}），用时 ${test.elapsed} 秒；返回：${test.text}${test.request_id ? `；request_id ${test.request_id}` : ''}${test.note ? `；${test.note}` : ''}`
-              : `没连通：${test.error}${test.request_id ? `（request_id ${test.request_id}）` : ''}${test.raw ? `；原始返回：${test.raw}` : ''}`} />`}
+          ${test && !test.loading && (test.ok
+            ? html`<${Notice} type="success" title=${`连通了 · 用时 ${test.elapsed} 秒`} style=${{ marginTop: 14 }}>
+                <${Points} style=${{ marginTop: 6, gap: 6 }} items=${[['ok', html`模型 <b>${test.model}</b> · 深度思考${test.thinking ? '开' : '关'} · 非流式${test.web_search ? ' · 联网搜索' : ''}`],
+                  ['file', html`返回：${test.text}`], test.note ? ['info', test.note] : null, test.request_id ? ['link', html`request_id <code>${test.request_id}</code>`] : null]} /><//>`
+            : html`<${Notice} title="没连通" err=${test.error + (test.request_id ? `（request_id ${test.request_id}）` : '') + (test.raw ? `；原始返回：${test.raw}` : '')} style=${{ marginTop: 14 }} />`)}
         <//>
           <${Card} id="set-review" title="核对" style=${{ flex: 'none' }}>
             <div className="form" style=${{ gridTemplateColumns: '96px minmax(0, 1fr)' }}>
@@ -1377,7 +1479,7 @@
       window.addEventListener('keydown', f);
       return () => window.removeEventListener('keydown', f);
     });
-    const copy = async (o) => { try { await navigator.clipboard.writeText(JSON.stringify(o, null, 2)); Toast.success('已复制'); } catch (e) { Toast.error('浏览器不让复制'); } };
+    const copy = async (o) => { try { await navigator.clipboard.writeText(JSON.stringify(o, null, 2)); say.ok('已复制'); } catch (e) { say.warn('没能复制', '浏览器不允许网页写剪贴板，手动选中复制'); } };
     return html`<${SideSheet} visible=${!!row} onCancel=${onClose} closeOnEsc width=${1040}
       title=${row ? html`<span>${row.scenic_name || '—'} <span className="muted sm num" style=${{ fontWeight: 400, marginLeft: 6 }}>${row.id}</span></span>` : ''}
       footer=${row && html`<div className="td-foot">
@@ -1388,7 +1490,7 @@
         <${Button} icon=${html`<${Ic.IconCopy} />`} onClick=${() => copy(d.record)} disabled=${!d}>复制完整结构<//>
         <${Button} theme="solid" icon=${html`<${Ic.IconCopy} />`} onClick=${() => copy(d.sft)} disabled=${!d || !d.sft}>复制微调样本<//>
       </div>`}>
-      ${err ? html`<${Banner} type="danger" closeIcon=${null} description=${err} />` : !d ? html`<div style=${{ padding: 40, textAlign: 'center' }}><${Spin} /></div>` : html`<${LbView} d=${d} />`}
+      ${err ? html`<${Notice} title="读不到这条标注" err=${err} />` : !d ? html`<div style=${{ padding: 40, textAlign: 'center' }}><${Spin} /></div>` : html`<${LbView} d=${d} />`}
     <//>`;
   }
 
@@ -1418,7 +1520,7 @@
             <span>质检</span><div>${d.record.quality.needs_review ? d.record.quality.check_flags.join('；') : '通过'}</div>
             <span>推理描述</span><div>${d.record.reasoning.text}</div></div>
             <div style=${{ marginTop: 10 }}><a onClick=${() => { onClose(); go('label', { ds: 'img', view: 'results', sid: d.record.label_task_id }); }}>在标注结果里打开</a></div>`
-            : html`<${Banner} type="danger" closeIcon=${null} description=${d.error || '没有结果'} />`}
+            : html`<${Notice} title="这一条没有标注结果" err=${d.error || '模型没有返回可用内容'} />`}
         </div>
       </div>`}
     <//>`;
@@ -1467,7 +1569,7 @@
 
   /** 任务上的操作：开始 / 继续 / 停止 / 移出队列 / 删除记录 */
   function LtOps({ t, onChanged, size = 'small' }) {
-    const act = async (fn, ok) => { try { const r = await fn(); if (r && r.message) Toast.info(r.message); else if (ok) Toast.success(ok); onChanged && onChanged(r); } catch (e) { Toast.error(e.message); } };
+    const act = async (fn, ok) => { try { const r = await fn(); if (r && r.message) say.info(r.message); else if (ok) say.ok(ok); onChanged && onChanged(r); } catch (e) { say.err(e, '操作没成功'); } };
     const live = ['running', 'queued'].includes(t.status);
     return html`<span className="toolbar" onClick=${(e) => e.stopPropagation()}>
       ${live ? html`<${Button} size=${size} type="danger" disabled=${t.cancel} icon=${html`<${Ic.IconStop} />`}
@@ -1475,8 +1577,9 @@
         : t.status !== 'done' && html`<${Tooltip} content="按同样的参数排队再跑：有断点水印，已完成的不重复调用模型；生成任务接着生成到目标条数（已生成的算在里面）"><${Button} size=${size} icon=${html`<${Ic.IconPlay} />`}
           onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/start`), '已排队')}>${t.status === 'created' ? '开始' : '继续'}<//><//>`}
       ${t.status !== 'running' && html`<${Button} size=${size} theme="borderless" type="tertiary" icon=${html`<${Ic.IconDelete} />`}
-        onClick=${() => Modal.confirm({ title: `删除任务记录 #${t.id}？`, content: '只删这条运行记录（参数、进度、日志）；标注结果不动。', okText: '删除', cancelText: '取消',
-          onOk: () => act(() => del(`/api/lt/tasks/${t.id}`), '已删除') })} />`}
+        onClick=${() => confirmBox({ title: `删除任务记录 #${t.id}`, danger: true, okText: '删除',
+          points: [['del', '删掉这条运行记录：参数、进度、日志'], ['keep', '标注结果不动，在「标注结果」里照常能看、能导出']],
+          onOk: () => act(() => del(`/api/lt/tasks/${t.id}`), '任务记录已删除') })} />`}
     </span>`;
   }
 
@@ -1498,7 +1601,7 @@
     ];
     const box = useRef(null); const h = useHeight(box);
     return html`<${Card} title=${ds ? '标注任务' : 'AI 标注任务（全部数据集）'} className="fill" bodyClass="flush"
-        sub=${d ? `共 ${fmt(d.total)} 个` : ''} note="排队的按创建顺序依次跑，同时只跑一个；点一行看详情"
+        sub=${d ? `共 ${fmt(d.total)} 个` : ''} note="点一行看详情" help=${['按创建顺序排队，同时只跑一个', '停了的任务点「开始」会接着跑']}
         extra=${html`<${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${refresh}>刷新<//>`}>
       <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${(d && d.items) || []} rowKey="id" pagination=${false}
         scroll=${{ y: h - 41 }} empty=${html`<${Empty} description="还没有标注任务：点右上角「新建标注任务」" />`}
@@ -1509,7 +1612,7 @@
   function LtTaskDetail({ id, onBack }) {
     const [d, refresh] = usePoll(() => api(`/api/lt/tasks/${id}`).catch((e) => ({ error: e.message })), 1500, [id]);
     if (!d) return html`<div style=${{ padding: 40, textAlign: 'center' }}><${Spin} /></div>`;
-    if (d.error) return html`<${Card} title=${`任务 #${id}`}><${Banner} type="danger" closeIcon=${null} description=${d.error} /><a onClick=${onBack}>返回任务列表</a><//>`;
+    if (d.error) return html`<${Card} title=${`任务 #${id}`}><${Notice} title="读不到这个任务" err=${d.error} style=${{ margin: '0 18px 12px' }} /><a style=${{ margin: '0 18px' }} onClick=${onBack}>← 返回任务列表</a><//>`;
     return html`<${LtTaskBody} d=${d} refresh=${refresh} onBack=${onBack} />`;
   }
 
@@ -1585,7 +1688,7 @@
         </div>
         <div className="lt-tiles">${chips}</div>
         ${t.action !== 'fill' && !sen && html`<${WatermarkLine} ds=${img ? 'img_label' : t.dataset === 'cs' ? (p.mode === 'expand' ? 'cs_expand' : 'cs_rewrite') : t.dataset === 'ge' ? 'guide_eval' : 'guide_narr'} tick=${t.status} />`}
-        ${t.error && html`<${Banner} type="danger" closeIcon=${null} description=${t.error} style=${{ marginTop: 10 }} />`}
+        ${t.error && html`<${Notice} title=${t.status === 'failed' ? '任务失败' : '出过错'} err=${t.error} style=${{ marginTop: 10 }} />`}
         <div className="lt-params">
           <a className="sm" onClick=${() => setShowP((x) => !x)}><${showP ? Ic.IconChevronDown : Ic.IconChevronRight} size="small" /> 参数</a>
           ${!showP && html`<span className="muted sm ell">${params.slice(0, 6).map(([k, v]) => `${LT_PARAM[k]} ${ltVal(k, v)}`).join(' · ')}</span>`}
@@ -1650,13 +1753,13 @@
     };
     const submit = async (start) => {
       const list = tasks();
-      if (!list.length) { Toast.warning('至少勾一个数据集'); return; }
+      if (!list.length) { say.warn('还没选数据集', '至少勾一个要建任务的数据集'); return; }
       setBusy(true);
       try {
         const r = await post('/api/lt/tasks', { tasks: list, start });
-        Toast.success(start ? `已建 ${r.items.length} 个任务，排队依次跑` : `已建 ${r.items.length} 个任务（未开始）`);
+        say.ok(`已建 ${r.items.length} 个任务`, start ? '在后台排队依次跑，进度看任务列表' : '还没开始，在任务列表里点「开始」');
         onDone(r.items.length === 1 ? r.items[0].id : 0);
-      } catch (e) { Toast.error(e.message); }
+      } catch (e) { say.err(e, '建任务失败'); }
       setBusy(false);
     };
     const units = (k, x) => (x.error ? html`<span className="lb-bad sm">${x.error}</span>`
@@ -1678,15 +1781,15 @@
         <${Button} onClick=${() => submit(false)} disabled=${busy}>只创建<//>
         <${Button} theme="solid" onClick=${() => submit(true)} loading=${busy} icon=${html`<${Ic.IconPlay} />`}>创建并开始<//></div>`}>
       <div className="form">
-        ${meta && !meta.has_key && html`<${Banner} type="warning" closeIcon=${null} description="还没有 AI 的 API Key：先到「设置 → AI 判断」填写，否则任务会失败" style=${{ gridColumn: '1 / -1', marginBottom: 0 }} />`}
+        ${meta && !meta.has_key && html`<${Notice} type="warning" title="还没有 AI 的 API Key" style=${{ gridColumn: '1 / -1' }}>任务可以先建，但跑不起来：先到 <a onClick=${() => go('settings')}>设置 → AI 判断</a> 填写<//>`}
         ${gen && html`<${Field} label="任务类型"><${RadioGroup} type="button" value=${tab} onChange=${(e) => setTab(e.target.value)}>
           <${Radio} value="generate">生成 + 思维链<//><${Radio} value="fill">给已有数据补写 / 复查思维链<//><//><//>`}
         ${ds === 'sen' ? html`
           <${Field} label="评论表"><span className="num sm">${(meta && meta.sen_table) || ''}</span>
-            <span className="muted sm">直接读表；标注结果写回同一行的 AI 结果列（情感、维度、实体、关键词、归集关键字、归因、label_review_flag）</span><//>
+            <${Help} text=${['直接读这张表', '结果写回同一行的 AI 结果列：情感、维度、实体、关键词、归集关键字、归因、label_review_flag']} /><//>
           <${Field} label="范围">
             <${Select} value=${sn.scope} onChange=${setS('scope')} style=${{ width: 230 }} optionList=${Object.entries(SEN_SCOPE).map(([value, label]) => ({ value, label }))} />
-            <span className="muted sm">人工复核过的（flag 1 / 2 / 3 / 5）不选、不改</span>
+            <span className="muted sm">人工复核过的不选、不改</span>
           <//>
           <${Field} label="筛选">
             <${Input} value=${sn.scenic} onChange=${setS('scenic')} placeholder="景区 ID 或名称（空 = 全部）" style=${{ width: 200 }} showClear />
@@ -1703,13 +1806,18 @@
             <span className="muted sm">0 = 全部</span>
           <//>
           <${Field} label="调用模型"><${Input} value=${sn.ai_model} onChange=${setS('ai_model')} placeholder=${meta ? `评论带图时要看图；空 = ${meta.vision_model || ''}` : ''} style=${{ flex: 1 }} showClear /><//>
-          <div className="muted sm" style=${{ lineHeight: 1.8, gridColumn: '1 / -1' }}>每条评论：看图（前 4 张）+ 文字 → 实体（实体标签表）、评价点（评价维度表 一 / 二 / 三级 + 极性 + 关键词 + 归因）、整体情感，
-            写多模态思维链（感知 + 五步推理），程序校验，没过带着问题重写；通过写回 flag 4，需复核写回 flag 6，调用失败的不写回（下次再跑）。</div>
-          ${spv && (spv.error ? html`<${Banner} type="danger" closeIcon=${null} description=${spv.error} style=${{ gridColumn: '1 / -1' }} />`
+          <div className="form-note"><${Points} items=${[
+            ['img', '每条评论看图（前 4 张）+ 文字，标实体、评价点（维度 + 极性 + 关键词 + 归因）和整体情感'],
+            ['ok', '写多模态思维链，程序校验；没过带着问题重写'],
+            ['db', html`通过写回 flag <b>4</b>，需复核写回 flag <b>6</b>；调用失败的不写回，下次再跑`]]} /></div>
+          ${spv && (spv.error ? html`<${Notice} title="预估失败" err=${spv.error} style=${{ gridColumn: '1 / -1' }} />`
             : html`<div className="cs-pv" style=${{ gridColumn: '1 / -1' }}><div className="hd2">预估：符合条件 <b>${fmt(spv.available)}</b> 条，本次标 <b>${fmt(spv.planned)}</b> 条</div></div>`)}`
         : gen && tab === 'generate' ? html`
           <${Field} label="数据集 / 条数"><div style=${{ flex: 1 }}>${LT_GEN.map(genRow)}
-            <div className="muted sm" style=${{ marginTop: 4 }}>只填生成条数：取几通 / 每份资料几版按可用资料量和已生成量自动配置，到条数就停。每条生成后接着写思维链，失败的最后补写。勾几个就建几个任务，排队依次跑。</div></div><//>
+            <${Points} style=${{ marginTop: 10, gap: 6 }} items=${[
+              ['ok', '只填条数：取几通、每份资料几版自动配置，到条数就停'],
+              ['redo', '每条生成后接着写思维链，失败的最后统一补写'],
+              ['run', '勾几个建几个任务，后台排队依次跑']]} /></div><//>
           <${Field} label="景区范围">
             <${CitySelect} value=${com.scenic_city} onChange=${setC('scenic_city')} cities=${cities} style=${{ width: 130 }} />
             <${Select} value=${com.grade} onChange=${setC('grade')} multiple placeholder="全部等级" style=${{ width: 140 }} optionList=${CS_GRADES} showClear />
@@ -1730,10 +1838,10 @@
             <span className="muted sm">0 = 全部</span>
           <//>
           <${Field} label="选项">
-            <${Checkbox} checked=${fill.recheck} onChange=${(e) => setF('recheck')(e.target.checked)}>按当前标注口径复查：已有思维链但不符合的也重写<//>
+            <${Checkbox} checked=${fill.recheck} onChange=${(e) => setF('recheck')(e.target.checked)}>按当前标注口径复查 <${Help} text="已有思维链、但不符合当前标注口径的，也重写" /><//>
           <//>
           <${Field} label="调用模型"><${Input} value=${fill.ai_model} onChange=${setF('ai_model')} placeholder=${meta ? `空 = 设置页的 ${meta.default_model || ''}` : ''} style=${{ flex: 1 }} showClear /><//>
-          <div className="muted sm">库里已生成、还没有思维链的样本补写（ai-label/2.0：感知 + 五步推理 + 结果）；样本本身不动。</div>` : html`
+          <div className="form-note"><${Points} items=${[['redo', '库里已生成、还没有思维链的样本补写思维链（感知 + 五步推理 + 结果）'], ['keep', '样本本身不动']]} /></div>` : html`
           <${Field} label="图片来源">
             <${Select} value=${im.file} onChange=${setI('file')} style=${{ width: 260 }}
               optionList=${[{ value: '', label: 'MySQL 交付图片（已审核景区）' }, ...((meta && meta.files) || []).map((f) => ({ value: f, label: `交付文件 ${f}` }))]} />
@@ -1750,7 +1858,7 @@
             <${Input} value=${im.ai_model} onChange=${setI('ai_model')} placeholder=${meta ? `需支持图片输入；空 = ${meta.vision_model || ''}` : ''} style=${{ flex: 1, minWidth: 180 }} showClear />
             <span className="lbl">质检没过重写</span><${InputNumber} hideButtons value=${im.retry} onChange=${setI('retry')} min=${0} max=${3} style=${{ width: 70 }} suffix="次" />
           <//>
-          ${ipv && (ipv.error ? html`<${Banner} type="danger" closeIcon=${null} description=${ipv.error} />` : html`<div className="cs-pv"><div className="hd2">预估：<b>${fmt(ipv.images)}</b> 张图（${fmt(ipv.pois)} 个 POI、${fmt(ipv.scenics)} 个景区），
+          ${ipv && (ipv.error ? html`<${Notice} title="预估失败" err=${ipv.error} />` : html`<div className="cs-pv"><div className="hd2">预估：<b>${fmt(ipv.images)}</b> 张图（${fmt(ipv.pois)} 个 POI、${fmt(ipv.scenics)} 个景区），
             计划 <b>${fmt(ipv.planned)}</b> 条，已标 <b>${fmt(ipv.done)}</b>，还剩 <b>${fmt(ipv.left)}</b>；本次 <b>${fmt(im.limit ? Math.min(im.limit, ipv.left) : ipv.left)}</b> 条</div></div>`)}`}
         ${(!gen || tab === 'fill' || picked.length <= 1) && html`<${Field} label="任务名称"><${Input} value=${name} onChange=${setName} placeholder="空 = 自动起名（数据集 · 条数 · 时间）" style=${{ flex: 1 }} /><//>`}
       </div>
@@ -1768,25 +1876,27 @@
       if (!runs) api(`/api/lt/clear/count?${qs({ ds, scope, methods: ds === 'cs' ? methods.join(',') : '' })}`).then((r) => setN(r.count)).catch((e) => setN(e.message));
     }, [ds, scope, methods.join(',')]); // eslint-disable-line
     const what = runs ? '运行记录' : { review: ds === 'img' ? '需复核的标注' : ds === 'sen' ? 'AI 需复核的（flag 6）' : '需复核的（样本或思维链需复核）', legacy: '需按 T1 边界重标的标注', all: ds === 'sen' ? '全部 AI 标注（flag 4、6）' : '全部标注结果' }[scope];
-    const desc = runs ? '删掉这个数据集所有不在跑、不在排队的任务记录（参数、进度、日志、处理明细）。标注结果不动。'
-      : ds === 'sen' ? '评论表里这些行的 AI 结果列（情感、维度、实体、关键词、归集关键字、归因）置空，label_review_flag 回 0，思维链表里对应的删掉；评论本身不动，人工复核过的（flag 1 / 2 / 3 / 5）不动。'
-      : ds === 'img' ? '从四张表里删掉这些标注；下次跑标注任务会按引导标注重新标这些图。'
-        : '删掉生成的样本和它们的思维链，并清断点水印；清掉的下次跑任务会重新生成、重新写思维链。';
+    const pts = runs ? [['del', '删掉不在跑、不在排队的任务记录：参数、进度、日志、处理明细'], ['keep', '标注结果不动']]
+      : ds === 'sen' ? [['del', '这些评论的 AI 结果列清空，flag 回 0，思维链删掉'], ['keep', '评论本身不动；人工复核过的不动'], ['redo', '下次跑任务会重新标']]
+      : ds === 'img' ? [['del', '从四张表里删掉这些标注，不可恢复'], ['keep', '源图片保留'], ['redo', '下次跑任务会按当前规则重新标这些图']]
+        : [['del', '删掉生成的样本和它们的思维链，不可恢复'], ['redo', '同步清断点水印，下次跑任务会重新生成']];
     const ok = async () => {
       setBusy(true);
       try {
         const r = runs ? await post('/api/lt/tasks/clear', { ds }) : await post('/api/lt/clear', { ds, scope, methods: ds === 'cs' ? methods : undefined });
-        Toast.success(`已删除 ${fmt(r.deleted)} 条`); onDone();
-      } catch (e) { Toast.error(e.message); }
+        say.ok(`已删除 ${fmt(r.deleted)} 条`, runs ? '标注结果不受影响' : '已从断点水印去掉，下次跑任务会重新标'); onDone();
+      } catch (e) { say.err(e, '清理失败'); }
       setBusy(false);
     };
-    return html`<${Modal} title=${`清理 ${LT_NAME[ds]} · ${what}？`} visible=${true} onCancel=${onClose} onOk=${ok} okText="删除" cancelText="取消"
-        okButtonProps=${{ type: 'danger', loading: busy, disabled: !runs && (methods.length === 0 && ds === 'cs') }} width=${520}>
-      <div style=${{ lineHeight: 1.8 }}>${desc}</div>
-      ${ds === 'cs' && !runs && html`<div style=${{ margin: '8px 0' }}>
-        ${Object.entries(LT_CS_MODE).map(([k, t]) => html`<${Checkbox} key=${k} checked=${methods.includes(k)} style=${{ marginRight: 16 }}
+    const cnt = n == null ? '…' : typeof n === 'number' ? fmt(n) : null;
+    return html`<${Modal} title=${`清理 ${LT_NAME[ds]} · ${what}`} visible=${true} onCancel=${onClose} onOk=${ok} okText=${cnt && cnt !== '…' && !runs ? `删除 ${cnt} 条` : '删除'} cancelText="取消"
+        className="pts-modal" okButtonProps=${{ type: 'danger', theme: 'solid', loading: busy, disabled: (!runs && methods.length === 0 && ds === 'cs') || n === 0 }} width=${480}>
+      ${!runs && html`<div className="clr-count">${cnt == null ? html`<${Notice} title="算不出会删多少" err=${n} />`
+        : html`<span>会删除</span><b className="num">${cnt}</b><span>条</span>`}</div>`}
+      <${Points} items=${pts} />
+      ${ds === 'cs' && !runs && html`<div className="form-note" style=${{ marginTop: 14 }}><span className="muted sm" style=${{ marginRight: 12 }}>清哪种</span>
+        ${Object.entries(LT_CS_MODE).map(([k, t]) => html`<${Checkbox} key=${k} checked=${methods.includes(k)} style=${{ marginRight: 16, display: 'inline-flex' }}
           onChange=${(e) => setMethods((o) => (e.target.checked ? [...o, k] : o.filter((x) => x !== k)))}>${t}<//>`)}</div>`}
-      ${!runs && html`<div style=${{ marginTop: 6 }}>会删除：<b>${n == null ? '计算中…' : typeof n === 'number' ? `${fmt(n)} 条` : n}</b></div>`}
     <//>`;
   }
 
@@ -1827,7 +1937,7 @@
     const std = d && d.std, q = (std && std.quality) || {};
     const steps = (std && std.reasoning && std.reasoning.steps) || [];
     return html`<${SideSheet} visible=${!!n} onCancel=${onClose} closeOnEsc width=${1000} title=${`SEN 评价情感 · 第 ${n} 条`}>
-      ${!d ? html`<${Spin} />` : !std ? html`<${Banner} type="danger" closeIcon=${null} description=${d.error || '没有结果'} />` : html`<div>
+      ${!d ? html`<${Spin} />` : !std ? html`<${Notice} title="这一条没有标注结果" err=${d.error || '模型没有返回可用内容'} />` : html`<div>
         <div className="lb-res"><span className="muted sm">质检</span> <${Tag} size="small" color=${q.needs_review ? 'amber' : 'green'}>${q.needs_review ? '需复核' : '通过'}<//>
           <span className="muted sm">${d.attempts ? `调用 ${d.attempts} 次 · ` : ''}${d.elapsed != null ? d.elapsed + 's' : ''}</span></div>
         ${(q.flags || []).length ? html`<div className="lb-flags">${q.flags.map((x, i) => html`<div key=${i}>· ${x}</div>`)}</div>` : ''}
@@ -1872,7 +1982,7 @@
         <span className="muted sm">${pos ? `第 ${fmt(pos.i + 1)} / ${fmt(pos.total)} 条 · ↑↓ 翻页` : ''}</span>
         <span className="grow"></span>
       </div>`}>
-      ${!d ? html`<${Spin} />` : d.error ? html`<${Banner} type="danger" closeIcon=${null} description=${d.error} />` : html`<div>
+      ${!d ? html`<${Spin} />` : d.error ? html`<${Notice} title="读不到这条标注结果" err=${d.error} />` : html`<div>
         <div className="lb-res"><span className="muted sm">质检</span> <${Tag} size="small" color=${q.needs_review ? 'amber' : 'green'}>${q.needs_review ? '需复核' : '通过'}<//>
           <span className="sm">${row.summary}</span><span className="grow"></span><span className="muted sm">${(std.meta || {}).model || ''} · ${(std.meta || {}).prompt_version || ''}</span></div>
         ${(q.flags || []).length ? html`<div className="lb-flags">${q.flags.map((x, i) => html`<div key=${i}>· ${x}</div>`)}</div>` : ''}
@@ -1913,27 +2023,26 @@
       setBusy(true);
       try {
         const r = await post('/api/lt/results/delete', { ds, ids: sel, with_source: ds === 'img' && src });
-        Toast.success({ content: r.message, duration: 4 });
+        say.ok(`已删除 ${fmt(r.deleted)} 条`, r.message.replace(/^已删 \d+ 条[，；]?/, ''));
         if (r.source) list.reload(); else list.remove((x) => has.has(keyOf(x)));  // 连同源删时其他版本也删了：重新加载
         setSel([]); setOpen(false);
         onDone && onDone(r);
-      } catch (e) { Toast.error(e.message); } finally { setBusy(false); }
+      } catch (e) { say.err(e, '删除失败'); } finally { setBusy(false); }
     };
     const n = fmt(sel.length);
     const what = ds === 'img' ? '标注（候选、图特征、推理步骤）'
       : ds === 'sen' ? '评论的 AI 标注（结果列清空，人工复核过的不动）'
       : '生成样本';
     const items = [
-      [html`<${Ic.IconDelete} />`, html`删除 <b>${n}</b> 条${what}${ds === 'img' || ds === 'sen' ? '' : '及其思维链'}，不可恢复`],
-      src ? [html`<${Ic.IconImage} />`, html`源图片一并删除，<b>以后不再标注</b>`, 'bad']
-        : [html`<${Ic.IconRefresh} />`, '移出断点水印，下次跑任务会重新标'],
-      run ? [html`<${Ic.IconPlay} />`, html`任务 <b>#${run.id}</b> 正在运行：删的如果是它标的，会自动补标同样条数`, 'run'] : null,
-    ].filter(Boolean);
+      ['del', html`删除 <b>${n}</b> 条${what}${ds === 'img' || ds === 'sen' ? '' : '及其思维链'}，不可恢复`],
+      src ? ['img', html`源图片一并删除，<b>以后不再标注</b>`, 'bad'] : ['redo', '移出断点水印，下次跑任务会重新标'],
+      run ? ['run', html`任务 <b>#${run.id}</b> 正在运行：删的如果是它标的，会自动补标同样条数`, 'run'] : null,
+    ];
     const modal = html`<${Modal} visible=${open} width=${460} title=${`删除 ${n} 条标注结果`} onCancel=${() => !busy && setOpen(false)}
         maskClosable=${!busy} className="del-modal"
         footer=${html`<div className="del-foot"><${Button} onClick=${() => setOpen(false)} disabled=${busy}>取消<//>
           <${Button} type="danger" theme="solid" loading=${busy} onClick=${doDelete}>${src ? '删除标注和源图片' : '删除'}<//></div>`}>
-        <ul className="del-list">${items.map(([ic, t, cls], i) => html`<li key=${i} className=${cls || ''}><i>${ic}</i><span>${t}</span></li>`)}</ul>
+        <${Points} items=${items} />
         ${ds === 'img' && html`<label className=${'del-src' + (src ? ' on' : '')}>
           <${Checkbox} checked=${src} onChange=${(e) => setSrc(e.target.checked)} />
           <div><b>同时删除源图片</b>
@@ -1962,7 +2071,7 @@
     const [rid, setRid] = useState(f.run_id);
     useEffect(() => { setKw(f.q); setRid(f.run_id); setCur(-1); }, [ds, f.q, f.run_id, f.review]);
     const row = cur >= 0 ? list.items[cur] : null;
-    const go2 = (i) => { if (i < 0) return; if (i < list.items.length) setCur(i); else if (list.hasMore) { list.loadMore(); Toast.info('正在加载下一页，稍后再按一次'); } };
+    const go2 = (i) => { if (i < 0) return; if (i < list.items.length) setCur(i); else if (list.hasMore) { list.loadMore(); say.info('正在加载下一页', '稍后再按一次'); } };
     const filtered = f.review || f.run_id || f.q;
     const cols = [
       { title: '记录 ID', dataIndex: 'record_id', width: 230, render: (v) => html`<span className="num sm ell" title=${v}>${v}</span>` },
@@ -2021,7 +2130,7 @@
     const go2 = (i) => {
       if (i < 0) return;
       if (i < list.items.length) setCur(i);
-      else if (list.hasMore) { list.loadMore(); Toast.info('正在加载下一页，稍后再按一次'); }
+      else if (list.hasMore) { list.loadMore(); say.info('正在加载下一页', '稍后再按一次'); }
     };
     const cols = [
       { title: '图片', dataIndex: 'image_url', width: 84, render: (v) => html`<img className="lb-thumb" src=${v} referrerpolicy="no-referrer" loading="lazy" alt="" />` },
@@ -2110,7 +2219,7 @@
         <${Button} icon=${html`<${Ic.IconChevronDown} />`} onClick=${onNext} disabled=${!pos || (pos.i >= pos.n - 1 && !pos.more)}>下一条<//>
         <span className="muted sm">${pos ? `第 ${fmt(pos.i + 1)} / ${fmt(pos.total)} 条 · ↑↓ 翻页` : ''}</span>
       </div>`}>
-      ${!d ? html`<${Spin} />` : d.error ? html`<${Banner} type="danger" closeIcon=${null} description=${d.error} />` : html`<div className="sm" style=${{ lineHeight: 1.7 }}>
+      ${!d ? html`<${Spin} />` : d.error ? html`<${Notice} title="读不到这一条" err=${d.error} />` : html`<div className="sm" style=${{ lineHeight: 1.7 }}>
         ${imgs.length ? html`<div className="cp-imgs">${imgs.map((u, i) => html`<a key=${i} href=${u} target="_blank" rel="noreferrer"><img src=${u} referrerpolicy="no-referrer" loading="lazy" alt="" /></a>`)}</div>` : ''}
         ${d.record ? html`<div style=${{ marginBottom: 10 }}><${RecordView} rec=${d.record} /></div>` : ''}
         ${d.text ? html`<div className="gd-txt" style=${{ marginBottom: 10 }}>${d.text}</div>` : ''}
@@ -2150,7 +2259,7 @@
     useEffect(() => { setKw(f.q); setSc(f.scenic); setCt(f.city); setCur(-1); }, [fkey]); // eslint-disable-line
     const list = useInfinite('/api/lt/corpus/list', { src: s.key, ...f }, 50);
     const row = cur >= 0 ? list.items[cur] : null;
-    const go2 = (i) => { if (i < 0) return; if (i < list.items.length) setCur(i); else if (list.hasMore) { list.loadMore(); Toast.info('正在加载下一页，稍后再按一次'); } };
+    const go2 = (i) => { if (i < 0) return; if (i < list.items.length) setCur(i); else if (list.hasMore) { list.loadMore(); say.info('正在加载下一页', '稍后再按一次'); } };
     const filtered = keys.some((k) => f[k]);
     const cols = s.columns.map((c) => ({ title: c.title, dataIndex: c.col, width: c.kind === 'long' ? undefined : cpWidth[c.kind] || 130, render: cpCell(c, s) }));
     return html`<${React.Fragment}>
@@ -2180,7 +2289,7 @@
     useEffect(() => { setSrcs(null); api(`/api/lt/corpus/sources?ds=${ds}`).then((r) => setSrcs(r.sources)).catch((e) => setSrcs({ error: e.message })); }, [ds]);
     const title = `${LT_NAME[ds]} 的原始语料`;
     if (!srcs) return html`<${Card} title=${title} className="fill"><div style=${{ padding: 40, textAlign: 'center' }}><${Spin} /></div><//>`;
-    if (srcs.error) return html`<${Card} title=${title} className="fill"><${Banner} type="danger" closeIcon=${null} description=${`读不到语料表：${srcs.error}`} /><//>`;
+    if (srcs.error) return html`<${Card} title=${title} className="fill"><${Notice} title="读不到语料表" err=${srcs.error} style=${{ margin: '0 18px' }} /><//>`;
     const s = srcs.find((x) => x.key === query.src) || srcs[0];
     return html`<${Card} title=${title} className="fill" bodyClass="flush" note=${html`<span><b className="num">${s.table}</b>：${s.use}</span>`}>
       ${srcs.length > 1 && html`<div className="td-bar" style=${{ padding: '0 18px 10px' }}>
@@ -2188,7 +2297,8 @@
           ${srcs.map((x) => html`<${Radio} key=${x.key} value=${x.key}>${x.name}${x.exists ? html` <b className="num">${x.rows >= 10000 ? `~${fmt(Math.round(x.rows / 1000) / 10)} 万` : fmt(x.rows)}</b>` : html` <span className="muted">未入库</span>`}<//>`)}
         <//></div>`}
       ${s.exists ? html`<${CorpusTable} key=${s.key} ds=${ds} s=${s} query=${query} />`
-        : html`<div style=${{ padding: '0 18px' }}><${Banner} type="warning" closeIcon=${null} description=${html`<span>MySQL 里还没有表 <b className="num">${s.table}</b>。入库：<code>${s.hint}</code></span>`} /></div>`}
+        : html`<div style=${{ padding: '0 18px' }}><${Notice} type="info" title=${html`还没有表 <span className="num">${s.table}</span>`}>
+          <${Points} style=${{ marginTop: 6, gap: 6 }} items=${[['db', html`在命令行入库：<code>${s.hint}</code>`], ['link', html`或到 <a onClick=${() => go('dmap')}>数据地图 → 补齐缺的表</a> 一键建表补数据`]]} /><//></div>`}
     <//>`;
   }
 
@@ -2205,7 +2315,13 @@
     </div>`;
   }
 
-  const LT_HELP = '按《文旅标注核心任务与 AI 模型标注用例》和《标注规则 T1-T4》，让大模型代替标注员打标签，产出带多模态思维链（感知 + 五步推理）的训练（微调）数据。每个数据集「新建标注任务」后在后台排队依次跑：CS / GE / NAR 没有现成语料，从生成训练数据开始，填生成条数即可（几通 / 几版自动配置，到条数就停），每条生成后接着写思维链，失败的最后补写；IMG 图片已在库里，直接标注；SEN 直接读客户评论表，看图 + 文字标注、写思维链，结果写回评论表的 AI 结果列（人工复核过的不动）。任务记录、进度、日志存 MySQL，服务重启后还在。「标注结果」看思维链和生成样本（交付格式也从这里导出）。每个数据集用到的原始资料在左侧「原始语料」页。';
+  const LT_HELP = [
+    '按《标注规则 T1-T4》让大模型代替标注员，产出带思维链的微调数据',
+    'CS / GE / NAR：先生成数据再写思维链，填条数就行，到数就停',
+    'IMG：图片已在库里，直接标注',
+    'SEN：读客户评论表，看图 + 文字标注，结果写回 AI 结果列（人工复核过的不动）',
+    '任务排队依次跑；记录、进度、日志存 MySQL，重启后还在',
+    '「标注结果」看思维链、导出交付格式；原始资料在「原始语料」页'];
 
   function LabelPage({ query, cities }) {
     const ds = LT_DS.some(([k]) => k === query.ds) ? query.ds : 'img';
@@ -2237,9 +2353,8 @@
         <//>
         <${Button} theme="solid" icon=${html`<${Ic.IconPlus} />`} disabled=${!ready} onClick=${() => { refreshMeta(); setCreating(true); }}>新建标注任务<//>
       <//>
-      ${meta && !meta.has_key && html`<${Banner} type="danger" fullMode=${false} bordered closeIcon=${null} style=${{ flex: 'none' }}
-        description=${html`<span>还没有 AI 的 API Key，任务跑不起来：先到 <a onClick=${() => go('settings')}>设置 → AI 判断</a> 填写</span>`} />`}
-      ${!ready ? html`<${Card} title=${LT_NAME[ds]} className="fill"><${Banner} type="info" closeIcon=${null} description=${info.reason} />
+      ${meta && !meta.has_key && html`<${Notice} type="warning" title="还没有 AI 的 API Key" style=${{ flex: 'none' }}>标注任务跑不起来：先到 <a onClick=${() => go('settings')}>设置 → AI 判断</a> 填写<//>`}
+      ${!ready ? html`<${Card} title=${LT_NAME[ds]} className="fill"><${Notice} type="info" title="这个数据集还没接入" style=${{ margin: '0 18px' }}>${info.reason}<//>
 <//>`
         : tid ? html`<${LtTaskDetail} id=${tid} onBack=${() => go('label', { ds })} />`
           : view === 'results' ? (ds === 'img' ? html`<${ImgResults} query=${query} cities=${cities} meta=${meta} tick=${tick} />` : html`<${CotResults} ds=${ds} meta=${meta} query=${query} tick=${tick} />`)
@@ -2263,7 +2378,7 @@
 
   function useDataSources() {
     const [list, setList] = useState(null);
-    const load = useCallback(async () => { try { setList((await api('/api/datasources')).items); } catch (e) { Toast.error(e.message); } }, []);
+    const load = useCallback(async () => { try { setList((await api('/api/datasources')).items); } catch (e) { say.err(e, '读取数据源失败'); } }, []);
     useEffect(() => { load(); }, []);
     return [list, load];
   }
@@ -2283,7 +2398,7 @@
     };
     const save = async () => {
       setBusy(true);
-      try { const r = await post('/api/datasources', body()); Toast.success('已保存'); onSaved && onSaved(r); onClose(); } catch (e) { Toast.error(e.message); }
+      try { const r = await post('/api/datasources', body()); say.ok('数据源已保存'); onSaved && onSaved(r); onClose(); } catch (e) { say.err(e, '保存失败'); }
       setBusy(false);
     };
     return html`<${Modal} title=${f.id ? `编辑数据源 · ${value.name}` : '新增数据源'} visible=${true} onCancel=${onClose} width=${560}
@@ -2300,10 +2415,11 @@
         <${Field} label="库名"><${Input} value=${f.database} onChange=${set('database')} placeholder="迁移目标的库不存在会自动建" style=${{ flex: 1 }} /><//>
         <${Field} label="备注"><${Input} value=${f.note} onChange=${set('note')} placeholder="可选" style=${{ flex: 1 }} /><//>
       </div>
-      ${test && !test.loading && html`<${Banner} style=${{ marginTop: 14 }} type=${test.ok ? (test.db_exists ? 'success' : 'warning') : 'danger'} closeIcon=${null}
-        description=${test.ok ? `连通了：${test.version}，用时 ${test.ms} ms；${test.db_exists ? `库 ${f.database} 里有工作台的表 ${test.tables} / ${test.total} 张` : `库 ${f.database} 还不存在（当迁移目标时会自动建）`}`
-          : `没连通：${test.error}`} />`}
-      <div className="muted sm" style=${{ marginTop: 12 }}>密码存在工作台设置里（MySQL 表 hq_app_settings），页面上不回显。</div>
+      ${test && !test.loading && (test.ok
+        ? html`<${Notice} type=${test.db_exists ? 'success' : 'warning'} title=${`连通了 · ${test.ms} ms`} style=${{ marginTop: 14 }}>
+            ${test.version} · ${test.db_exists ? html`库 <b>${f.database}</b> 里有工作台的表 ${test.tables} / ${test.total} 张` : html`库 <b>${f.database}</b> 还不存在，当迁移目标时会自动建`}<//>`
+        : html`<${Notice} title="没连通" err=${test.error} style=${{ marginTop: 14 }} />`)}
+      <div className="muted sm" style=${{ marginTop: 12 }}><${Ic.IconLock} size="small" style=${{ verticalAlign: -2, marginRight: 4 }} />密码只存在工作台设置里，页面上不回显。</div>
     <//>`;
   }
 
@@ -2317,12 +2433,14 @@
       let r; try { r = await post('/api/datasources/test', { id: s.id }); } catch (e) { r = { ok: false, error: e.message }; }
       setTests((o) => ({ ...o, [s.id]: r }));
     };
-    const remove = (s) => Modal.confirm({
-      title: `删除数据源「${s.name}」？`, content: '只删工作台里保存的连接信息，不动数据库。',
-      onOk: async () => { try { await post('/api/datasources/delete', { id: s.id }); Toast.success('已删除'); load(); } catch (e) { Toast.error(e.message); } },
+    const remove = (s) => confirmBox({
+      title: `删除数据源「${s.name}」`, danger: true, okText: '删除',
+      points: [['del', '只删工作台里保存的连接信息（地址、账号、密码）'], ['keep', '数据库和里面的数据都不动，之后可以再加回来']],
+      onOk: async () => { try { await post('/api/datasources/delete', { id: s.id }); say.ok('数据源已删除'); load(); } catch (e) { say.err(e, '删除失败'); } },
     });
     return html`<${Card} title="数据源" sub=${list ? `${list.length} 个` : ''} style=${{ flex: 'none' }}
-        help="数据地图切换着看、迁移时选源和目标用。第一个是工作台当前连的库（config.yaml，只读）；其余在这里加。密码只存不回显。"
+        note="数据地图切换着看、迁移时选源和目标"
+        help=${['第一个是工作台当前连的库（来自 config.yaml，只读）', '其余在这里加', '密码只存不回显']}
         extra=${html`<${Button} size="small" icon=${html`<${Ic.IconPlus} />`} onClick=${() => setEdit({})}>新增<//>
           <${Button} size="small" theme="borderless" onClick=${() => go('dmap')}>去数据地图<//>`}>
       ${!list ? html`<${Spin} />` : html`<div className="ds-list">${list.map((s) => {
@@ -2355,7 +2473,7 @@
       api(`/api/dm/table?${qs({ ds, name })}`).then(setD).catch((e) => setErr(e.message));
     }, [ds, name]);
     const count = async () => { setCnt({ loading: true }); try { setCnt(await api(`/api/dm/count?${qs({ ds, name })}`)); } catch (e) { setCnt({ error: e.message }); } };
-    const copy = async () => { try { await navigator.clipboard.writeText(d.ddl); Toast.success('DDL 已复制'); } catch (e) { Toast.error('浏览器不让复制'); } };
+    const copy = async () => { try { await navigator.clipboard.writeText(d.ddl); say.ok('建表语句已复制'); } catch (e) { say.warn('没能复制', '浏览器不允许网页写剪贴板，手动选中复制'); } };
     const colCols = [
       { title: '字段', dataIndex: 'name', width: 210, render: (v, r) => html`<span className="num nw">${v}</span>
           ${d.pk.includes(v) && html` <${Tag} size="small" color="violet">主键<//>`}${r.generated && html` <${Tag} size="small" color="cyan">生成列<//>`}
@@ -2366,7 +2484,7 @@
     ];
     return html`<${SideSheet} visible=${!!name} onCancel=${onClose} closeOnEsc width=${1080} bodyStyle=${{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
         title=${html`<span className="num">${name}</span>${d && d.desc && html`<span className="muted sm" style=${{ marginLeft: 10, fontWeight: 400 }}>${d.group} · ${d.desc}</span>`}`}>
-      ${err ? html`<${Banner} type="danger" closeIcon=${null} description=${err} />` : !d ? html`<${Spin} />` : !d.exists
+      ${err ? html`<${Notice} title="读不到这张表" err=${err} />` : !d ? html`<${Spin} />` : !d.exists
         ? html`<${Empty} description=${`这个数据源上还没有 ${name}`} />`
         : html`<${Tabs} activeKey=${tab} onChange=${setTab} type="button" className="dm-tabs">
           <${TabPane} tab="概况与字段" itemKey="cols">
@@ -2403,8 +2521,8 @@
       setErr(null);
       api(`/api/dm/preview?${qs({ ds, name: t.name, offset: page * size, limit: size })}`).then(setP).catch((e) => setErr(e.message));
     }, [ds, t.name, page]);
-    if (t.blocked) return html`<${Banner} type="warning" closeIcon=${null} description="这张表存着 AI Key 和数据源密码，不给阅览。" />`;
-    if (err) return html`<${Banner} type="danger" closeIcon=${null} description=${err} />`;
+    if (t.blocked) return html`<${Notice} type="warning" title="这张表不能阅览">里面存着 AI Key 和数据源密码；字段和建表语句照常可看<//>`;
+    if (err) return html`<${Notice} title="读不到数据" err=${err} />`;
     if (!p) return html`<${Spin} />`;
     const show = (v) => (v == null ? html`<span className="muted">NULL</span>` : typeof v === 'string' ? v.slice(0, 120) : String(v));
     const masked = p.columns.filter((c) => c.masked).map((c) => c.name);
@@ -2445,7 +2563,7 @@
     const hasSettings = tables.includes(settingsTable);
     const start = async () => {
       setBusy(true);
-      try { const j = await post('/api/dm/migrate', { ...o, tables }); Toast.success('已开始迁移'); onStarted(j); onClose(); } catch (e) { Toast.error(e.message); }
+      try { const j = await post('/api/dm/migrate', { ...o, tables }); say.ok('迁移已开始', '右侧任务列表看进度'); onStarted(j); onClose(); } catch (e) { say.err(e, '迁移没开始'); }
       setBusy(false);
     };
     const opts = (sources || []).map((s) => ({ value: s.id, label: dsLabel(s) }));
@@ -2457,21 +2575,26 @@
         <${Field} label="目标"><${Select} value=${o.to} onChange=${set('to')} optionList=${opts.filter((x) => x.value !== o.from)} style=${{ flex: 1 }}
           placeholder="先在 设置 → 数据源 里加" emptyContent="没有别的数据源：先在 设置 → 数据源 里加" /><//>
         <${Field} label="表"><div className="dm-tags">${tables.map((n) => html`<${Tag} key=${n} size="small" color=${(missing || []).includes(n) ? 'amber' : undefined}>${n}<//>`)}</div><//>
-        ${(missing || []).length > 0 && html`<${Field} label="源库没有"><div className="sm" style=${{ lineHeight: 1.6 }}>黄色的 ${missing.length} 张源库里没有：在目标库按项目建表语句建表（带完整注释），
-          ${o.schema_only ? '只建表' : '空表再从 data/ 补数据（参考资料、客户景区 CSV、携程主档、前身项目交付数据），补不了的建空表'}</div><//>`}
+        ${(missing || []).length > 0 && html`<${Field} label="源库没有"><div className="sm" style=${{ lineHeight: 1.6 }}>黄色的 <b>${missing.length}</b> 张：在目标库按项目建表语句建表${o.schema_only ? '' : '，再从 data/ 补数据（补不了的留空表）'}
+          <${Help} text="data/ 里有参考资料、客户景区 CSV、携程主档、前身项目交付数据" /></div><//>`}
         <${Field} label="目标已有同名表"><${RadioGroup} type="button" value=${o.if_exists} onChange=${set('if_exists')}>
           ${IF_EXISTS_OPT.map(([k, t]) => html`<${Radio} key=${k} value=${k}>${t}<//>`)}<//><//>
         <${Field} label="写入"><${RadioGroup} type="button" value=${o.mode} onChange=${set('mode')}>${MODE_OPT.map(([k, t]) => html`<${Radio} key=${k} value=${k}>${t}<//>`)}<//><//>
         <${Field} label="其他"><${Checkbox} checked=${o.schema_only} onChange=${chk('schema_only')}>只建表不推数<//>
-          <${Checkbox} checked=${o.resume} onChange=${chk('resume')}>断点续推（从目标已有的最大主键往后）<//>
-          <${Checkbox} checked=${o.comments} onChange=${chk('comments')}>迁完把目标表注释同步成项目的<//>
+          <${Checkbox} checked=${o.resume} onChange=${chk('resume')}>断点续推 <${Help} text="从目标表已有的最大主键往后推，上次停了接着来" /><//>
+          <${Checkbox} checked=${o.comments} onChange=${chk('comments')}>同步注释 <${Help} text="迁完把目标表的表 / 字段注释改成项目统一的说明" /><//>
           <span className="lbl">并行</span><${InputNumber} hideButtons value=${o.workers} onChange=${set('workers')} min=${1} max=${8} style=${{ width: 80 }} suffix="张" /><//>
-        ${danger && html`<${Field} label="确认"><${Input} value=${o.confirm} onChange=${set('confirm')} placeholder=${`会删掉目标库同名表的数据：输入目标库名 ${to ? to.database : ''} 确认`} style=${{ flex: 1 }} /><//>`}
-        ${hasSettings && html`<${Field} label="设置表"><${Checkbox} checked=${o.confirm_settings} onChange=${chk('confirm_settings')}>
-          ${settingsTable} 存着 AI Key 和数据源密码，迁过去目标库能看到；确认要迁<//><//>`}
+        ${danger && html`<${Field} label="确认"><div style=${{ flex: 1 }}>
+          <${Notice} type="danger" title="会删掉目标库同名表的数据" style=${{ marginBottom: 8 }}>输入目标库名 <b className="num">${to ? to.database : ''}</b> 确认<//>
+          <${Input} value=${o.confirm} onChange=${set('confirm')} placeholder=${to ? to.database : ''} /></div><//>`}
+        ${hasSettings && html`<${Field} label="设置表"><div className=${'del-src' + (o.confirm_settings ? ' on' : '')} style=${{ marginTop: 0, flex: 1 }} onClick=${() => setO((x) => ({ ...x, confirm_settings: !x.confirm_settings }))}>
+          <${Checkbox} checked=${o.confirm_settings} />
+          <div><b>确认要迁 <span className="num">${settingsTable}</span></b><div className="d">里面存着 AI Key 和数据源密码，迁过去目标库的人能看到</div></div></div><//>`}
       </div>
-      <div className="muted sm" style=${{ marginTop: 14 }}>目标库不存在会自动建；源库有的表按源库的 DDL 建（字符集排序按目标版本自动适配），生成列不推、目标自己算；
-        推完逐表核对行数。和命令行 <span className="num">python run.py migrate</span> 是同一套逻辑。</div>
+      <div className="form-note" style=${{ marginTop: 16 }}><${Points} items=${[
+        ['db', '目标库不存在会自动建；表按源库的建表语句建，字符集自动适配目标版本'],
+        ['ok', '推完逐表核对行数；生成列不推，目标自己算'],
+        ['info', html`和命令行 <code>python run.py migrate</code> 是同一套逻辑`]]} /></div>
     <//>`;
   }
 
@@ -2497,10 +2620,11 @@
       return () => { alive = false; clearInterval(t); };
     }, [cur]);
     const ST = { running: ['blue', '进行中'], done: ['green', '完成'], failed: ['red', '有失败'], stopped: ['grey', '已停止'] };
-    const stop = async () => { try { await post(`/api/dm/migrations/${cur}/stop`); Toast.info('正在停止'); } catch (e) { Toast.error(e.message); } };
+    const stop = async () => { try { await post(`/api/dm/migrations/${cur}/stop`); say.info('正在停止', '正在推的表写完当前这段就停，已写入的保留'); } catch (e) { say.err(e, '停止失败'); } };
     const items = (list && list.items) || [];
     return html`<${Card} title="迁移 / 补表任务" sub=${items.length ? `${items.length} 个` : ''} className="fill" bodyClass="scroll"
-        help="本次服务启动以来的迁移和补表任务（服务重启后清空，写进去的数据不受影响）。停止：正在推的表写完当前这段就停，已写入的保留，之后选「断点续推」接着推；补表只往空表里写，重跑会接着补没写的表。">
+        note="本次启动以来的迁移和补表任务"
+        help=${['服务重启后列表清空，写进去的数据不受影响', '停止：当前这段写完就停，已写的保留；之后选「断点续推」接着来', '补表只往空表里写，重跑会接着补没写的']}>
       ${!items.length && html`<${Empty} description=${empty} />`}
       ${items.map((j) => html`<div key=${j.id} className=${'job-item' + (cur === j.id ? ' on' : '')} onClick=${() => setCur(cur === j.id ? null : j.id)}>
         <div style=${{ display: 'flex', gap: 8, alignItems: 'center' }}><${Tag} size="small" color=${ST[j.status][0]}>${j.stopping ? '停止中' : ST[j.status][1]}<//>
@@ -2530,7 +2654,7 @@
     const needConfirm = o.fill && o.copy_from && (o.tables || []).includes(settingsTable);
     const start = async () => {
       setBusy(true);
-      try { const j = await post('/api/dm/ensure', { ds, ...o }); Toast.success('已开始补表'); onStarted(j); onClose(); } catch (e) { Toast.error(e.message); }
+      try { const j = await post('/api/dm/ensure', { ds, ...o }); say.ok('补表已开始', '右侧任务列表看进度'); onStarted(j); onClose(); } catch (e) { say.err(e, '补表没开始'); }
       setBusy(false);
     };
     return html`<${Modal} title=${`补齐缺的表 · ${cur ? cur.name : ds}`} visible=${true} onCancel=${onClose} width=${760}
@@ -2541,18 +2665,21 @@
           <${Field} label="数据"><${Checkbox} checked=${o.fill} onChange=${(e) => setO((x) => ({ ...x, fill: !!e.target.checked }))}>建好后往空表里写数据<//>
             ${o.fill && html`<span className="lbl">数据从</span><${Select} value=${o.copy_from} onChange=${(v) => setO((x) => ({ ...x, copy_from: v || '' }))} style=${{ width: 300 }}
               optionList=${[{ value: '', label: 'data/ 目录（项目自带的数据文件）' }, ...(sources || []).filter((s) => s.id !== ds).map((s) => ({ value: s.id, label: `复制自 ${dsLabel(s)}` }))]} />`}<//>
-          ${needConfirm && html`<${Field} label="设置表"><${Checkbox} checked=${o.confirm_settings} onChange=${(e) => setO((x) => ({ ...x, confirm_settings: !!e.target.checked }))}>
-            ${settingsTable} 存着 AI Key 和数据源密码，复制过来这个库的人都能看到；确认要复制<//><//>`}
+          ${needConfirm && html`<${Field} label="设置表"><div className=${'del-src' + (o.confirm_settings ? ' on' : '')} style=${{ marginTop: 0, flex: 1 }} onClick=${() => setO((x) => ({ ...x, confirm_settings: !x.confirm_settings }))}>
+            <${Checkbox} checked=${o.confirm_settings} />
+            <div><b>确认要复制 <span className="num">${settingsTable}</span></b><div className="d">里面存着 AI Key 和数据源密码，复制过来这个库的人都能看到</div></div></div><//>`}
         </div>
         <div style=${{ maxHeight: 440, overflow: 'auto' }}><table className="dm-t sm"><thead><tr><th style=${{ width: 34 }}><${Checkbox} checked=${(o.tables || []).length === miss.length}
             onChange=${(e) => setO((x) => ({ ...x, tables: e.target.checked ? miss.map((i) => i.name) : [] }))} /></th><th>缺的表</th><th>${o.fill ? (o.copy_from ? '数据' : '数据从哪来') : ''}</th></tr></thead>
           <tbody>${miss.map((i) => html`<tr key=${i.name}><td><${Checkbox} checked=${(o.tables || []).includes(i.name)} onChange=${(e) => pick(i.name, e.target.checked)} /></td>
             <td><div className="cell-2"><div className="t num">${i.name}</div><div className="d">${i.group} · ${i.desc}</div></div></td>
-            <td className="sm">${!o.fill ? html`<span className="muted">只建表</span>` : o.copy_from ? html`<span className="muted">源库有就复制，没有按右边方式补</span>`
+            <td className="sm">${!o.fill ? html`<span className="muted">只建表</span>` : o.copy_from ? html`<span className="muted">源库有就复制，没有就从 data/ 补</span>`
               : i.fill ? html`${i.fill.how}${/建空表/.test(i.fill.how) ? '' : i.fill.files ? html` <${Tag} size="small" color="green">文件在<//>` : html` <${Tag} size="small" color="amber">文件不在，建空表<//>`}` : '—'}</td></tr>`)}
           </tbody></table></div>
-        <div className="muted sm" style=${{ marginTop: 10 }}>按项目建表语句建（表 / 字段注释齐全，排序规则跟客户景区表一致）；只往空表里写，已有数据的表不动。
-          和命令行 <span className="num">python run.py ensure-tables</span> 是同一套逻辑。</div></div>`}
+        <div className="form-note" style=${{ marginTop: 12 }}><${Points} items=${[
+          ['db', '按项目建表语句建，表 / 字段注释齐全'],
+          ['keep', '只往空表里写，已有数据的表不动'],
+          ['info', html`和命令行 <code>python run.py ensure-tables</code> 是同一套逻辑`]]} /></div></div>`}
     <//>`;
   }
 
@@ -2567,16 +2694,18 @@
     const gen = items.reduce((n, t) => n + t.columns.filter((c) => c.generated).length, 0);
     const apply = async () => {
       setBusy(true);
-      try { const r = await post('/api/dm/comments/apply', { ds, tables: items.map((t) => t.name) }); setRes(r); Toast.success('注释已同步'); onApplied && onApplied(); } catch (e) { Toast.error(e.message); }
+      try { const r = await post('/api/dm/comments/apply', { ds, tables: items.map((t) => t.name) }); setRes(r); say.ok('注释已同步'); onApplied && onApplied(); } catch (e) { say.err(e, '同步注释失败'); }
       setBusy(false);
     };
     return html`<${Modal} title="同步表 / 字段注释" visible=${true} onCancel=${onClose} width=${860}
         footer=${html`<${Button} onClick=${onClose}>${res ? '关闭' : '取消'}<//>${!res && html`<${Button} theme="solid" loading=${busy} disabled=${!items.length} onClick=${apply}>同步 ${items.length} 张表<//>`}`}>
-      ${!d ? html`<${Spin} />` : d.error ? html`<${Banner} type="danger" closeIcon=${null} description=${d.error} />`
+      ${!d ? html`<${Spin} />` : d.error ? html`<${Notice} title="对比注释失败" err=${d.error} />`
         : res ? html`<pre className="log" style=${{ maxHeight: 420 }}>${(res.log || []).join('\n') || '没有要改的'}</pre>`
         : !items.length ? html`<${Empty} description="这个库里工作台的表，注释都和项目一致" />` : html`<div>
-        <div className="sm" style=${{ marginBottom: 8 }}>${items.length} 张表的注释和项目不一致（项目的注释统一维护在 <span className="num">workbench/repositories/table_docs.py</span>）。
-          同步只改注释：沿用库里原来的列定义（类型、默认值、可空不变）${gen ? `；${gen} 个生成列的注释不改（改会重建表）` : ''}。</div>
+        <div className="form-note" style=${{ marginTop: 0, marginBottom: 10 }}><${Points} items=${[
+          ['info', html`<b>${items.length}</b> 张表的注释和项目不一致，展开看每个字段改成什么`],
+          ['keep', '只改注释，类型、默认值、可空都不变'],
+          ...(gen ? [['warn', `${gen} 个生成列的注释不改（改会重建表）`, 'warn']] : [])]} /></div>
         <div style=${{ maxHeight: 460, overflow: 'auto' }}>${items.map((t) => html`<details key=${t.name} className="dm-cm">
           <summary><b className="num">${t.name}</b> <span className="muted sm">${t.table ? '表注释、' : ''}${t.columns.length} 个字段</span></summary>
           <table className="dm-t sm"><thead><tr><th style=${{ width: 180 }}>字段</th><th>库里现在</th><th>改成</th></tr></thead><tbody>
@@ -2629,8 +2758,9 @@
         <${Card} className="fill" bodyClass="scroll flush" title="表清单" sub=${cur ? `${cur.name} · ${cur.database}${d ? ' · ' + d.version : ''}` : ''}
           extra=${html`<${Input} size="small" value=${kw} onChange=${setKw} showClear placeholder="搜表名 / 说明" style=${{ width: 200 }} prefix=${html`<${Ic.IconSearch} style=${{ marginLeft: 6 }} />`} />
             <${Button} size="small" icon=${html`<${Ic.IconRefresh} />`} onClick=${load} title="刷新" />`}
-          help="工作台用到的全部 MySQL 表：config.yaml tables 段 + import-ref 建的参考资料表，按用途分组。行数、大小是 information_schema 的估算值，点开表可精确计数。点一行看字段、DDL、数据；勾选后可迁移到别的数据源（这里没有的表也能勾：在目标库按项目建表语句建、从 data/ 补数据）。「补齐缺的表」在当前数据源上建缺的表并写入数据；「同步注释」把表 / 字段注释改成项目统一的说明。">
-          ${err ? html`<${Banner} type="danger" closeIcon=${null} description=${`连不上这个数据源：${err}`} style=${{ margin: 16 }} />` : !d ? html`<div style=${{ padding: 24 }}><${Spin} /></div>`
+          note="工作台用到的全部 MySQL 表，按用途分组"
+          help=${['行数、大小是估算值，点开表可精确计数', '点一行看字段、建表语句、数据', '勾选后可迁移到别的数据源（这里没有的表也能勾）', '「补齐缺的表」：在当前库建缺的表并写数据', '「同步注释」：把表 / 字段注释改成项目统一的说明']}>
+          ${err ? html`<${Notice} title="连不上这个数据源" err=${err} style=${{ margin: 16 }} />` : !d ? html`<div style=${{ padding: 24 }}><${Spin} /></div>`
             : html`<table className="dm-t">
               <thead><tr><th style=${{ width: 34 }}><${Checkbox} checked=${shown.filter(canSel).length > 0 && shown.filter(canSel).every((i) => sel.includes(i.name))}
                   onChange=${(e) => toggle(shown.filter(canSel).map((i) => i.name), e.target.checked)} /></th>
@@ -2821,7 +2951,7 @@
     const toggle = (p) => setFolded((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; });
     const pick = (q) => go('guide', q);
 
-    if (err) return html`<div className="page"><${Banner} type="danger" description=${err} /></div>`;
+    if (err) return html`<div className="page"><${Notice} title="读不到字段手册样例" err=${err} /></div>`;
     if (!d || !x) return html`<div className="page"><${Spin} /></div>`;
 
     // 右栏：媒体（图片 + bbox）
@@ -2834,7 +2964,8 @@
 
     return html`<div className="page fg">
       <${Card} title=${window.FG_STANDALONE ? '字段手册' : '数据集与样例'} style=${{ flex: 'none' }}
-        help="七个数据集的多模态思维链（ai-label/2.0）样例。中间是一条样本的完整 JSON；鼠标移到字段上看字段解释（类型、必填、取值、说明，以及它引用了谁、被谁引用），移到左侧连线上看这条引用的含义。点 ▸ 可折叠。样例由 docs/样例/build_standard_samples.py 生成并逐条校验。"
+        note="七个数据集的思维链样例（ai-label/2.0）"
+        help=${['鼠标移到字段上：看类型、必填、取值和引用关系', '移到左侧连线上：看这条引用的含义', '点 ▸ 折叠', html`样例由 <code>docs/样例/build_standard_samples.py</code> 生成并逐条校验`]}
         sub=${`${d.schema} · ${Object.keys(d.samples).length} 条样例`}
         extra=${html`<${RadioGroup} type="button" value=${task} onChange=${(e) => pick({ task: e.target.value })}>
           ${d.tasks.map((t) => html`<${Radio} key=${t.task} value=${t.task}>${t.task} ${t.name}<//>`)}
@@ -2928,7 +3059,7 @@
     images: ['图片采集', '景点图片', '已审核景区保留的 POI：进携程主页翻点评，把点评图片写进 MySQL'],
     gallery: ['图片库', '景点图片', '采到的点评图片，按城市 / 景区 / POI 筛选，点开看大图和图片信息'],
     label: ['AI 标注', '训练数据', '五个数据集建标注任务，后台排队跑：CS / GE / NAR 从生成到思维链一套做完，IMG / SEN 直接标注'],
-    corpus: ['原始语料', '训练数据', '每个数据集生成和标注用到的原始资料（客服对话包、讲解包、点评图片、评论表、已交付数据），只读；要建表补数据去「数据地图 → 补齐缺的表」'],
+    corpus: ['原始语料', '训练数据', '每个数据集用到的原始资料，只读；缺表去「数据地图 → 补齐缺的表」'],
     guide: ['字段手册', '训练数据', '七个数据集的多模态思维链样例：完整 JSON，鼠标移到字段或连线看解释'],
     jobs: ['任务中心', '系统', '所有后台任务在这里看：采集 / 审核、AI 标注、迁移 / 补表'],
     dmap: ['数据地图', '系统', '工作台用到的全部 37 张表：字段、DDL、阅览数据；补齐缺的表、同步注释、迁移到别的数据源'],
@@ -3012,8 +3143,8 @@
       try {
         const prefs = await post('/api/rpc/prefs', { reviewer: v.trim() });
         window.dispatchEvent(new CustomEvent('hq:prefs', { detail: { reviewer: prefs.reviewer } }));
-        Toast.success('已保存'); onSaved(); onClose();
-      } catch (e) { Toast.error(e.message); }
+        say.ok('核对人已保存'); onSaved(); onClose();
+      } catch (e) { say.err(e, '保存失败'); }
     };
     return html`<${Modal} title="设置核对人" visible=${visible} onOk=${save} onCancel=${onClose} okText="保存" cancelText="取消" width=${420}>
       <${Input} value=${v} onChange=${setV} placeholder="写入审核记录的 reviewer 字段" onEnterPress=${save} autoFocus />
