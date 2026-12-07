@@ -1,5 +1,6 @@
-"""数据访问层 · 点评图片：采集进度、图片入库、交付表（ODS）同步、图片查询与交付导出。"""
+"""数据访问层 · 点评图片：采集进度、图片入库、交付表（ODS）同步、图片查询与交付导出、打码区。"""
 import hashlib
+import json
 import re
 from workbench.core.db import DB, _jsonable, cursor, table_exists
 from workbench.repositories.scenic import _filters, _parse_info, _select, confirmed_pois
@@ -329,8 +330,14 @@ IMAGE_SORTS = {"collect": "i.id DESC", "publish": "i.review_publish_time DESC, i
                "size": "(i.width * i.height) DESC, i.id DESC"}
 
 
-def _image_where(scenic_id=None, poi_id=None, city=None, q=None, score_min=None):
+MASK_FILTERS = {"face": "i.mask_qty > 0", "none": "i.mask_qty = 0", "todo": "i.mask_qty IS NULL", "bad": "i.mask_qty < 0",
+                "manual": "i.mask_source = 'manual'"}  # 图片库「打码」筛选
+
+
+def _image_where(scenic_id=None, poi_id=None, city=None, q=None, score_min=None, mask=None):
     where, params = [], []
+    if mask in MASK_FILTERS:
+        where.append(MASK_FILTERS[mask])
     if scenic_id:
         where.append("i.scenic_id=%s"); params.append(scenic_id)
     if poi_id:
@@ -344,8 +351,8 @@ def _image_where(scenic_id=None, poi_id=None, city=None, q=None, score_min=None)
     return ("WHERE " + " AND ".join(where)) if where else "", params
 
 
-def images_query(scenic_id=None, poi_id=None, limit=50, offset=0, city=None, q=None, score_min=None, sort="collect"):
-    w, params = _image_where(scenic_id, poi_id, city, q, score_min)
+def images_query(scenic_id=None, poi_id=None, limit=50, offset=0, city=None, q=None, score_min=None, sort="collect", mask=None):
+    w, params = _image_where(scenic_id, poi_id, city, q, score_min, mask)
     order = IMAGE_SORTS.get(sort or "collect", IMAGE_SORTS["collect"])
     with cursor() as cur:
         cur.execute(f"SELECT COUNT(*) n FROM {IMAGE_TABLE} i {w}", params)
@@ -353,11 +360,101 @@ def images_query(scenic_id=None, poi_id=None, limit=50, offset=0, city=None, q=N
         cur.execute(f"""SELECT i.record_id, i.poi_id, i.poi_name, i.scenic_id, i.scenic_name, i.image_url, i.image_thumb_url, i.lon, i.lat,
                         i.province, i.city, i.district, i.total_count, i.comment_total, i.review_id, i.image_id, i.ctrip_image_id,
                         i.width, i.height, i.review_score, i.review_publish_time, i.review_content, i.review_url, i.tourist_type,
-                        i.collect_time, i.data_source, i.is_modified, c.poi_uri
+                        i.collect_time, i.data_source, i.is_modified, i.mask_qty, i.mask_regions, i.mask_source, i.mask_at, c.poi_uri
                         FROM {IMAGE_TABLE} i LEFT JOIN {CRAWL_TABLE} c ON c.scenic_id = i.scenic_id AND c.poi_id = i.poi_id
                         {w} ORDER BY {order} LIMIT %s OFFSET %s""", params + [int(limit), int(offset)])
         rows = _jsonable(list(cur.fetchall()))
+    for r in rows:
+        r["mask_regions"] = _regions(r.get("mask_regions"))
+        for k in ("image_id", "ctrip_image_id", "review_id"):  # 超过 2^53 的整数：给网页用字符串，不然 JS 会丢精度
+            if r.get(k) is not None:
+                r[k] = str(r[k])
     return dict(total=total, items=rows)
+
+
+# ---------------------------------------------------------------- 打码区（人脸等）
+def _regions(v):
+    if v in (None, ""):
+        return None
+    try:
+        v = json.loads(v) if isinstance(v, (str, bytes)) else v
+    except ValueError:
+        return None
+    return v if isinstance(v, list) else None
+
+
+def mask_get(image_id):
+    """一张图的打码区：dict(mask_qty, mask_regions, mask_source, mask_at)；图不在库里返回 None。"""
+    with cursor() as cur:
+        cur.execute(f"""SELECT mask_qty, mask_regions, mask_source, mask_at, image_url, width, height FROM {IMAGE_TABLE}
+                        WHERE image_id = %s ORDER BY (mask_source = 'manual') DESC, mask_at DESC LIMIT 1""", (int(image_id),))
+        r = cur.fetchone()
+    if not r:
+        return None
+    r = _jsonable([r])[0]
+    r["mask_regions"] = _regions(r["mask_regions"])
+    return r
+
+
+def mask_set(image_id, regions, source="auto", qty=None, keep_manual=True):
+    """写打码区：同一张图（image_id 相同）在各景区下的行一起改。
+    regions=None 且 qty=-1 表示图片打不开；keep_manual=True 时人工改过的不覆盖（自动检测用）。返回改了几行。"""
+    qty = len(regions or []) if qty is None else qty
+    js = None if regions is None else json.dumps(regions, ensure_ascii=False)
+    extra = " AND (mask_source IS NULL OR mask_source <> 'manual')" if keep_manual else ""
+    with cursor() as cur:
+        return cur.execute(f"""UPDATE {IMAGE_TABLE} SET mask_qty = %s, mask_regions = %s, mask_source = %s, mask_at = NOW()
+                               WHERE image_id = %s{extra}""", (qty, js, source, int(image_id))) or 0
+
+
+def mask_pending(f=None, limit=200, redo=False, after=0):
+    """要检测的图：每张图（image_id）一行，按 image_id 往后翻。redo=False 只要还没检测的；人工改过的永远不自动重检。"""
+    f = f or {}
+    w, params = _image_where(f.get("scenic_id") or None, f.get("poi_id") or None, f.get("city") or None, f.get("q") or None, None,
+                             None if redo else "todo")
+    w += (" AND " if w else "WHERE ") + "(i.mask_source IS NULL OR i.mask_source <> 'manual') AND i.image_id > %s"
+    with cursor() as cur:
+        cur.execute(f"""SELECT i.image_id, MIN(i.image_url) image_url FROM {IMAGE_TABLE} i {w}
+                        GROUP BY i.image_id ORDER BY i.image_id LIMIT %s""", params + [int(after), int(limit)])
+        return list(cur.fetchall())
+
+
+def mask_count(f=None, redo=False):
+    f = f or {}
+    w, params = _image_where(f.get("scenic_id") or None, f.get("poi_id") or None, f.get("city") or None, f.get("q") or None, None,
+                             None if redo else "todo")
+    w += (" AND " if w else "WHERE ") + "(i.mask_source IS NULL OR i.mask_source <> 'manual')"
+    with cursor() as cur:
+        cur.execute(f"SELECT COUNT(DISTINCT i.image_id) n FROM {IMAGE_TABLE} i {w}", params)
+        return cur.fetchone()["n"]
+
+
+def mask_stats():
+    """按图片（image_id）统计：还没检测 / 有打码区 / 没有 / 打不开 / 人工改过。"""
+    with cursor() as cur:
+        cur.execute(f"""SELECT COUNT(*) total, SUM(q IS NULL) todo, SUM(q > 0) face, SUM(q = 0) none, SUM(q < 0) bad, SUM(src = 'manual') manual,
+                        SUM(GREATEST(COALESCE(q, 0), 0)) regions
+                        FROM (SELECT image_id, MAX(mask_qty) q, MAX(mask_source) src FROM {IMAGE_TABLE} GROUP BY image_id) x""")
+        r = cur.fetchone() or {}
+    return {k: int(r.get(k) or 0) for k in ("total", "todo", "face", "none", "bad", "manual", "regions")}
+
+
+def mask_export(f=None):
+    """打码区清单（交付附带）：有打码区的图，一行一张（record_id 维度，和交付文件对得上）。"""
+    f = f or {}
+    w, params = _image_where(f.get("scenic_id") or None, f.get("poi_id") or None, f.get("city") or None, f.get("q") or None, None, "face")
+    import pymysql
+    conn = pymysql.connect(**{**DB, "cursorclass": pymysql.cursors.SSDictCursor})
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"""SELECT i.record_id, i.image_id, i.image_url, i.width, i.height, i.mask_regions, i.mask_source, i.mask_at
+                            FROM {IMAGE_TABLE} i {w} ORDER BY i.id""", params)
+            for r in cur:
+                r = _jsonable([r])[0]
+                r["mask_regions"] = _regions(r["mask_regions"]) or []
+                yield r
+    finally:
+        conn.close()
 
 
 def image_facets(city=None, scenic_id=None, q=None, limit=200):

@@ -82,7 +82,8 @@
       const items = s.items.filter((x) => !pred(x));
       return { ...s, items, total: s.total == null ? null : Math.max(0, s.total - (s.items.length - items.length)) };
     });
-    return { ...st, hasMore, loadMore: () => load(false), reload: () => load(true), remove };
+    const patch = (pred, fn) => setSt((s) => ({ ...s, items: s.items.map((x) => (pred(x) ? { ...x, ...fn(x) } : x)) }));  // 本地改几条（如打码区保存后）
+    return { ...st, hasMore, loadMore: () => load(false), reload: () => load(true), remove, patch };
   }
 
   function useHeight(ref) {
@@ -706,14 +707,68 @@
   }
 
   // ------------------------------------------------------------ 图片库
+  const MASK_TYPES = ['人脸', '人像', '车牌', '其他'];
+  const maskState = (x) => (x.mask_qty == null ? '还没检测人脸' : x.mask_qty < 0 ? '图片打不开，没检测' : x.mask_qty === 0 ? '没有人脸，不用打码'
+    : `${x.mask_qty} 处打码 · ${x.mask_source === 'manual' ? '人工改过' : '自动检测'}`);
+  /** 图片 + 打码区：打码区按 0~1000 归一化坐标盖一层模糊；edit 时可在图上拖框添加、点 × 删除 */
+  function MaskedImg({ src, regions, fit = 'cover', reveal = false, edit = false, onChange, onError, lazy }) {
+    const ref = useRef(null);
+    const [g, setG] = useState(null);
+    const [draft, setDraft] = useState(null);
+    const measure = () => {
+      const el = ref.current; const img = el && el.querySelector('img');
+      if (!img || !img.naturalWidth) return;
+      const cw = el.clientWidth, ch = el.clientHeight, nw = img.naturalWidth, nh = img.naturalHeight;
+      const k = fit === 'cover' ? Math.max(cw / nw, ch / nh) : Math.min(cw / nw, ch / nh);
+      setG({ ox: (cw - nw * k) / 2, oy: (ch - nh * k) / 2, w: nw * k, h: nh * k });
+    };
+    useEffect(() => {
+      const el = ref.current;
+      if (!el || !window.ResizeObserver) return undefined;
+      const ro = new ResizeObserver(measure); ro.observe(el);
+      return () => ro.disconnect();
+    }, [fit]); // eslint-disable-line
+    useEffect(() => setG(null), [src]);
+    const pos = (b) => ({ left: `${b[0] / 10}%`, top: `${b[1] / 10}%`, width: `${(b[2] - b[0]) / 10}%`, height: `${(b[3] - b[1]) / 10}%` });
+    const down = (e) => {
+      if (!edit || !g || e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const r = ref.current.getBoundingClientRect();
+      const pt = (ev) => [Math.round(Math.min(1000, Math.max(0, ((ev.clientX - r.left - g.ox) / g.w) * 1000))),
+        Math.round(Math.min(1000, Math.max(0, ((ev.clientY - r.top - g.oy) / g.h) * 1000)))];
+      const a = pt(e); let d = [...a, ...a]; setDraft(d);
+      const mv = (ev) => { const b = pt(ev); d = [a[0], a[1], b[0], b[1]]; setDraft(d); };
+      const up = () => {
+        window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); setDraft(null);
+        const bb = [Math.min(d[0], d[2]), Math.min(d[1], d[3]), Math.max(d[0], d[2]), Math.max(d[1], d[3])];
+        if (bb[2] - bb[0] >= 10 && bb[3] - bb[1] >= 10) onChange([...(regions || []), { bbox: bb, type: '人脸', src: 'manual' }]);
+      };
+      window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    };
+    const dn = draft && [Math.min(draft[0], draft[2]), Math.min(draft[1], draft[3]), Math.max(draft[0], draft[2]), Math.max(draft[1], draft[3])];
+    return html`<div className=${'mimg fit-' + fit} ref=${ref}>
+      <img src=${src} referrerPolicy="no-referrer" loading=${lazy ? 'lazy' : undefined} onLoad=${measure} onError=${onError} alt="" draggable=${false} />
+      ${g && ((regions || []).length || edit) ? html`<div className=${'mlayer' + (edit ? ' edit' : '')} onMouseDown=${down}
+          style=${{ left: g.ox, top: g.oy, width: g.w, height: g.h }}>
+        ${(regions || []).map((r, i) => html`<div key=${i} className=${'mreg' + (reveal ? ' reveal' : '') + (edit ? ' editing' : '')} style=${pos(r.bbox)}>
+          ${edit && html`<span className="t">${i + 1} · ${r.type || '人脸'}</span>
+            <button className="x" title="删除这个打码区" onMouseDown=${(e) => e.stopPropagation()}
+              onClick=${(e) => { e.stopPropagation(); onChange(regions.filter((_, k) => k !== i)); }}><${Ic.IconClose} size="small" /></button>`}</div>`)}
+        ${dn && html`<div className="mreg draft" style=${pos(dn)}></div>`}
+      </div>` : ''}
+    </div>`;
+  }
+
   function Thumb({ x, onOpen, selecting, selected, onToggle }) {
     const [bad, setBad] = useState(false);
+    const masked = x.mask_qty > 0;
     return html`<div className=${'ph' + (selecting ? ' selecting' : '') + (selected ? ' selected' : '')}
         onClick=${(e) => (selecting ? onToggle(e) : onOpen())} title=${`${x.scenic_name} / ${x.poi_name}`}>
       <span className="pick" title=${selected ? '取消选择' : '选择（Shift 连选）'} onClick=${(e) => { e.stopPropagation(); onToggle(e); }}></span>
       ${bad ? html`<div className="broken"><div><${Ic.IconImage} size="extra-large" /><div>图片加载失败</div></div></div>`
-        : html`<img loading="lazy" referrerPolicy="no-referrer" src=${x.image_thumb_url || x.image_url} onError=${() => setBad(true)} alt="" />`}
+        : html`<${MaskedImg} lazy src=${x.image_thumb_url || x.image_url} regions=${masked ? x.mask_regions : null} onError=${() => setBad(true)} />`}
       ${x.review_score != null && html`<span className="score">★ ${x.review_score}</span>`}
+      ${masked && html`<span className="mbadge" title=${maskState(x)}><${Ic.IconEyeClosed} size="small" /> 已打码</span>`}
       <div className="cap"><b>${x.poi_name}</b><span>${x.scenic_name} · ${(x.review_publish_time || '').slice(0, 10)}</span></div>
     </div>`;
   }
@@ -722,11 +777,37 @@
   function Viewer({ list, index, setIndex, onClose, onDelete }) {
     const x = list.items[index];
     const [bad, setBad] = useState(false);
-    useEffect(() => setBad(false), [index]);
+    const [edit, setEdit] = useState(null);  // 编辑中的打码区（null = 没在编辑）
+    const [reveal, setReveal] = useState(false);
+    const [mbusy, setMbusy] = useState('');
+    useEffect(() => { setBad(false); setEdit(null); setReveal(false); }, [index]);
     const prev = () => { if (index > 0) setIndex(index - 1); };
     const next = () => { if (index < list.items.length - 1) setIndex(index + 1); };
+    const applyMask = (r) => list.patch((y) => String(y.image_id) === String(x.image_id),
+      () => ({ mask_qty: r.mask_qty, mask_regions: r.mask_regions, mask_source: r.mask_source, mask_at: r.mask_at }));
+    const saveMask = async () => {
+      setMbusy('save');
+      try {
+        const r = await post('/api/images/mask', { image_id: String(x.image_id), regions: edit });
+        applyMask(r); setEdit(null);
+        say.ok(r.mask_qty ? `已保存 ${r.mask_qty} 处打码` : '已标记为不用打码', '同一张图在别的景区下也一起改；之后自动检测不会覆盖');
+      } catch (e) { say.err(e, '打码区没保存'); }
+      setMbusy('');
+    };
+    const redetect = async () => {
+      setMbusy('detect');
+      try {
+        const r = await post('/api/images/mask/detect', { image_id: String(x.image_id) });
+        applyMask(r); setEdit(null);
+        if (r.result === 'face') say.ok(`检测到 ${r.mask_qty} 张人脸`, '已记下打码区');
+        else if (r.result === 'none') say.info('没检测到人脸', '有漏的可以点「编辑打码区」手动框');
+        else say.warn('图片打不开', '链接可能已失效');
+      } catch (e) { say.err(e, '检测失败'); }
+      setMbusy('');
+    };
     useEffect(() => {
       const f = (e) => {
+        if (edit) { if (e.key === 'Escape') setEdit(null); return; }  // 编辑打码区时：Esc 退出编辑，不翻页
         if (e.key === 'Escape') onClose();
         else if (e.key === 'ArrowLeft') prev();
         else if (e.key === 'ArrowRight') next();
@@ -747,9 +828,11 @@
           <button className="close" title="关闭 (Esc)" onClick=${onClose}><${Ic.IconClose} /></button>
         </div>
         ${bad ? html`<div className="broken"><${Ic.IconImage} size="extra-large" /><div>图片加载失败</div><a href=${x.image_url} target="_blank" rel="noreferrer">打开原链接</a></div>`
-          : html`<img key=${x.record_id} src=${x.image_url} referrerPolicy="no-referrer" onError=${() => setBad(true)} alt="" />`}
-        <button className="nav l" disabled=${index === 0} onClick=${prev} title="上一张 (←)"><${Ic.IconChevronLeft} /></button>
-        <button className="nav r" disabled=${index >= list.items.length - 1} onClick=${next} title="下一张 (→)"><${Ic.IconChevronRight} /></button>
+          : html`<div className=${'vimg' + (edit ? ' editing' : '')}><${MaskedImg} key=${x.record_id} fit="contain" src=${x.image_url} onError=${() => setBad(true)}
+              regions=${edit || (x.mask_qty > 0 ? x.mask_regions : null)} reveal=${reveal} edit=${!!edit} onChange=${setEdit} /></div>`}
+        ${edit && html`<div className="vtip"><${Ic.IconEdit} size="small" /> 在图上拖一个框添加打码区，点框右上角 × 删除 · Esc 退出</div>`}
+        ${!edit && html`<button className="nav l" disabled=${index === 0} onClick=${prev} title="上一张 (←)"><${Ic.IconChevronLeft} /></button>
+        <button className="nav r" disabled=${index >= list.items.length - 1} onClick=${next} title="下一张 (→)"><${Ic.IconChevronRight} /></button>`}
       </div>
       <aside className="info">
         <h2>${x.poi_name}</h2>
@@ -761,6 +844,36 @@
           ${x.width && html`<${Tag} color="grey">${x.width} × ${x.height}<//>`}
         </div>
         <div className="quote">${x.review_content || html`<span className="muted">没有存点评内容（之前采的图片没存，重采后会有）</span>`}</div>
+        <div className="sec">打码区 <${Help} position="left" note="图里的人脸记成打码区，页面上默认盖住" text=${['自动检测用本地模型，不调 AI；采到新图会自动检测（设置里可关）',
+          '检测漏了、框错了：点「编辑打码区」手动拖框 / 删除，人工改过的不会被自动检测覆盖', '坐标按图片宽高归一化到 0~1000，交付时可导出打码区清单']} /></div>
+        <div className=${'mask-box' + (x.mask_qty > 0 ? ' on' : '')}>
+          ${edit ? html`<div>
+              <div className="mask-st"><b>编辑中 · ${edit.length} 处</b></div>
+              ${edit.length ? html`<div className="mask-list">${edit.map((r, i) => html`<div key=${i}>
+                <span className="num">${i + 1}</span>
+                <${Select} size="small" value=${r.type || '人脸'} style=${{ width: 92 }} optionList=${MASK_TYPES.map((t) => ({ value: t, label: t }))}
+                  onChange=${(v) => setEdit(edit.map((y, k) => (k === i ? { ...y, type: v } : y)))} />
+                <span className="muted sm">${r.src === 'auto' ? `自动 · ${r.score ?? ''}` : '人工'}</span>
+                <span style=${{ flex: 1 }}></span>
+                <${Button} size="small" theme="borderless" type="danger" icon=${html`<${Ic.IconDelete} />`} onClick=${() => setEdit(edit.filter((_, k) => k !== i))} /></div>`)}</div>`
+                : html`<div className="muted sm" style=${{ margin: '6px 0' }}>没有打码区：保存后这张图记为「不用打码」</div>`}
+              <div className="mask-act">
+                <${Button} size="small" theme="solid" loading=${mbusy === 'save'} onClick=${saveMask}>保存<//>
+                <${Button} size="small" onClick=${() => setEdit(null)}>取消<//>
+                ${edit.length > 0 && html`<${Button} size="small" theme="borderless" type="tertiary" onClick=${() => setEdit([])}>全部清空<//>`}
+              </div></div>`
+            : html`<div>
+              <div className="mask-st">${x.mask_qty > 0 ? html`<${Ic.IconEyeClosed} size="small" />` : ''}<b>${maskState(x)}</b></div>
+              ${x.mask_at && html`<div className="muted sm">更新于 ${x.mask_at}</div>`}
+              <div className="mask-act">
+                <${Button} size="small" icon=${html`<${Ic.IconEdit} />`} disabled=${bad} onClick=${() => { setReveal(false); setEdit(x.mask_regions ? x.mask_regions.map((r) => ({ ...r })) : []); }}>编辑打码区<//>
+                <${Button} size="small" icon=${html`<${Ic.IconScan} />`} loading=${mbusy === 'detect'} onClick=${redetect}>${x.mask_qty == null ? '检测人脸' : '重新检测'}<//>
+                ${x.mask_qty > 0 && html`<${Button} size="small" theme="borderless" icon=${html`<${reveal ? Ic.IconEyeClosed : Ic.IconEyeOpened} />`}
+                  onClick=${() => setReveal(!reveal)}>${reveal ? '盖住' : '看原图'}<//>`}
+                ${x.mask_qty > 0 && html`<${Button} size="small" theme="borderless" icon=${html`<${Ic.IconDownload} />`}
+                  onClick=${() => window.open(`/api/images/masked?image_id=${x.image_id}`, '_blank')}>打码后的图<//>`}
+              </div></div>`}
+        </div>
         <div className="sec">图片</div>
         <div className="kv">
           <span>record_id</span><div><${Text} copyable size="small">${x.record_id}<//></div>
@@ -807,6 +920,9 @@
           ['file', html`手册里的 19 个字段 <${Help} title="导出字段" text=${'record_id、poi_id、poi_name、scenic_id、scenic_name、image_url、lon、lat、province、city、district、total_count、review_id、image_id、width、height、collect_time、data_source、is_modified（不含分区字段 travel_date）'} />`],
           ['keep', '只含已审核景区当前保留的 POI 的图片'],
           ['ok', '真实数据不截断，按景区、POI 排序；Excel 直接打开']]} /><//>
+        <${Field} label="打码区"><div className="sm" style=${{ lineHeight: 1.7 }}>交付文件只有图片链接（原图）。人脸打码区另附一份清单：
+          <a href=${'/api/images/masks.jsonl' + (q ? '?' + q : '')} onClick=${() => say.info('开始下载打码区清单')}>下载打码区清单（JSONL）</a>
+          <${Help} text=${['一行一张有打码区的图，按 record_id 和交付文件对应', 'mask_regions 的 bbox 按图片宽高归一化到 0~1000，左上角为原点', '打码后的图片可在图片库大图里单张下载']} /></div><//>
       </div>
       <div style=${{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
         <${Button} onClick=${onClose}>取消<//>
@@ -817,11 +933,66 @@
     <//>`;
   }
 
+  const MASK_OPTS = [{ value: '', label: '全部图片' }, { value: 'face', label: '有打码区' }, { value: 'none', label: '没有人脸' }, { value: 'todo', label: '还没检测' },
+    { value: 'manual', label: '人工改过' }, { value: 'bad', label: '打不开' }];
+
+  /** 人脸打码：批量检测（当前筛选 / 全部），看进度和日志 */
+  function FaceModal({ f, scopeName, onClose, onDone }) {
+    const [d, reload] = usePoll(() => api('/api/faces'), 1500);
+    const [scope, setScope] = useState(f.city || f.scenic_id || f.poi_id || f.q ? 'cur' : 'all');
+    const [redo, setRedo] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const running = d && d.status === 'running';
+    const was = useRef(false);
+    useEffect(() => { if (was.current && d && !running) onDone(); was.current = !!running; }, [d && d.status]); // eslint-disable-line
+    const start = async () => {
+      setBusy(true);
+      try {
+        await post('/api/faces/start', { ...(scope === 'cur' ? { city: f.city, scenic_id: f.scenic_id, poi_id: f.poi_id, q: f.q, scope_name: scopeName } : {}), redo });
+        say.ok('开始检测人脸', '在这里看进度，关掉窗口也会继续'); reload();
+      } catch (e) { say.err(e, '没开始检测'); }
+      setBusy(false);
+    };
+    const stop = async () => { try { await post('/api/faces/stop', {}); reload(); } catch (e) { say.err(e, '停止失败'); } };
+    const st = (d && d.stats) || {};
+    return html`<${Modal} title="人脸打码" visible onCancel=${onClose} width=${620}
+        footer=${html`<${Button} onClick=${onClose}>关闭<//>${running ? html`<${Button} type="danger" onClick=${stop}>停止<//>`
+          : html`<${Button} theme="solid" loading=${busy} disabled=${!d || !d.available} onClick=${start}>开始检测<//>`}`}>
+      ${!d ? html`<${Spin} />` : html`<div>
+        ${!d.available && html`<${Notice} type="warning" title="人脸检测用不了" style=${{ marginBottom: 12 }}>${d.unavailable_reason}<//>`}
+        <div className="face-stats">
+          <div><b>${fmt(st.total)}</b><span>张图</span></div>
+          <div className="on"><b>${fmt(st.face)}</b><span>有打码区（共 ${fmt(st.regions)} 处）</span></div>
+          <div><b>${fmt(st.none)}</b><span>没有人脸</span></div>
+          <div className=${st.todo ? 'todo' : ''}><b>${fmt(st.todo)}</b><span>还没检测</span></div>
+        </div>
+        ${running ? html`<div style=${{ marginTop: 14 }}>
+            <div className="sm" style=${{ display: 'flex', gap: 8, alignItems: 'center' }}><${Spin} size="small" />
+              <b>${d.kind === 'auto' ? '自动检测新图' : '检测中'} · ${d.scope}</b><span className="grow" style=${{ flex: 1 }}></span>
+              <span className="num">${fmt(d.done)} / ${fmt(d.total)}</span></div>
+            <${Progress} percent=${pct(d.done, d.total)} showInfo=${false} size="small" style=${{ margin: '8px 0' }} />
+            <div className="muted sm">有人脸 ${fmt(d.face)} · 没有 ${fmt(d.none)}${d.bad ? ` · 打不开 ${fmt(d.bad)}` : ''}${d.fail ? ` · 没下载到 ${fmt(d.fail)}` : ''}</div></div>`
+          : html`<div className="form" style=${{ gridTemplateColumns: '72px minmax(0, 1fr)', marginTop: 16 }}>
+            <${Field} label="范围"><${RadioGroup} type="button" value=${scope} onChange=${(e) => setScope(e.target.value)}>
+              <${Radio} value="cur" disabled=${!(f.city || f.scenic_id || f.poi_id || f.q)}>${scopeName ? `当前筛选：${scopeName}` : '当前筛选（未筛选）'}<//><${Radio} value="all">全部<//><//><//>
+            <${Field} label="检测"><${Checkbox} checked=${redo} onChange=${(e) => setRedo(!!e.target.checked)}>已检测过的也重新检测
+              <${Help} text="人工改过打码区的图不动" /><//><//>
+          </div>`}
+        ${d.message && !running && html`<${Notice} type=${d.status === 'error' ? 'danger' : 'success'} title=${d.status === 'error' ? '上次检测出错' : '上次检测'} style=${{ marginTop: 14 }}>${d.message}<//>`}
+        <div className="form-note" style=${{ marginTop: 14 }}><${Points} items=${[
+          ['img', '每张图下载一次，用本地模型找人脸，不调 AI、不花钱'],
+          ['keep', '记下打码区（人脸外扩一圈），页面上默认盖住；交付可导出打码区清单'],
+          ['time', html`采到的新图${d.auto ? '每分钟自动检测一次' : '不会自动检测'}，在「设置 → 图片采集」里改`]]} /></div>
+        ${(d.log || []).length > 0 && html`<${LogBox} lines=${d.log} live=${running} title="人脸打码" style=${{ height: 180, marginTop: 14 }} />`}
+      </div>`}
+    <//>`;
+  }
+
   function GalleryPage({ query }) {
     const init = () => ({ city: query.city || '', scenic_id: query.scenic_id || '', poi_id: query.poi_id || '', score_min: query.score_min || '',
-      sort: query.sort || 'collect', q: query.q || '' });
+      sort: query.sort || 'collect', q: query.q || '', mask: query.mask || '' });
     const [f, setF] = useState(init);
-    useEffect(() => { setF(init()); }, [query.city, query.scenic_id, query.poi_id, query.q]); // eslint-disable-line
+    useEffect(() => { setF(init()); }, [query.city, query.scenic_id, query.poi_id, query.q, query.mask]); // eslint-disable-line
     const [scq, setScq] = useState('');
     const deb = useRef(null);
     const onScenicSearch = (v) => { clearTimeout(deb.current); deb.current = setTimeout(() => setScq(v || ''), 250); };
@@ -831,6 +1002,7 @@
     const box = useRef(null); const sentinel = useRef(null);
     const [vi, setVi] = useState(-1);
     const [expOpen, setExpOpen] = useState(false);
+    const [faceOpen, setFaceOpen] = useState(false);
     const [selMode, setSelMode] = useState(false);
     const [sel, setSel] = useState(() => new Set());
     const lastPick = useRef(-1);
@@ -884,7 +1056,10 @@
     let scenicOpts = (facets.scenics || []).map((x) => ({ value: x.id, label: `${x.name} · ${fmt(x.n)}` }));
     if (f.scenic_id && !scenicOpts.some((o) => o.value === f.scenic_id)) scenicOpts = [{ value: f.scenic_id, label: f.scenic_id }].concat(scenicOpts);
     const poiOpts = (facets.pois || []).map((x) => ({ value: String(x.id), label: `${x.name} · ${fmt(x.n)}` }));
-    const filtered = f.city || f.scenic_id || f.poi_id || f.score_min || f.q || f.sort !== 'collect';
+    const filtered = f.city || f.scenic_id || f.poi_id || f.score_min || f.q || f.mask || f.sort !== 'collect';
+    const scLabel = (scenicOpts.find((o) => o.value === f.scenic_id) || {}).label;
+    const scopeName = [f.city && shortCity(f.city), f.scenic_id && (scLabel || f.scenic_id).split(' · ')[0],
+      f.poi_id && ((poiOpts.find((o) => o.value === f.poi_id) || {}).label || '').split(' · ')[0], f.q].filter(Boolean).join(' · ');
     return html`<div className="page">
       <${HeadExtra}><span className="toolbar" style=${{ flex: 1, justifyContent: 'flex-end' }}>
           ${list.total != null && html`<span className="sub" style=${{ marginRight: 'auto' }}>共 ${fmt(list.total)} 张</span>`}
@@ -896,6 +1071,7 @@
                 onClick=${() => doDelete([...sel], exitSel)}>删除${sel.size ? `（${fmt(sel.size)}）` : ''}<//>
             </span>`
             : html`<${Button} icon=${html`<${Ic.IconCheckboxTick} />`} onClick=${() => setSelMode(true)} disabled=${!list.items.length}>选择<//>
+              <${Button} icon=${html`<${Ic.IconEyeClosed} />`} onClick=${() => setFaceOpen(true)}>人脸打码<//>
               <${Button} theme="solid" icon=${html`<${Ic.IconDownload} />`} onClick=${() => setExpOpen(true)}>导出 CSV<//>`}
           <${Select} value=${f.city} onChange=${(v) => set({ city: v || '', scenic_id: '', poi_id: '' })} optionList=${cityOpts} style=${{ width: 140 }} />
           <${Select} value=${f.scenic_id || undefined} placeholder="全部景区（可搜索）" optionList=${scenicOpts} style=${{ width: 240 }} filter remote
@@ -903,9 +1079,10 @@
           <${Select} value=${f.poi_id || undefined} placeholder=${f.scenic_id ? '全部 POI' : '先选景区'} disabled=${!f.scenic_id} optionList=${poiOpts}
             style=${{ width: 220 }} showClear onChange=${(v) => set({ poi_id: v || '' })} />
           <${Select} value=${f.score_min} onChange=${(v) => set({ score_min: v })} optionList=${SCORE_OPTS} style=${{ width: 120 }} />
+          <${Select} value=${f.mask} onChange=${(v) => set({ mask: v })} optionList=${MASK_OPTS} style=${{ width: 120 }} />
           <${Select} value=${f.sort} onChange=${(v) => set({ sort: v })} optionList=${SORT_OPTS} style=${{ width: 140 }}
             prefix=${html`<${Ic.IconSort} style=${{ marginLeft: 8, color: 'var(--ink-3)' }} />`} />
-          ${filtered && html`<${Button} theme="borderless" type="tertiary" onClick=${() => { setF({ city: '', scenic_id: '', poi_id: '', score_min: '', sort: 'collect', q: '' }); go('gallery'); }}>重置<//>`}
+          ${filtered && html`<${Button} theme="borderless" type="tertiary" onClick=${() => { setF({ city: '', scenic_id: '', poi_id: '', score_min: '', sort: 'collect', q: '', mask: '' }); go('gallery'); }}>重置<//>`}
         </span><//>
       <${Card} className="fill" bodyClass="flush">
         <div className="gallery" ref=${box}>
@@ -916,6 +1093,7 @@
         </div>
       <//>
       ${expOpen && html`<${ImageExport} city=${f.city} onClose=${() => setExpOpen(false)} />`}
+      ${faceOpen && html`<${FaceModal} f=${f} scopeName=${scopeName} onClose=${() => setFaceOpen(false)} onDone=${() => list.reload()} />`}
       ${vi >= 0 && html`<${Viewer} list=${list} index=${vi} setIndex=${setVi} onClose=${() => setVi(-1)}
         onDelete=${(ids) => doDelete(ids, () => { if (vi >= list.items.length - 1) setVi(Math.max(-1, list.items.length - 2)); })} />`}
     </div>`;
@@ -1230,7 +1408,7 @@
         const body = {};
         for (const k of [...AI_FIELDS, 'reviewer', 'throttle_ms', 'auto_search', 'auto_keep_similar', 'auto_approve', 'auto_approve_delay_ms', 'idle_skip',
           'idle_skip_sec', 'search_more', 'search_core_spots', 'max_extra', 'auto_address', 'auto_collect', 'collect_max_pages', 'collect_max_images',
-          'collect_empty_pages', 'collect_limit_streak', 'collect_cooldown_min', 'collect_daily_poi_cap', 'browser_restart_min']) body[k] = st[k];
+          'collect_empty_pages', 'collect_limit_streak', 'collect_cooldown_min', 'collect_daily_poi_cap', 'browser_restart_min', 'face_auto', 'face_label']) body[k] = st[k];
         if (key.trim()) body.ai_api_key = key.trim();
         const r = await post('/api/settings', body);
         setSt(r); setOrig(r); setKey('');
@@ -1309,6 +1487,8 @@
                 <span className="lbl">连续</span><${InputNumber} hideButtons value=${st.collect_empty_pages} onChange=${set('collect_empty_pages')} min=${0} style=${{ width: 90 }} suffix="页" /><span className="lbl">无新图换下一个</span><//>
               <${Field} label="被限流时"><span className="lbl">连续</span><${InputNumber} hideButtons value=${st.collect_limit_streak} onChange=${set('collect_limit_streak')} min=${1} style=${{ width: 80 }} suffix="个" />
                 <span className="lbl">POI 疑似限流就暂停</span><${InputNumber} hideButtons value=${st.collect_cooldown_min} onChange=${set('collect_cooldown_min')} min=${1} style=${{ width: 100 }} suffix="分钟" /><span className="lbl">，到时间自动继续</span><//>
+              <${Field} label="人脸打码">${sw('face_auto')}<span className="lbl">采到的新图自动检测人脸、记下打码区（本地模型，不调 AI）</span><//>
+              <${Field} label="标注前打码">${sw('face_label')}<span className="lbl">AI 标注（IMG / SEN）把图片发给模型前，先给人脸打码</span><//>
               <${Field} label="每日上限"><span className="lbl">每天最多采</span><${InputNumber} hideButtons value=${st.collect_daily_poi_cap} onChange=${set('collect_daily_poi_cap')} min=${0} style=${{ width: 110 }} suffix="个 POI" /><span className="lbl">0 = 不限；到了暂停到第二天</span><//>
             </div>
           <//>

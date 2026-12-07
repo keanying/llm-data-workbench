@@ -1,0 +1,138 @@
+"""人脸打码：本地检测人脸（OpenCV YuNet 模型，随仓库提供，CPU 即可，不调 AI、不联网）+ 马赛克。
+
+打码区（mask region）统一写成 {"bbox": [x1, y1, x2, y2], "type": "人脸", "src": "auto" | "manual", "score": 0.93}：
+bbox 按图片宽高归一化到 0~1000、左上角为原点（和 IMG 图特征的 bbox 同一口径），是「要打码的范围」——
+自动检测的已在人脸框外扩一圈（头发、耳朵也盖住），人工框的按画的范围。
+"""
+import io
+import threading
+from pathlib import Path
+
+MODEL = Path(__file__).resolve().parents[1] / "models" / "face_detection_yunet_2023mar.onnx"
+MIN_SCORE = 0.6     # 人脸置信度下限：低于这个不算
+PAD = 0.22          # 打码区 = 人脸框各边外扩 22%（上边多扩一点盖住头发）
+SCALES = (640, 1600)  # YuNet 适合 10~300 像素的脸：缩到长边 640 找大脸、1600 找小脸，合并去重
+TYPES = ("人脸", "人像", "车牌", "其他")  # 人工框可选的类型
+
+_local = threading.local()
+_err = None
+
+
+def available():
+    """(能用, 不能用的原因)。没装 opencv 或模型文件不在时返回原因，不抛错。"""
+    global _err
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        return False, "没装 opencv-python-headless（pip install -r requirements.txt）"
+    if not MODEL.exists():
+        return False, f"模型文件不在：{MODEL}"
+    if _err:
+        return False, _err
+    return True, ""
+
+
+def _detector(w, h, score):
+    import cv2
+    d = getattr(_local, "det", None)
+    if d is None or getattr(_local, "score", None) != score:
+        try:
+            cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # 不刷「Targets are not supported」之类的提示
+        except AttributeError:
+            pass
+        d = cv2.FaceDetectorYN.create(str(MODEL), "", (w, h), score, 0.3, 5000)
+        _local.det, _local.score = d, score
+    d.setInputSize((w, h))
+    return d
+
+
+def _open(data):
+    from PIL import Image, ImageOps
+    im = data if hasattr(data, "size") else Image.open(io.BytesIO(data))
+    im = ImageOps.exif_transpose(im)  # 手机照片按 EXIF 方向摆正，坐标和网页上看到的一致
+    return im.convert("RGB")
+
+
+def _iou(a, b):
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / u if u > 0 else 0
+
+
+def detect(data, min_score=MIN_SCORE):
+    """图片（bytes 或 PIL.Image）→ 打码区列表（按置信度从高到低）。没有人脸返回 []。"""
+    global _err
+    import cv2
+    import numpy as np
+    im = _open(data)
+    W, H = im.size
+    arr = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR)
+    faces = []
+    for s in sorted({min(1.0, side / max(W, H)) for side in SCALES}):  # 小图两个尺度一样，只跑一次
+        w, h = max(1, int(W * s)), max(1, int(H * s))
+        try:
+            _, out = _detector(w, h, float(min_score)).detect(arr if s == 1.0 else cv2.resize(arr, (w, h), interpolation=cv2.INTER_AREA))
+        except cv2.error as e:
+            _err = f"人脸检测模型加载失败：{e}"
+            raise
+        for r in (out if out is not None else []):
+            x, y, bw, bh, sc = float(r[0]) / s, float(r[1]) / s, float(r[2]) / s, float(r[3]) / s, float(r[-1])
+            if bw < 6 or bh < 6:
+                continue
+            faces.append((x, y, x + bw, y + bh, sc))
+    keep = []
+    for f in sorted(faces, key=lambda f: -f[4]):  # 两个尺度找到同一张脸：留置信度高的
+        if all(_iou(f, k) < 0.3 for k in keep):
+            keep.append(f)
+    regions = []
+    for x1, y1, x2, y2, sc in keep:
+        px, py = (x2 - x1) * PAD, (y2 - y1) * PAD
+        box = [max(0.0, x1 - px), max(0.0, y1 - py * 1.3), min(W, x2 + px), min(H, y2 + py)]
+        regions.append(dict(bbox=[int(round(box[0] / W * 1000)), int(round(box[1] / H * 1000)),
+                                  int(round(box[2] / W * 1000)), int(round(box[3] / H * 1000))],
+                            type="人脸", src="auto", score=round(sc, 3)))
+    return regions
+
+
+def clean(regions):
+    """页面 / 接口传来的打码区 → 合法列表（bbox 0~1000 整数、x1<x2、y1<y2，太小的丢掉）。不合法的条目跳过。"""
+    out = []
+    for r in regions or []:
+        if not isinstance(r, dict):
+            continue
+        b = r.get("bbox")
+        try:
+            x1, y1, x2, y2 = (max(0, min(1000, int(round(float(v))))) for v in b)
+        except (TypeError, ValueError):
+            continue
+        x1, x2 = sorted((x1, x2))
+        y1, y2 = sorted((y1, y2))
+        if x2 - x1 < 5 or y2 - y1 < 5:
+            continue
+        t = r.get("type") if r.get("type") in TYPES else "人脸"
+        item = dict(bbox=[x1, y1, x2, y2], type=t, src="auto" if r.get("src") == "auto" else "manual")
+        if isinstance(r.get("score"), (int, float)):
+            item["score"] = round(float(r["score"]), 3)
+        out.append(item)
+    return out[:50]
+
+
+def mosaic(data, regions, quality=90):
+    """按打码区给图片打马赛克，返回 JPEG bytes。每个区域横向约 10 块，块再小也不小于 6 像素。"""
+    from PIL import Image, ImageFilter
+    im = _open(data)
+    W, H = im.size
+    for r in clean(regions):
+        x1, y1, x2, y2 = r["bbox"]
+        box = (int(x1 * W / 1000), int(y1 * H / 1000), int(round(x2 * W / 1000)), int(round(y2 * H / 1000)))
+        if box[2] - box[0] < 2 or box[3] - box[1] < 2:
+            continue
+        part = im.crop(box)
+        k = max(6, (box[2] - box[0]) // 10)
+        small = part.resize((max(1, part.width // k), max(1, part.height // k)), Image.BILINEAR)
+        im.paste(small.resize(part.size, Image.NEAREST).filter(ImageFilter.GaussianBlur(1)), box[:2])
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=quality)
+    return buf.getvalue()

@@ -11,7 +11,7 @@ def register(app, svc):
     # ---------------- 设置（AI 配置 + 核对 / 采集开关）
     SETTING_KEYS = ["browser_restart_min", "collect_limit_streak", "collect_cooldown_min", "collect_daily_poi_cap", "reviewer", "throttle_ms", "auto_search", "auto_keep_similar", "auto_approve", "auto_approve_delay_ms", "idle_skip",
                     "idle_skip_sec", "search_more", "search_core_spots", "max_extra", "auto_address", "auto_collect", "collect_max_pages",
-                    "collect_max_images", "collect_empty_pages"] + [k for k in llm.DEFAULTS if k != "ai_api_key"]
+                    "collect_max_images", "collect_empty_pages", "face_auto", "face_label"] + [k for k in llm.DEFAULTS if k != "ai_api_key"]
 
     @app.get("/api/settings")
     def get_settings():

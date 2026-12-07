@@ -324,6 +324,39 @@ def inspect_image(data):
     return None, w, h
 
 
+def privacy_mask(data, cfg=None, image_id=None, log=None):
+    """送模型前给人脸打码（设置「AI 标注前给人脸打码」，默认开）：返回 (图片 bytes, 打码区)。
+    图片库里检测 / 人工改过的打码区优先用库里的；库里还没检测的顺手写回。没装 opencv 时原样返回。"""
+    if (cfg or {}).get("face_mask", True) is False:
+        return data, []
+    from workbench.core import face
+    if not face.available()[0]:
+        return data, []
+    regions, known = None, False
+    if image_id and str(image_id).isdigit():
+        try:
+            from workbench.repositories import image as image_repo
+            cur = image_repo.mask_get(int(image_id))
+            if cur and cur["mask_qty"] is not None and cur["mask_qty"] >= 0:
+                regions, known = cur["mask_regions"] or [], True
+        except Exception:  # noqa: BLE001  图片不在库里 / 连不上：现场检测
+            pass
+    try:
+        if regions is None:
+            regions = face.detect(data)
+            if image_id and str(image_id).isdigit() and not known:
+                try:
+                    from workbench.repositories import image as image_repo
+                    image_repo.mask_set(int(image_id), regions)
+                except Exception:  # noqa: BLE001
+                    pass
+        return (face.mosaic(data, regions) if regions else data), regions
+    except Exception as e:  # noqa: BLE001  打码出错不挡标注：原图送（记日志）
+        if log:
+            log(f"人脸打码失败（原图送模型）：{type(e).__name__}: {e}")
+        return data, []
+
+
 def data_uri(data, ctype):
     mime = ctype.split(";")[0].strip() if ctype.startswith("image/") else (
         "image/png" if data[:4] == b"\x89PNG" else "image/webp" if data[8:12] == b"WEBP" else "image/jpeg")
@@ -629,6 +662,10 @@ def label_one(img, variant, pool, cfg, seed=7, retry=1):
     if problem:
         rows = build_rows(img, variant, cands, precheck=problem)
         return dict(kind="invalid", rows=rows, record=assemble(rows), exchange=ex)
+    data, masks = privacy_mask(data, cfg, img.get("image_id"))
+    if masks:
+        ctype = "image/jpeg"
+        ex["masks"] = masks
     uri = data_uri(data, ctype)
     fix, norm, flags, raw, raw_used, meta = None, None, [], None, None, {}
     for attempt in range(retry + 1):

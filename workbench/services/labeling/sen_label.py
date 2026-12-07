@@ -262,7 +262,7 @@ def assemble(base, js):
     return std, problems
 
 
-def _images(std, fetch=None):
+def _images(std, fetch=None, cfg=None):
     """下载配图 → (data URI 列表, {媒体 id: 说明})。失效的不送模型，在提示词里说明。"""
     from workbench.services.labeling import img_label
     fetch = fetch or img_label.fetch_image
@@ -279,7 +279,8 @@ def _images(std, fetch=None):
         if problem:
             note[m["id"]] = f"{problem}，看不到画面：写一条「画面质量」感知，image_support 记「无关」"
         else:
-            uris.append(img_label.data_uri(data, ctype))
+            data, masks = img_label.privacy_mask(data, cfg)  # 评论配图里的人脸打码后再送模型
+            uris.append(img_label.data_uri(data, "image/jpeg" if masks else ctype))
             note[m["id"]] = f"已附在本条消息里（第 {len(uris)} 张）"
     return uris, note
 
@@ -295,7 +296,7 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
         std = no_text(base)
         probs = standard.validate(std)
         return _finish(std, probs, cfg, t0, 0, model="规则（不调模型）")
-    uris, note = _images(base, fetch) if base["media"] else ([], {})
+    uris, note = _images(base, fetch, cfg) if base["media"] else ([], {})
 
     def default_call(text):
         out, _, meta = llm.call(cfg, text, images=uris)

@@ -284,10 +284,16 @@ CREATE TABLE IF NOT EXISTS scenic_poi_image (
   collect_time DATETIME NOT NULL COMMENT '采集时间',
   data_source VARCHAR(32) NOT NULL DEFAULT 'OTA-图片爬取' COMMENT '数据来源：OTA-图片爬取',
   is_modified TINYINT NOT NULL DEFAULT 0 COMMENT '是否人工修改过：0-否 1-是',
+  mask_qty SMALLINT NULL COMMENT '打码区个数：NULL-还没检测人脸 0-没有 -1-图片打不开；同一张图（image_id 相同）在各景区下一致',
+  mask_regions JSON NULL COMMENT '打码区 JSON 数组：[{bbox:[x1,y1,x2,y2], type:人脸/人像/车牌/其他, src:auto/manual, score}]，bbox 按图片宽高归一化到 0~1000、左上角为原点',
+  mask_source VARCHAR(16) NULL COMMENT '打码区来源：auto-自动检测 manual-人工改过（人工改过的，再自动检测不覆盖）',
+  mask_at DATETIME NULL COMMENT '打码区更新时间',
   UNIQUE KEY uk_scenic_poi_image (scenic_id, poi_id, image_id),
   KEY idx_poi (poi_id),
   KEY idx_record (record_id),
-  KEY idx_review (review_id)
+  KEY idx_review (review_id),
+  KEY idx_image (image_id),
+  KEY idx_mask (mask_qty)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='携程点评图片（工作台采集的明细；交付表 ods_prd_poi_image_di 从这里同步）';
 
 CREATE TABLE IF NOT EXISTS scenic_poi_image_crawl (

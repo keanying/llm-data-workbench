@@ -100,6 +100,7 @@ def register(app, svc, store=None):
             persist(tid, job, final=True)
             return
         cfg = lt.make_cfg(ds, action, p, base)
+        cfg["face_mask"] = svc.prefs.get("face_label", True) is not False  # 图片送模型前给人脸打码
 
         def fn(progress):
             def prog(d, t):
