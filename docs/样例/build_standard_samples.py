@@ -404,14 +404,14 @@ TIANCHI = ("PFTSCA01009835", "天山天池", "76471")
 
 
 def sen_row(scenic, comment_id, content, publish_time, image_list=None, extra=None, location="", likes=0, row_id=None, crawl_time=None,
-            mark=None, channel="ctrip", level="level_1", parent="", root=None, thread=None):
+            mark=None, channel="ctrip", level="level_1", parent="", root=None, thread=None, labels=None):
     scenic_id, scenic_name, work_id = scenic
     row = {"id": row_id, "scenic_id": scenic_id, "scenic_name": scenic_name, "channel": channel, "work_id": work_id, "comment_level": level,
            "comment_parent_id": parent, "comment_id": str(comment_id), "root_comment_id": str(root or comment_id), "commenter_id": SEN_MASK,
            "commenter_name": SEN_MASK, "image_list": image_list, "video_list": None, "location": location, "content": content, "likes": likes,
            "sub_comment_count": 0, "extra_content": extra, "publish_time": publish_time, "crawl_time": crawl_time, "source_box": "",
-           "mark_word_tags": mark}
-    return S.sen_raw(row, thread)  # 只留核心字段：上面按表结构给全的其余列（用户、评分、点赞…）不进 raw
+           "mark_word_tags": mark, **dict.fromkeys(S.SEN_TABLE_LABEL_COLS), **(labels or {})}
+    return S.sen_raw(row, thread)  # 只留核心字段 + 表里已有的标注列：上面按表结构给全的其余列（用户、评分、点赞…）不进 raw
 
 
 def sen_base(raw):
@@ -430,6 +430,18 @@ def fbk(d1, d2, d3, pol, entity, kw, norm, reason, op, q, img):
             "opinion": op, "quote": q, "image_support": img}
 
 
+def sen_table_labels(x, keep=None):
+    """表里已有的标注列 = 按 output 写回的格式（keep：只留前几个评价点，示范表里旧标注比本次少）。"""
+    out = dict(x["output"], feedbacks=x["output"]["feedbacks"][:keep] if keep else x["output"]["feedbacks"])
+    w = S.sen_writeback(out)
+    x["raw"].update({k: v for k, v in S.sen_raw({k: w[k] for k in S.SEN_TABLE_LABEL_COLS}).items() if k in S.SEN_TABLE_LABEL_COLS})
+
+
+def sen_finish(x):
+    c = S.sen_table_check(x)  # 表里有旧标注的：和本次结果逐项对比（辅助分析）
+    return finish(x, SEN_CHECKS + ([c] if c else []))
+
+
 def sen_meta(x, origin, conf, tags, notes=None):
     uk = S.sen_uk(x["raw"])
     x["meta"] = meta("SEN", uk, uk, origin, conf, "中", tags, notes=notes)
@@ -438,7 +450,8 @@ def sen_meta(x, origin, conf, tags, notes=None):
 SEN_CHECKS = [{"rule": "实体在实体标签表内（8 大类 + 景区地名），维度在评价维度表内", "pass": True},
               {"rule": "评价点不超过 5 条，关键词逐字出自原文、与归因一一对应", "pass": True},
               {"rule": "核心观点 10~30 字、含对象和评价点", "pass": True}]
-SEN_NOTE_MASK = "raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
+SEN_NOTE_MASK = ("raw 取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）和表里已有的标注列（放 raw_hidden，不给模型看），"
+                 "评论用户、评分、点赞等列不进。")
 
 
 # ================================================================ SEN ① 客户表真实行：一评两景 + 体力受限（id 2）
@@ -446,6 +459,8 @@ def sen_tianchi_view():
     content = "去的那天天气晴朗，天池很美，博格达雪山顶清晰可见。索道上山后还有很多台阶路要走，体力有限，只走到了第二观景台就回头了。"
     x = sen_base(sen_row(
         TIANCHI, 805192382, content, "2026-08-27 01:46:56", location="上海", row_id=2, crawl_time="2026-08-27 09:27:44",
+        labels={"sentiment_label": "正向", "sentiment_score": 1, "keyword_tags": ["天池很美", "清晰可见"],
+                "dimension_tags": [{"dim1": "游玩体验", "dim2": "景色观赏", "dim3": "自然风光", "sentiment": 1}]},
         extra={"score": 5.0, "landscape_score": 5.0, "fun_score": 5.0, "price_quality_score": 5.0, "tourist_type": "家庭亲子", "useful_count": 0,
                "collect_count": 0, "from_type": "来自订单", "user_member": "钻石贵宾", "poi_id": "76471"}))
     x["reasoning"] = {"steps": [
@@ -471,8 +486,8 @@ def sen_tianchi_view():
             fbk("交通接驳", "内部交通", "内部步行", "负面", "台阶路", "很多台阶路要走", "步行台阶多", "「很多台阶路要走」后接体力有限、半途折返，说的是景区内步行强度大",
                 "索道上站后台阶路多，体力弱的游客难走完", "索道上山后还有很多台阶路要走，体力有限", "无图")]}
     sen_meta(x, "真实", 0.88, ["一评多维", "实体只出现不评价"],
-             notes="客户表 id 2 的原行（" + SEN_NOTE_MASK + "）。表里旧标签只有自然风光一个维度、关键词「天池很美、清晰可见」；本样例按维度表补了内部步行负面，关键词取完整短语。")
-    return finish(x, SEN_CHECKS)
+             notes="客户表 id 2 的原行（" + SEN_NOTE_MASK + "）。表里旧标签只有自然风光一个维度、关键词「天池很美、清晰可见」；本样例按维度表补了内部步行负面，关键词取完整短语；表里实体列样例里留空。")
+    return sen_finish(x)
 
 
 # ================================================================ SEN ② 客户表真实行：短评、价格（id 7）
@@ -496,8 +511,9 @@ def sen_tianchi_price():
     x["output"] = {"discard": "正常标注", "sentiment": "负面", "entities": [ent("票务类型", "门票", "门票", "不值155")], "feedbacks": [
         fbk("游玩体验", "性价比", "门票价格", "负面", "门票", "不值155", "门票不值", "「不值155」直接说门票 155 元花得不值，是门票价格的负面评价",
             "门票价格155元偏高，游客觉得不值", "感觉不值155", "无图")]}
+    sen_table_labels(x)  # 表里旧标签与本样例一致
     sen_meta(x, "真实", 0.9, ["短评"], notes="客户表 id 7 的原行（" + SEN_NOTE_MASK + "）。表里旧标签与本样例一致。")
-    return finish(x, SEN_CHECKS)
+    return sen_finish(x)
 
 
 # ================================================================ SEN ③ 纯文字评论（真实）
@@ -531,7 +547,7 @@ def sen_text():
             fbk("安全秩序", "人身安全", "防护措施", "正面", "观光车", "安全意识点赞", "安全措施到位", "「安全意识点赞」夸坐车要求系安全带，是防护措施的正面评价",
                 "区间车乘车提醒系安全带，安全管理到位", "坐车要系安全带，安全意识点赞", "无图")]}
     sen_meta(x, "真实", 0.9, ["一评多维", "转折"], notes="正文取自客户语料（携程天山天池）；" + SEN_NOTE_MASK)
-    return finish(x, SEN_CHECKS)
+    return sen_finish(x)
 
 
 # ================================================================ SEN ④ 图文评论（构造）
@@ -567,9 +583,10 @@ def sen_image():
                 "祈年殿台阶游客过多，难拍到无人照片", "就是人也太多了吧，台阶上全是人，想拍张没人的照片根本不可能", "佐证"),
             fbk("游玩体验", "排队时长", "", "正面", "检票口", "检票倒是挺快的", "检票快", "「检票倒是挺快的」说入园检票不用久等，属排队时长的正面评价",
                 "检票口通行速度快，入园顺畅", "检票倒是挺快的", "无关")]}
+    sen_table_labels(x, keep=-1)  # 构造：表里是上一版 AI 的标注，少最后一个评价点（示范对比）
     sen_meta(x, "构造", 0.88, ["图文互证", "一评多维"],
-             notes="按评论表结构构造的图文评论，配图为真实游客点评图；scenic_id 为样例占位。" + SEN_NOTE_MASK)
-    return finish(x, SEN_CHECKS)
+             notes="按评论表结构构造的图文评论，配图为真实游客点评图；scenic_id 为样例占位；表里已有标注为构造的上一版结果（少检票口一条）。" + SEN_NOTE_MASK)
+    return sen_finish(x)
 
 
 # ================================================================ SEN ⑤~⑦ 客户语料三条评论（真实）
@@ -606,7 +623,7 @@ def sen_show():
             fbk("设施环境", "基础设施", "厕所", "正面", "厕所", "厕所倒是挺干净的", "厕所干净", "「厕所倒是挺干净的」夸厕所卫生",
                 "厕所干净整洁，卫生状况好", "不过厕所倒是挺干净的", "无关")]}
     sen_meta(x, "真实", 0.9, ["一评多维", "配图失效"], notes=SEN_NOTE_CORPUS + "配图链接 404，感知如实记录。")
-    return finish(x, SEN_CHECKS)
+    return sen_finish(x)
 
 
 def sen_rating():
@@ -637,7 +654,7 @@ def sen_rating():
             fbk("交通接驳", "内部交通", "摆渡车/观光车", "负面", "观光车", "观光车等了40分钟", "观光车等太久", "「观光车等了40分钟」说候车时间长，后面的算了不说了是不满的收尾",
                 "观光车候车时间长，游客等待近一小时", "观光车等了40分钟", "无图")]}
     sen_meta(x, "真实", 0.9, ["先褒后贬", "表情符号"], notes=SEN_NOTE_CORPUS)
-    return finish(x, SEN_CHECKS)
+    return sen_finish(x)
 
 
 def sen_review():
@@ -670,7 +687,7 @@ def sen_review():
             fbk("游玩体验", "性价比", "二次消费", "负面", "索道", "价格劝退", "索道贵", "「价格劝退」说索道票价高到不想坐，是园内二次消费的负面评价",
                 "索道票价偏高，劝退未乘坐", "索道没坐，价格劝退", "无图")]}
     sen_meta(x, "真实", 0.75, ["中性陈述", "疑似串景区"], notes=SEN_NOTE_CORPUS)
-    y = finish(x, SEN_CHECKS)
+    y = sen_finish(x)
     y["quality"]["needs_review"] = True
     y["quality"]["flags"] = ["故宫博物院没有索道：疑似多景区串味，转人工复核"]
     return y

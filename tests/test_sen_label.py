@@ -17,7 +17,7 @@ def table_row(x, **kw):
     r.pop("thread", None)
     for k in standard.SEN_JSON_COLS:
         r[k] = None if r[k] is None else json.dumps(r[k], ensure_ascii=False)
-    r.update(sentiment_label=None, label_review_flag=0, id=1, comment_uk=standard.sen_uk(x["raw"]))
+    r.update(label_review_flag=0, id=1, comment_uk=standard.sen_uk(x["raw"]))  # 表里已有的标注列照样例 raw
     r.update(kw)
     return r
 
@@ -47,6 +47,9 @@ def test_label_one_text_ok():
     assert std["output"] == x["output"] and std["meta"]["source_record_id"] == standard.sen_uk(x["raw"]) and std["sample_id"] == x["sample_id"]
     p = prompts[0]
     assert "commenter_name" not in p and "（已脱敏）" not in p and "天池很美" in p  # 隐私字段不进提示词
+    assert "sentiment_label" not in p and "清晰可见\"" not in p  # 表里已有标注不进提示词
+    cmp = next(c for c in std["quality"]["checks"] if "原标注" in c["rule"])
+    assert std["raw"]["keyword_tags"] == ["天池很美", "清晰可见"] and cmp["pass"] and "表里有本次没有「清晰可见」" in cmp["note"]
     assert "游玩体验 / 景色观赏" in p and "T4-情感判定(4)" in p
 
 

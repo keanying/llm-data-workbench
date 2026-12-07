@@ -2119,19 +2119,24 @@
       </tbody></table></div>`;
   }
 
-  /** SEN 评论原文（不含评论用户信息）和写回评论表的值 */
+  /** SEN 评论原文（不含评论用户信息）、表里原有的标注（和本次对比）、写回评论表的值 */
+  const SEN_TABLE_COLS = ['sentiment_label', 'sentiment_score', 'dimension_tags', 'entity_tags', 'keyword_tags'];
   function SenRaw({ std, wb, table }) {
     const raw = (std && std.raw) || {}, hidden = new Set((std && std.raw_hidden) || []);
-    const ex = raw.extra_content || {};
     const th = raw.thread || {};
+    const cmp = ((std && std.quality && std.quality.checks) || []).find((c) => /原标注/.test(c.rule || ''));
+    const had = SEN_TABLE_COLS.some((k) => raw[k] != null && !(Array.isArray(raw[k]) && !raw[k].length));
+    const kv = (o, keys) => html`<div className="kv sm" style=${{ gridTemplateColumns: '200px minmax(0, 1fr)' }}>${keys.map((k) => html`<span key=${'k' + k} className="num">${k}</span><div key=${'v' + k} className="num" style=${{ wordBreak: 'break-all' }}>${o[k] == null ? 'NULL' : typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])}</div>`)}</div>`;
     return html`<div className="sm" style=${{ lineHeight: 1.8 }}>
-      <div className="muted">${raw.scenic_name} · ${raw.channel} · ${raw.comment_level} · 发布 ${raw.publish_time || '—'}${raw.location ? ' · ' + raw.location : ''} · <span className="num">${raw.comment_uk}</span></div>
+      <div className="muted">${raw.scenic_name} · ${raw.channel} · ${raw.comment_level}${raw.comment_parent_id ? ' · 上级 ' + raw.comment_parent_id : ''} · 评论 <span className="num">${raw.comment_id}</span></div>
       ${(th.root || th.parent) && html`<div className="lb-text"><span className="muted sm">上级评论（只作背景）</span><div>${(th.parent || th.root).content}</div></div>`}
       <div className="lb-text"><span className="muted sm">评论正文</span><div>${raw.content || html`<span className="muted">（空）</span>`}</div></div>
       ${(raw.image_list || []).length ? html`<div style=${{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' }}>${raw.image_list.map((u, i) => html`<a key=${i} href=${u} target="_blank" rel="noreferrer"><img className="lb-thumb" src=${u} referrerpolicy="no-referrer" loading="lazy" alt="" /></a>`)}</div>` : ''}
-      ${Object.keys(ex).length ? html`<div className="muted">渠道附加：${Object.entries(ex).map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}</div>` : ''}
-      <div className="muted">不给模型看：${[...hidden].join('、')}（评论用户 ID / 昵称不存）</div>
-      ${wb && html`<h4>写回 ${table || '评论表'}</h4><div className="kv sm" style=${{ gridTemplateColumns: '200px minmax(0, 1fr)' }}>${Object.entries(wb).map(([k, v]) => html`<span key=${'k' + k} className="num">${k}</span><div key=${'v' + k} className="num" style=${{ wordBreak: 'break-all' }}>${v == null ? 'NULL' : String(v)}</div>`)}</div>`}
+      <h4>表里原标注 <span className="muted sm">标注前表里已有的值，不给模型看，只用来和本次结果对比</span></h4>
+      ${had ? kv(raw, SEN_TABLE_COLS) : html`<div className="muted">表里原来没有标注</div>`}
+      ${cmp && html`<div className="lb-text"><${Tag} size="small" color=${cmp.pass ? 'green' : 'amber'}>${cmp.pass ? '整体情感一致' : '整体情感不一致'}<//> <span>${(cmp.note || '').split('；').map((x, i) => html`<div key=${i}>· ${x}</div>`)}</span></div>`}
+      <div className="muted">不给模型看：${[...hidden].join('、') || '—'}（评论用户 ID / 昵称不存）</div>
+      ${wb && html`<h4>写回 ${table || '评论表'}</h4>${kv(wb, Object.keys(wb))}`}
     </div>`;
   }
 

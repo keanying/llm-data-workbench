@@ -11,7 +11,7 @@
 ├── task / task_name   IMG / CS / GE / SEN / NAR / REC / PRI 及中文名
 ├── modalities   由 media 推出：媒体类型（image / video / audio / card，按这个顺序）+ text
 ├── raw          L1 原始记录（真实结构，原样）
-├── raw_hidden   不给模型看的 raw 顶层字段（IMG：来源景区、省市区、POI…；其余 []）
+├── raw_hidden   不给模型看的 raw 顶层字段（IMG：来源景区、省市区、POI…；SEN：表里已有的标注列；其余 []）
 ├── prelabel     平台给的候选 / 预标（IMG：3 个候选；其余 null）
 ├── media        多模态索引：id、类型、在 raw 里的路径
 ├── perception   感知层：p1、p2…，每条带 bbox / 字符区间
