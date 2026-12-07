@@ -88,11 +88,12 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
     exs = example(task)
     ex = exs[0]
     if task == "SEN":  # 评论表导出的一行也能直接用：只留评论本身 20 个字段（其余列丢掉），JSON 文本列解析；文本已有的 AI 标注列没值为 []
+        uk = standard.sen_row_uk(raw)  # 主键取导出行里的 comment_uk；没有就按生成列算（NULL 不参与拼接，所以要在规整前算）
         raw = standard.sen_raw(raw)
     notes = []
     if task == "PRI":  # 客户导出的字段名换成字段手册（对接版）名：channel_price → supply.channel_prices，prev_change_date → last_adjust_time；必填缺的补 null
         raw, notes = standard.pri_raw(raw)
-    rid = standard.record_id_of(task, raw)  # SEN 的 raw 不带 comment_uk：按 scenic_id、channel、work_id、comment_id 算
+    rid = uk if task == "SEN" else standard.record_id_of(task, raw)  # SEN 的 raw 不带 comment_uk
     if rid is None:
         raise SystemExit(f"raw 里没有主键 {standard.RAW_ID[task]}：确认数据集选对了（{task} {standard.TASK_NAME[task]}）")
     if sample_id:

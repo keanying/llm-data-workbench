@@ -155,8 +155,8 @@ def threads(cur, rows):
 
 
 # ---------------------------------------------------------------- 标准 JSON
-def skeleton(raw, run_id=""):
-    uk = standard.record_id_of("SEN", raw)  # 评论表 comment_uk：raw 不带，按 scenic_id、channel、work_id、comment_id 算
+def skeleton(raw, run_id="", uk=None):
+    uk = uk or standard.record_id_of("SEN", raw)  # 评论表 comment_uk：raw 不带，取表里这一行的（label_one 传进来），没有再按字段算
     imgs = (raw.get("image_list") or [])[:MAX_IMAGES]
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": f"senl_{raw['channel']}_{raw['comment_id']}_v1", "task": "SEN",
            "task_name": standard.TASK_NAME["SEN"], "modalities": [], "raw": raw, "raw_hidden": list(standard.SEN_HIDDEN), "prelabel": None,
@@ -361,7 +361,7 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
     from workbench.core import llm
     t0 = time.time()
     raw = standard.sen_raw(row)  # 只留评论本身 20 个字段：评论人、extra_content、采集信息都不进
-    base = skeleton(raw, run_id)
+    base = skeleton(raw, run_id, standard.sen_row_uk(row))  # 写回按表里的 comment_uk（work_id 等为 NULL 时和按 raw 算的不一样）
     if not raw["content"].strip() and not base["media"]:
         std = no_text(base)
         probs = standard.validate(std)

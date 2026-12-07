@@ -186,3 +186,55 @@ def test_reply_parent_in_prompt_not_raw():
     res = sen_label.label_one(table_row(x), {"ai_model": "m"}, thread=th, call=fake_call([model_answer(x)], prompts))
     assert res["status"] == "ok", res["problems"]
     assert "thread" not in res["std"]["raw"] and "【上级评论】" in prompts[0] and "门票多少钱一张？" in prompts[0]
+
+
+def test_run_fetches_paging_columns(monkeypatch):
+    """跑一批：取数的列里要有分页用的 id 和写回用的 comment_uk（它们不进 raw）；整批跑通、写回按 comment_uk。"""
+    import contextlib
+    from workbench.core import db
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    row = {k: v for k, v in table_row(x).items() if k in standard.SEN_FETCH_COLS}
+    assert {"id", "comment_uk"} <= set(standard.SEN_FETCH_COLS) and not {"id", "comment_uk"} & set(standard.SEN_RAW_COLS)
+
+    class C(Cur):
+        def execute(self, sql, ps=()):
+            super().execute(sql, ps)
+            self.last = " ".join(sql.split())
+
+        def fetchone(self):
+            return {"n": 1}
+
+        def fetchall(self):
+            if self.last.startswith("SELECT `scenic_id`"):  # 取数：只回表里 SEN_FETCH_COLS 这些列
+                assert "`id`" in self.last and "`comment_uk`" in self.last
+                return [] if self.sql[-1][1][-2] else [dict(row)]
+            return []
+    curs = []
+
+    @contextlib.contextmanager
+    def cursor(*a, **k):
+        curs.append(C())
+        yield curs[-1]
+    monkeypatch.setattr(db, "cursor", cursor)
+    monkeypatch.setattr(sen_label, "count", lambda a, cur: 1)
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="": 1)
+    st = sen_label.run(sen_label.args({"scope": "todo", "channel": "ctrip"}), {"ai_model": "m"},
+                       label=lambda r, cfg, run_id, retry, th: sen_label.label_one(r, cfg, run_id, retry, th, call=fake_call([model_answer(x)])))
+    assert st["ok"] == 1 and st["failed"] == 0 and st["written"] == 1
+
+
+def test_comment_uk_matches_table_when_work_id_null():
+    """表的生成列是 md5(concat_ws(char(31), …))：concat_ws 跳过 NULL。work_id 为 NULL 的行，样本主键、写回都要用表里的 comment_uk。"""
+    assert standard.sen_comment_uk("PFTSCA01009835", "ctrip", None, "805192382") == "e5a8fe399c0742c0d1722e978a7c2e6e"  # 客户表里这一行的 comment_uk
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    row = table_row(x, work_id=None)
+    row["comment_uk"] = standard.sen_comment_uk(row["scenic_id"], row["channel"], None, row["comment_id"])
+    res = sen_label.label_one(row, {"ai_model": "m"}, call=fake_call([model_answer(x)]))
+    assert res["status"] == "ok", res["problems"]
+    assert res["std"]["meta"]["source_record_id"] == row["comment_uk"] and res["std"]["raw"]["work_id"] == ""
+    cur = Cur()
+    sen_label.writeback(cur, res["std"])
+    assert cur.sql[0][1][-1] == row["comment_uk"]
+    bad = copy.deepcopy(res["std"])
+    bad["meta"]["source_record_id"] = "0" * 32
+    assert any("source_record_id" in p for p in standard.validate(bad))

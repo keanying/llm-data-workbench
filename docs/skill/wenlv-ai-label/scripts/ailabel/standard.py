@@ -286,7 +286,9 @@ def validate(std):
         if not s.get("evidence") and not any(it.get("evidence") for it in s.get("items") or []):
             problems.append(f"第 {s.get('no')} 步（{s.get('stage')}）没有写证据")
     task = std.get("task")
-    if task in RAW_ID and str(record_id_of(task, raw)) != str((std.get("meta") or {}).get("source_record_id")):
+    rid_ok = (str((std.get("meta") or {}).get("source_record_id")) in sen_uk_candidates(raw) if task == "SEN"
+              else str(record_id_of(task, raw)) == str((std.get("meta") or {}).get("source_record_id")))
+    if task in RAW_ID and not rid_ok:
         problems.append(f"meta.source_record_id 应为 {record_id_of(task, raw)}（评论表 comment_uk，由 raw 的 scenic_id、channel、work_id、comment_id 算出）"
                         if task == "SEN" else f"meta.source_record_id 应等于 raw.{RAW_ID[task]}")
 
@@ -1059,7 +1061,7 @@ def from_img_record(rec, run_id=None):
 SEN_TABLE_LABEL_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags"]
 SEN_RAW_COLS = ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "root_comment_id",
                 "image_list", "video_list", "location", "content", "likes", "sub_comment_count", *SEN_TABLE_LABEL_COLS, "publish_time"]
-SEN_FETCH_COLS = [*SEN_RAW_COLS, "comment_uk"]  # 标注时从表里取的列：comment_uk 只用来写回、去重，不进 raw
+SEN_FETCH_COLS = [*SEN_RAW_COLS, "comment_uk", "id"]  # 标注时从表里取的列：comment_uk 写回 / 去重、id 分页取数用，两个都不进 raw
 SEN_JSON_COLS = ("image_list", "video_list", "dimension_tags", "entity_tags", "keyword_tags")
 SEN_HIDDEN = []  # raw 里没有隐私 / 运维字段，全部给模型看
 SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # 评论表 extra_content 里的头像、详情链接：隐私（语料阅览、迁移时去掉；extra_content 不进 raw）
@@ -1074,9 +1076,24 @@ def record_id_of(task, raw):
 
 
 def sen_comment_uk(scenic_id, channel, work_id, comment_id):
-    """与表里的生成列一致：md5(scenic_id␟channel␟work_id␟comment_id)。"""
+    """与表里的生成列一致：md5(concat_ws(char(31), scenic_id, channel, work_id, comment_id))。
+    concat_ws 跳过 NULL（空串不跳），所以 None 不参与拼接：表里 work_id 为 NULL 的行和为 '' 的行键不同。"""
     import hashlib
-    return hashlib.md5("\x1f".join(str(v or "") for v in (scenic_id, channel, work_id, comment_id)).encode("utf-8")).hexdigest()
+    return hashlib.md5("\x1f".join(str(v) for v in (scenic_id, channel, work_id, comment_id) if v is not None).encode("utf-8")).hexdigest()
+
+
+def sen_row_uk(row):
+    """评论表一行（导出的原始行，NULL 还是 None）的 comment_uk：表里有就用表里的，没有按生成列算。"""
+    return row.get("comment_uk") or sen_comment_uk(row.get("scenic_id"), row.get("channel"), row.get("work_id"), row.get("comment_id"))
+
+
+def sen_uk_candidates(raw):
+    """raw 能对上的 comment_uk：raw 里表的 NULL 已变成 ''，分不出原来是 NULL 还是空串，两种都算（校验 source_record_id 用）。"""
+    import itertools
+    ks = ("scenic_id", "channel", "work_id", "comment_id")
+    vals = [raw.get(k) for k in ks]
+    opts = [[v] + ([None] if v in ("", None) else []) for v in vals]
+    return {sen_comment_uk(*c) for c in itertools.product(*opts)}
 
 
 def _json_col(v):
@@ -1170,5 +1187,5 @@ def sen_table_check(std):
 
 
 def sen_uk(raw):
-    """raw 对应的评论唯一键（和评论表的 comment_uk 生成列一致）。"""
+    """raw 对应的评论唯一键（和评论表的 comment_uk 生成列一致；raw 里的 '' 当空串算，原值是 NULL 的要用 sen_row_uk 从原始行算）。"""
     return sen_comment_uk(raw.get("scenic_id"), raw.get("channel"), raw.get("work_id"), raw.get("comment_id"))
