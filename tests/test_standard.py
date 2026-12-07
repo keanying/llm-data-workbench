@@ -229,7 +229,7 @@ def test_sen_opinion_rules():
 
 
 def test_sen_table_row_and_writeback():
-    """SEN：评论表一行 → raw（只留评论本身 20 个字段，JSON 列解析；文本已有的 AI 标注列没值为 []）；comment_uk 不进 raw、按字段算出与表的生成列一致；output → AI 结果列。"""
+    """SEN：评论表一行 → raw（只留评论本身 20 个字段，JSON 列解析；文本已有的 AI 标注列：情感 / 分数单值、没值为 null，三个 *_tags 没值为 []）；comment_uk 不进 raw、按字段算出与表的生成列一致；output → AI 结果列。"""
     row = {"id": 7, "scenic_id": "PFTSCA01009835", "scenic_name": "天山天池", "channel": "ctrip", "work_id": "76471", "comment_level": "level_1",
            "comment_parent_id": "", "comment_id": "804326447", "commenter_id": "u", "commenter_name": "n", "image_list": None, "video_list": "\\N",
            "location": "陕西", "content": "一般，感觉不值155", "likes": 0, "sub_comment_count": 0, "root_comment_id": "804326447",
@@ -242,7 +242,10 @@ def test_sen_table_row_and_writeback():
     assert not {"id", "comment_uk", "commenter_id", "commenter_name", "extra_content", "crawl_time", "source_box", "mark_word_tags"} & set(raw)
     assert (raw["sentiment_label"], raw["sentiment_score"], raw["entity_tags"], raw["keyword_tags"]) == ("负向", -1, [], ["不值155"])  # 表里已有的标注；空值为 []
     empty = standard.sen_raw(dict(row, sentiment_label=None, sentiment_score=None, dimension_tags=None, entity_tags="", keyword_tags="\\N"))
-    assert all(empty[k] == [] for k in standard.SEN_TABLE_LABEL_COLS)
+    assert empty["sentiment_label"] is None and empty["sentiment_score"] is None  # 单值：没值为 null，不是 []
+    assert all(empty[k] == [] for k in ("dimension_tags", "entity_tags", "keyword_tags"))
+    bad = standard.sen_raw(dict(row, sentiment_label="[]", sentiment_score="[]"))
+    assert bad["sentiment_label"] is None and bad["sentiment_score"] is None
     assert raw["dimension_tags"][0]["dim3"] == "门票价格"
     view = standard.model_view({"raw": raw, "raw_hidden": standard.SEN_HIDDEN})
     assert set(standard.SEN_TABLE_LABEL_COLS) <= set(view)  # 文本已有的 AI 标注给模型看（作为起点）

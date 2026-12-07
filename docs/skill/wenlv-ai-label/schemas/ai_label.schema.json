@@ -285,7 +285,7 @@
       }
     },
     "raw_sen": {
-      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di，只留评论本身的 20 个字段）：image_list、video_list 解析成数组，表里没值为 []；文本已有的 AI 标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags）表里没值的为 []，模型以它为起点核对修正。表自增 id、comment_uk、评论人、extra_content、采集信息、mark_word_tags 不进 raw；comment_uk = md5(scenic_id␟channel␟work_id␟comment_id)，写在 meta.source_record_id",
+      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di，只留评论本身的 20 个字段）：image_list、video_list 解析成数组，表里没值为 []；文本已有的 AI 标注列：sentiment_label（正向 / 中性 / 负向）、sentiment_score（1 / 0 / -1）是单值，dimension_tags、entity_tags、keyword_tags 是数组、表里没值的为 []，模型以它为起点核对修正。表自增 id、comment_uk、评论人、extra_content、采集信息、mark_word_tags 不进 raw；comment_uk = md5(scenic_id␟channel␟work_id␟comment_id)，写在 meta.source_record_id",
       "type": "object",
       "required": ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "root_comment_id", "image_list", "video_list", "location", "content", "likes", "sub_comment_count", "sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags", "publish_time"],
       "additionalProperties": false,
@@ -304,8 +304,8 @@
         "content": {"type": "string"},
         "likes": {"type": ["integer", "null"]},
         "sub_comment_count": {"type": ["integer", "null"]},
-        "sentiment_label": {"type": ["string", "array"], "maxItems": 0, "description": "文本已有的 AI 整体情感：正向 / 中性 / 负向 / 无效；表里没值为 []"},
-        "sentiment_score": {"type": ["integer", "array"], "maxItems": 0, "description": "文本已有的 AI 情感分：1 / 0 / -1；表里没值为 []"},
+        "sentiment_label": {"enum": ["正向", "中性", "负向", "无效", null], "description": "文本已有的 AI 整体情感（单值）：正向 / 中性 / 负向（剔除的为 无效）；表里没值为 null"},
+        "sentiment_score": {"enum": [1, 0, -1, null], "description": "文本已有的 AI 情感分（单值）：1 / 0 / -1；表里没值为 null"},
         "dimension_tags": {"type": "array", "items": {"type": "object"}, "description": "文本已有的 AI 维度标签 [{dim1, dim2, dim3, sentiment}]；表里没值为 []"},
         "entity_tags": {"type": "array", "items": {"type": "object"}, "description": "文本已有的 AI 实体标签 [{type, value, subtype}]；表里没值为 []"},
         "keyword_tags": {"type": "array", "items": {"type": "string"}, "description": "文本已有的 AI 关键词；表里没值为 []"},

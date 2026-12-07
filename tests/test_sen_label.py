@@ -261,3 +261,20 @@ def test_unrelated_not_removed_neutral():
     std["output"]["sentiment"] = None  # 按旧口径剔除：退回
     assert any("默认写「中性」" in p for p in standard.validate(std))
     assert "T4-剔除(1) 与景区无关" in sen_label.RULES and "不移除" in sen_label.MODEL_OUTPUT
+
+
+def test_original_labels_kept_on_redo_and_restored_on_clear(monkeypatch):
+    """文本已有的标注：重标时取第一次写回前的原值（思维链 raw 里存着），不拿上次 AI 的结果当「已有」；清掉 AI 标注时把原值写回表，不置空。"""
+    from workbench.repositories import cot_store
+    x = BY_ID["senl_ctrip_805192382_v1"]  # raw 里有原标注：正向 / 1 / 天池很美、清晰可见
+    stored = {x["meta"]["source_record_id"]: x}
+    monkeypatch.setattr(cot_store, "load", lambda ds, uks, cur=None: {u: stored[u] for u in uks if u in stored})
+    monkeypatch.setattr(cot_store, "delete", lambda ds, uks: None)
+    uk = x["meta"]["source_record_id"]
+    assert sen_label.original_labels(None, [uk, "nope"]) == {uk: {k: x["raw"][k] for k in standard.SEN_TABLE_LABEL_COLS}}
+    cur = Cur()
+    n = sen_label._restore(cur, [uk, "other"])
+    (sql1, ps1), (sql2, ps2) = cur.sql
+    assert "`sentiment_label` = %s" in sql1 and ps1[:2] == ["正向", 1] and json.loads(ps1[4]) == ["天池很美", "清晰可见"] and ps1[-1] == uk
+    assert "`attribution_details` = NULL" in sql1 and "label_review_flag IN (4,6)" in sql1  # 人工复核过的不动
+    assert "`sentiment_label` = NULL" in sql2 and ps2 == ["other"] and n == 0  # 替身游标不回行数

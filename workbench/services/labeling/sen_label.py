@@ -274,7 +274,7 @@ def build_prompt(std, media_note=None, problems=None, thread=None):
 {sen_codes.prompt_text()}
 
 【评论 raw 的字段】（推理里 raw 证据的 ref 写这里的路径；sentiment_label…keyword_tags 是文本已有的 AI 标注，按 T4-已有标注 核对修正）
-{chr(10).join(cot_gen._leaves(raw) + [f"{k} = []（没有）" for k in standard.SEN_TABLE_LABEL_COLS if raw.get(k) in (None, [], "")])}
+{chr(10).join(cot_gen._leaves(raw) + [f"{k} = {'null' if k in ('sentiment_label', 'sentiment_score') else '[]'}（没有）" for k in standard.SEN_TABLE_LABEL_COLS if raw.get(k) in (None, [], "")])}
 {_thread_text(thread)}{('【码表关键词命中】（程序按识别关键词匹配，只作提示，不一定对）' + chr(10) + '、'.join(f'{w}→{a}/{b}' for a, b, w in hits[:20])) if hits else ''}
 {('【维度正则命中】（程序按评价维度表的正则逐句匹配，只作提示：极性、维度以原文语义为准，反讽、否定、疑问要自己判断）' + chr(10) + '、'.join(f'「{w}」→{a}/{b}/{c or "（无三级）"} {p}' for a, b, c, p, w in dims[:12])) if dims else ''}
 
@@ -442,8 +442,41 @@ def flag_stats(cur=None):
     return {sen_codes.FLAG_NAME.get(int(r["f"]), str(r["f"])): int(r["n"]) for r in cur.fetchall()}
 
 
+def original_labels(cur, uks):
+    """表里这几行在 AI 第一次写回前就有的标注（文本已有的 AI 标注：sentiment_label … keyword_tags）。
+    写回会覆盖同名列，原值存在思维链的 raw 里：{comment_uk: {列: 原值}}；没有思维链（没标过）的不在结果里。"""
+    from workbench.repositories import cot_store
+    out = {}
+    for uk, std in cot_store.load(DATASET, uks, cur).items():
+        raw = (std or {}).get("raw") or {}
+        if all(k in raw for k in standard.SEN_TABLE_LABEL_COLS):
+            out[uk] = {k: raw[k] for k in standard.SEN_TABLE_LABEL_COLS}
+    return out
+
+
+def _restore(cur, uks):
+    """AI 结果列还原：有原值的（思维链 raw 里存着）写回原值，聚合关键词 / 归因没有原值置空；没有思维链的整列置空。flag 回 0。人工复核过的不动。"""
+    orig = original_labels(cur, uks)
+    human_ok = f"AND label_review_flag IN ({sen_codes.FLAG_AI_OK},{sen_codes.FLAG_AI_REVIEW})"
+    n = 0
+    for uk, o in orig.items():
+        v = {"sentiment_label": o["sentiment_label"] or None, "sentiment_score": o["sentiment_score"] if isinstance(o["sentiment_score"], int) else None,
+             **{k: json.dumps(o[k], ensure_ascii=False) if o[k] else None for k in ("dimension_tags", "entity_tags", "keyword_tags")}}
+        sets = ", ".join(f"`{c}` = %s" for c in v) + ", " + ", ".join(f"`{c}` = NULL" for c in AI_COLS if c not in v)
+        n += cur.execute(f"UPDATE {table()} SET {sets}, label_review_flag = {sen_codes.FLAG_NONE} WHERE comment_uk = %s {human_ok}",
+                         [*v.values(), uk]) or 0
+    rest = [u for u in uks if u not in orig]
+    sets = ", ".join(f"`{c}` = NULL" for c in AI_COLS)
+    for i in range(0, len(rest), 500):
+        part = rest[i:i + 500]
+        n += cur.execute(f"UPDATE {table()} SET {sets}, label_review_flag = {sen_codes.FLAG_NONE} WHERE comment_uk IN ({','.join(['%s'] * len(part))}) "
+                         f"{human_ok}", part) or 0
+    return n
+
+
 def clear(a, cur=None):
-    """清理 AI 标注：符合条件、flag 为 4 / 6 的行 AI 结果列置空、flag 回 0，思维链表里对应的删掉。人工复核过的不动。返回清掉的行数。"""
+    """清理 AI 标注：符合条件、flag 为 4 / 6 的行 AI 结果列还原成标注前的原值（文本已有的标注，存在思维链 raw 里；没有的置空）、flag 回 0，
+    思维链表里对应的删掉。人工复核过的不动。返回清掉的行数。"""
     from workbench.core import db
     from workbench.repositories import cot_store
     if cur is None:
@@ -454,17 +487,13 @@ def clear(a, cur=None):
     uks = [r["comment_uk"] for r in cur.fetchall()]
     if not uks:
         return 0
-    sets = ", ".join(f"`{c}` = NULL" for c in AI_COLS)
-    for i in range(0, len(uks), 500):
-        part = uks[i:i + 500]
-        cur.execute(f"UPDATE {table()} SET {sets}, label_review_flag = {sen_codes.FLAG_NONE} WHERE comment_uk IN ({','.join(['%s'] * len(part))}) "
-                    f"AND label_review_flag IN ({sen_codes.FLAG_AI_OK},{sen_codes.FLAG_AI_REVIEW})", part)
+    _restore(cur, uks)
     cot_store.delete(DATASET, uks)
     return len(uks)
 
 
 def delete_ids(uks, cur=None):
-    """删掉选中的 AI 标注（按 comment_uk）：AI 结果列置空、flag 回 0，思维链删掉；人工复核过的不动。返回 (清掉的行数, {run_id: 条数})。"""
+    """删掉选中的 AI 标注（按 comment_uk）：AI 结果列还原成标注前的原值（没有的置空）、flag 回 0，思维链删掉；人工复核过的不动。返回 (清掉的行数, {run_id: 条数})。"""
     from workbench.core import db
     from workbench.repositories import cot_store
     uks = [str(x) for x in uks or [] if x]
@@ -474,12 +503,7 @@ def delete_ids(uks, cur=None):
         with db.cursor() as c:
             return delete_ids(uks, c)
     runs = cot_store.run_ids(DATASET, uks)
-    sets = ", ".join(f"`{c}` = NULL" for c in AI_COLS)
-    n = 0
-    for i in range(0, len(uks), 500):
-        part = uks[i:i + 500]
-        n += cur.execute(f"UPDATE {table()} SET {sets}, label_review_flag = {sen_codes.FLAG_NONE} WHERE comment_uk IN ({','.join(['%s'] * len(part))}) "
-                         f"AND label_review_flag IN ({sen_codes.FLAG_AI_OK},{sen_codes.FLAG_AI_REVIEW})", part) or 0
+    n = _restore(cur, uks)
     cot_store.delete(DATASET, uks)
     return max(n, sum(runs.values())), runs
 
@@ -517,6 +541,9 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         with db.cursor() as cur:
             rows = [r for r in fetch(cur, a, after, min(200, want)) if r["comment_uk"] not in seen]
             th = threads(cur, rows) if rows else {}
+            orig = original_labels(cur, [r["comment_uk"] for r in rows]) if rows else {}
+        # 重标（flag 4 / 6）的行，表里这几列已经是上次 AI 的结果：已有标注取第一次写回前的原值（存在思维链 raw 里）
+        rows = [dict(r, **orig[r["comment_uk"]]) if r["comment_uk"] in orig else r for r in rows]
         if not rows:
             break
         after = max(int(r["id"]) for r in rows)

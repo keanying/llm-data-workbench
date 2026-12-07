@@ -409,6 +409,7 @@ def test_sen_run_counts_from_table(monkeypatch):
     monkeypatch.setattr(sen_label, "count", lambda a, cur: len(rows))
     monkeypatch.setattr("workbench.core.db.cursor", lambda: Cur())
     monkeypatch.setattr(sen_label, "threads", lambda cur, rs: {})
+    monkeypatch.setattr(sen_label, "original_labels", lambda cur, uks: {})
 
     def fetch(cur, a, after, n):
         asked.append(n)
