@@ -531,3 +531,13 @@ a:hover { color: var(--semi-color-link-hover); }
 .set-save.dirty { background: #f4f0ff; border-color: #d9cfff; }
 .set-save.dirty > .sm:first-child { color: var(--semi-color-primary); font-weight: 600; }
 .side .logo .semi-icon { font-size: 22px; color: #fff; }
+
+/* 导出弹窗：完整结构 / 微调 两选一 */
+.exp-opts { display: flex; flex-direction: column; gap: 10px; }
+.exp-opt { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid #e6e6ec; border-radius: 12px; cursor: pointer; transition: border-color .15s, background .15s; }
+.exp-opt:hover { border-color: #c9bdff; }
+.exp-opt.on { border-color: #8b6cff; background: #f7f5ff; }
+.exp-opt > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.exp-opt .semi-radio { margin-top: 2px; pointer-events: none; }
+.exp-fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; cursor: default; }
+.exp-fmt > .muted:last-child { flex-basis: 100%; }

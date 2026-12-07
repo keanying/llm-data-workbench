@@ -380,7 +380,7 @@ def register(app, svc, store=None):
         return dict(std=std, record=rec, sft=cot_gen.export_line(std, "sft_jsonl"), **(sen_writeback(std) if ds == "sen" else {}))
 
     @app.get("/api/lt/export")
-    def lt_export(ds: str, fmt: str = "std_jsonl", review: str = "", run_id: str = ""):
+    def lt_export(ds: str, fmt: str = "std_jsonl", review: str = "", run_id: str = "", q: str = ""):
         from workbench.repositories import cot_store
         if fmt not in cot_gen.EXPORT_FORMATS:
             raise HTTPException(400, f"不支持的格式 {fmt}")
@@ -388,7 +388,7 @@ def register(app, svc, store=None):
 
         def gen():
             buf = []
-            for std in cot_store.iter_std(dataset, dict(review=review, run_id=run_id)):
+            for std in cot_store.iter_std(dataset, dict(review=review, run_id=run_id, q=q.strip())):
                 line = cot_gen.export_line(std, fmt)
                 if line:
                     buf.append(line)
