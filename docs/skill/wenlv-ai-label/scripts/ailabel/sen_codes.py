@@ -150,7 +150,7 @@ _SENT = re.compile(r"[。！？!?；;\n]")
 
 # 标注口径（T4：正面 / 中性 / 负面）→ 客户表取值（sentiment_label 正向 / 中性 / 负向，sentiment_score 与维度 sentiment 为 1 / 0 / -1）
 POLARITY = {"正面": ("正向", 1), "中性": ("中性", 0), "负面": ("负向", -1)}
-INVALID_LABEL = "无效"  # 剔除（广告、无关、外语等）的评论：sentiment_label 写「无效」，分数和各标签留空
+INVALID_LABEL = "无效"  # 剔除（广告、外语等）的评论：sentiment_label 写「无效」，分数和各标签留空；与景区无关的不移除，写中性 / 0
 
 # label_review_flag（客户表）：0 未标注 1 人工复核正确 2 人工复核错误 3 复核成功（人工复核） 4 AI 标注成功 5 AI 标注错误 6 需人工标注复核
 FLAG_NONE, FLAG_AI_OK, FLAG_AI_REVIEW = 0, 4, 6
@@ -227,4 +227,5 @@ def markdown():
     L += ["", "### 情感取值", "", "| 标注（T4） | sentiment_label | sentiment_score / 维度 sentiment |", "|---|---|---|"]
     L += [f"| {k} | {v[0]} | {v[1]} |" for k, v in POLARITY.items()]
     L.append(f"| 剔除的评论 | {INVALID_LABEL} | null |")
+    L.append("| 与景区无关（不移除） | 中性 | 0 |")
     return "\n".join(L)

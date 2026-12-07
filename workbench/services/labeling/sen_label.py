@@ -23,7 +23,7 @@ from workbench.config import settings
 from workbench.services.labeling import cot_gen, sen_codes, standard
 
 DATASET = standard.DATASET["SEN"]
-PROMPT_VERSION = "sen_label_v3"  # v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
+PROMPT_VERSION = "sen_label_v4"  # v4：与景区无关不移除、整体情感默认中性； v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
 # v2：剔除口径写细：纯表情 / 符号归「纯情绪无实体」，只有链接 / 联系方式归「广告/竞品引流」（剔除取值以字段手册为准，不新增）
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
@@ -33,7 +33,8 @@ AI_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags"
 EXAMPLE_ID = "senl_ctrip_684170023_v1"  # 提示词里的示例：图文评论，感知 + 推理 + 结果都有
 
 # 《标注规则 T4》里和本任务有关的条款（编号即推理里 rule 证据的 ref）
-RULES = """T4-剔除 广告/竞品引流、与景区无关、纯情绪无实体（只有「好」「垃圾」没有对象）、评论已删除、只有评分无文字、多景区串味、外语评论：剔除，不出实体和评价点
+RULES = """T4-剔除 广告/竞品引流、纯情绪无实体（只有「好」「垃圾」没有对象）、评论已删除、只有评分无文字、多景区串味、外语评论：剔除，不出实体和评价点
+T4-剔除(1) 与景区无关（评的是酒店、外地餐馆、别的城市等，没有这个景区的景点、设施、服务）：不移除，discard 写「与景区无关」，sentiment 默认「中性」（写回 中性 / 0），不出实体和评价点；只要评了景区里的任何一项，就按正常标注只标景区那部分。和景区不相干的内容里，只有广告、纯链接、推销拉客才剔除（写回无效），其余都不移除
 T4-剔除(2) 广告/竞品引流：推销商品或服务、代购代订、刷单返现、「加微信 / 私信领优惠」、给别的景区或商家拉客；有对景区的真实体验、顺带提到联系方式的不算
 T4-剔除(3) 纯表情 / 符号 → 剔除为「纯情绪无实体」：只有表情、颜文字、[微笑] 这类表情代码、标点或重复符号，没有文字内容；配图只是表情包、贴纸的也算
 T4-剔除(4) 只有链接 / 联系方式 → 剔除为「广告/竞品引流」：正文主要是网址、二维码、口令，或电话 / 微信 / QQ 号，没有对景区的评价；有评价、只是附了一个链接的照常标注
@@ -65,7 +66,7 @@ T4-核心观点(4) 去掉表情、@官方、纯语气词（哈哈哈、？？？
 T4-已有标注 raw 里 sentiment_label / sentiment_score / dimension_tags / entity_tags / keyword_tags 是这条评论文本已有的 AI 标注（情感、维度、实体、关键词已提取）：以它为起点逐条核对，符合原文和以上规则的沿用，错的、漏的、违反规则的改正；有配图的结合配图补感知、判断图证；为 [] 时按原文从头标注"""
 
 MODEL_OUTPUT = f"""\"discard\"：{' / '.join(standard.schema()['$defs']['out_sen']['properties']['discard']['enum'])}，能标注写「正常标注」
-\"sentiment\"：整体情感 正面 / 中性 / 负面；剔除的写 null（纯情绪无实体可保留情感）
+\"sentiment\"：整体情感 正面 / 中性 / 负面；剔除的写 null（纯情绪无实体可保留情感）；与景区无关的不移除，写「中性」
 \"entities\"：实体列表（最多 10 个），每个 {{"type":"大类","subtype":"子类（景区地名写 null）","value":"归一后的实体名","quote":"原文里提到它的片段"}}
 \"feedbacks\"：评价点列表（最多 5 条），每条 {{"dim1":"一级","dim2":"二级","dim3":"三级（排队时长写空串）","polarity":"正面/中性/负面","entity":"评价对象，= entities 里某个 value；没有具体对象写 null","keyword":"原文逐字关键词","keyword_norm":"归集关键字（≤12 字）","reason":"为什么提取这个关键词（要写出关键词）","opinion":"核心观点 10~30 字","quote":"对应的原文片段","image_support":"无图/佐证/无关/矛盾"}}
 剔除的评论：entities、feedbacks 都是 []"""
