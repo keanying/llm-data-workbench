@@ -31,6 +31,7 @@ T1 景点图像识别（IMG）一条标注 = 一张点评图片 + 3 个候选景
 import argparse
 import base64
 import csv
+import http.client
 import io
 import json
 import random
@@ -293,7 +294,7 @@ def fetch_image(url, timeout=20, tries=3):
             if e.code in DEAD_HTTP:
                 raise DeadImage(f"链接失效 HTTP {e.code}") from e
             last = e
-        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, http.client.HTTPException) as e:  # 含 WinError 10054、读到一半断
             last = e
         time.sleep(1.5 * (i + 1))
     raise last

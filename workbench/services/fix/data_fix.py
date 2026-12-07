@@ -1306,7 +1306,7 @@ def call_model(cfg, prompt, tries=None):
     last = None
     for k in range(n + 1):
         try:
-            raw, elapsed, meta, js = llm.call_json(cfg, prompt, retries=0)
+            raw, elapsed, meta, js = llm.call_json(dict(cfg, ai_retries=0), prompt, retries=0)  # 这里自己重试，底层不再重试
             return js, dict(elapsed=elapsed, request_id=meta.get("request_id"), usage=meta.get("usage"), retries=k)
         except llm.AIError as e:
             last = e

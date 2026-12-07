@@ -1,13 +1,14 @@
 """基础设施层 · 大模型调用（火山方舟 Responses API）：配置合并、调用（支持图片）、JSON 解析与修复、调用日志、连通测试。"""
 import collections
+import http.client
 import json
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.error
 import urllib.request
-
 
 from workbench.config import settings
 
@@ -114,6 +115,40 @@ def _rid(headers):
     return None
 
 
+# 网络抖动 / 被对方断开（如 Windows 的 WinError 10054）/ 超时 / 限流 429 / 服务端 5xx：自动重试。
+# 次数可在 config 的 llm.retries 配（没配默认 3），单次调用也可以用 cfg["ai_retries"] 覆盖；间隔 2、4、8… 秒，限流翻倍，最长 30 秒。
+_r = getattr(_L, "retries", None)
+RETRIES = 3 if _r in (None, "") else max(0, int(_r))
+RETRY_HTTP = {429, 500, 502, 503, 504}
+NET_ERRORS = (ConnectionError, http.client.HTTPException, ssl.SSLError, socket.timeout, TimeoutError, urllib.error.URLError)
+
+
+def budget(cfg):
+    """外层要给一次调用留多少秒（含重试）：超时 + 10 秒，再加重试的等待（2 + 4 + 8 秒）。连接被断开这种很快就报错的，能在这个时间里重试完。"""
+    n = RETRIES if cfg.get("ai_retries") is None else max(0, int(cfg["ai_retries"]))
+    return float(cfg.get("ai_timeout_s") or 60) + 10 + sum(min(30.0, 2.0 * 2 ** k) for k in range(n))
+
+
+def _retry_wait(k, http_status=None, headers=None):
+    """第 k 次重试前等几秒：2、4、8…；限流翻倍；接口给了 Retry-After 就按它（最长 30 秒）。"""
+    try:
+        ra = float((headers or {}).get("Retry-After") or 0)
+    except (TypeError, ValueError):
+        ra = 0
+    return min(30.0, max(ra, 2.0 * (2 ** k) * (2 if http_status == 429 else 1)))
+
+
+def _net_reason(e, timeout):
+    """把网络异常翻成看得懂的话。"""
+    r = e.reason if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError) else e
+    if isinstance(r, (socket.timeout, TimeoutError)):
+        return f"{timeout:.0f} 秒没返回（超时；开了联网搜索会更慢，可在设置里调大超时）"
+    if isinstance(r, (ConnectionResetError, ConnectionAbortedError, http.client.RemoteDisconnected, http.client.IncompleteRead)) \
+            or getattr(r, "winerror", None) in (10053, 10054):
+        return f"连接被对方断开（{r}）：多半是网络不稳 / 代理或防火墙掐断 / 请求太大（图片太大）"
+    return f"连不上：{r}"
+
+
 def _post(url, key, body, timeout):
     """发一次请求，返回 (原始文字, request id)；HTTP 错误原样抛出给上层处理。"""
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -123,9 +158,45 @@ def _post(url, key, body, timeout):
 
 
 def call(cfg, text, images=None):
-    """返回 (文字结果, 用时秒, 附加信息 {request_id, usage, note})；失败抛 AIError（带 HTTP 状态码、request id、原始返回片段）。
+    """返回 (文字结果, 用时秒, 附加信息 {request_id, usage, note, retries})；失败抛 AIError（带 HTTP 状态码、request id、原始返回片段）。
     非流式（stream: false），默认关闭深度思考（thinking: disabled）；模型不认 thinking 参数时自动去掉重试一次。
-    images：图片链接或 data:image/...;base64,... 列表，放在文字前面（需要支持图片输入的模型）。"""
+    images：图片链接或 data:image/...;base64,... 列表，放在文字前面（需要支持图片输入的模型）。
+    网络断开 / 超时 / 429 / 5xx 自动重试（见 RETRIES）；Key 不对、没权限、地址或模型名不对（4xx）不重试，直接报。
+    cfg["ai_deadline"]（time.time() 时间戳）：外层只等到这个时候，过了就不再重试（避免外层已放弃、后台还在一直重试）。"""
+    n = RETRIES if cfg.get("ai_retries") is None else max(0, int(cfg["ai_retries"]))
+    t0 = time.time()
+    errs = []
+    for k in range(n + 1):
+        try:
+            out, _, meta = _call_once(cfg, text, images)
+        except AIError as e:
+            if not getattr(e, "retryable", False) or k >= n:
+                if errs:
+                    e.args = (f"{e}（已自动重试 {k} 次）",)
+                raise
+            errs.append(str(e))
+            wait = _retry_wait(k, e.http_status, getattr(e, "headers", None))
+            if cfg.get("ai_deadline") and time.time() + wait + 1 >= float(cfg["ai_deadline"]):
+                e.args = (f"{e}（已自动重试 {k} 次，没时间再试了）" if k else str(e),)
+                raise
+            print(f"[AI] 第 {k + 1} 次调用失败，{wait:.0f} 秒后重试：{e}", flush=True)
+            time.sleep(wait)
+            continue
+        if errs:
+            meta["retries"] = len(errs)
+            meta["note"] = "；".join(x for x in (meta.get("note"), f"自动重试 {len(errs)} 次后成功（{errs[-1][:80]}）") if x)
+        return out, round(time.time() - t0, 1), meta
+    raise AssertionError("unreachable")
+
+
+def _retryable(err, headers=None):
+    err.retryable = True
+    err.headers = headers
+    return err
+
+
+def _call_once(cfg, text, images=None):
+    """调一次（不含网络重试）。网络类 / 429 / 5xx 抛出的 AIError 带 retryable=True。"""
     if not cfg.get("ai_api_key"):
         raise AIError("没有配置 API Key（设置页填写，或写进 config.local.yaml 的 llm.api_key / 环境变量 ARK_API_KEY）")
     content = [dict(type="input_image", image_url=u) for u in (images or [])] + [dict(type="input_text", text=text)]
@@ -163,20 +234,17 @@ def call(cfg, text, images=None):
             pass
         hint = {401: "（API Key 不对或已失效）", 403: "（没有这个模型的权限，或账号未开通）", 404: "（接口地址或模型名不对）",
                 429: "（请求太频繁或额度用完）"}.get(e.code, "")
-        raise AIError(f"接口返回 HTTP {e.code}{hint}：{msg}", e.code, rid, raw[:1000]) from e
-    except (socket.timeout, TimeoutError) as e:
-        raise AIError(f"AI 接口 {timeout:.0f} 秒没返回（超时；开了联网搜索会更慢，可在设置里调大超时）") from e
-    except urllib.error.URLError as e:
-        if isinstance(e.reason, (socket.timeout, TimeoutError)):
-            raise AIError(f"AI 接口 {timeout:.0f} 秒没返回（超时）") from e
-        raise AIError(f"连不上 AI 接口 {url}：{e.reason}") from e
+        err = AIError(f"接口返回 HTTP {e.code}{hint}：{msg}", e.code, rid, raw[:1000])
+        raise (_retryable(err, e.headers) if e.code in RETRY_HTTP else err) from e
+    except NET_ERRORS as e:  # 连接被断开（WinError 10054）、读到一半断了、超时、DNS / 连不上
+        raise _retryable(AIError(f"AI 接口 {url} {_net_reason(e, timeout)}")) from e
     try:
         js = json.loads(raw)
     except ValueError as e:
-        raise AIError("AI 接口返回的不是 JSON：" + raw[:200], None, rid, raw[:1000]) from e
+        raise _retryable(AIError("AI 接口返回的不是 JSON（可能是网关 / 代理返回的错误页）：" + raw[:200], None, rid, raw[:1000])) from e
     if isinstance(js, dict) and js.get("error"):
         ej = js["error"] if isinstance(js["error"], dict) else {"message": str(js["error"])}
-        raise AIError(f"AI 接口返回错误：{ej.get('code') or ''} {ej.get('message') or ''}".strip(), None, rid, raw[:1000])
+        raise _retryable(AIError(f"AI 接口返回错误：{ej.get('code') or ''} {ej.get('message') or ''}".strip(), None, rid, raw[:1000]))
     try:
         out = _extract_text(js)
     except AIError as e:

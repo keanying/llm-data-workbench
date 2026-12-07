@@ -40,10 +40,12 @@ def register(app, svc):
         if isinstance(payload.get("ai_api_key"), str) and payload["ai_api_key"].strip() and "****" not in payload["ai_api_key"]:
             prefs["ai_api_key"] = payload["ai_api_key"].strip()
         cfg = llm.config(prefs)
+        limit = llm.budget(cfg)
+        cfg["ai_deadline"] = time.time() + limit
         try:
-            return await asyncio.wait_for(asyncio.to_thread(llm.ping, cfg), timeout=float(cfg.get("ai_timeout_s") or 60) + 10)
+            return await asyncio.wait_for(asyncio.to_thread(llm.ping, cfg), timeout=limit)
         except asyncio.TimeoutError:
-            return dict(ok=False, error=f"超过 {float(cfg.get('ai_timeout_s') or 60) + 10:.0f} 秒没返回")
+            return dict(ok=False, error=f"超过 {limit:.0f} 秒没返回")
         except llm.AIError as e:
             return dict(ok=False, error=str(e), http_status=e.http_status, request_id=e.request_id, raw=(e.raw or "")[:500])
         except Exception as e:  # noqa: BLE001

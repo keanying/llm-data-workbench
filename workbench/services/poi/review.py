@@ -472,7 +472,8 @@ def ai_pool(detail, items):
 async def ai_judge_scenic(cfg, detail, items):
     pool = ai_pool(detail, items)
     rule = judge_scenic(detail, items)
-    limit = float(cfg.get("ai_timeout_s") or 60) + 10  # 硬上限：接口一直不返回也不会卡住核对流程
+    limit = llm.budget(cfg)  # 硬上限（含连接断开等的自动重试）：接口一直不返回也不会卡住核对流程
+    cfg = dict(cfg, ai_deadline=time.time() + limit)
     try:
         return await asyncio.wait_for(asyncio.to_thread(poi_judge.judge, cfg, detail["scenic"], pool, rule, scenic_repo.ai_cache_get, scenic_repo.ai_cache_put),
                                       timeout=limit)
