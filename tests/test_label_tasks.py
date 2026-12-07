@@ -205,12 +205,13 @@ def client(monkeypatch, request):
     def fake_execute(ds, action, p, cfg, ctx):
         order.append(ds)
         ctx.stage("gen")
-        for i in range(int(p.get("count") or 3)):
+        n = int(p.get("count") or p.get("limit") or 3)  # 生成按 count；标注按「本次最多」limit
+        for i in range(n):
             if ctx.should_stop():
                 break
             time.sleep(0.05)
             ctx.stats["ok"] = ctx.stats.get("ok", 0) + 1
-            ctx.progress(i + 1, p.get("count") or 3)
+            ctx.progress(i + 1, n)
         return ctx.stats
     monkeypatch.setattr(lt, "execute", fake_execute)
     monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p)))
@@ -295,3 +296,16 @@ def test_continue_after_stop_keeps_generated_count(client):
     client.post("/api/lt/tasks/1/start")
     assert wait(client, lambda: st.rows[1]["status"] == "done", timeout=20)
     assert st.rows[1]["stats"]["ok"] == before + 60 and any("继续" in x for x in st.rows[1]["log"])
+
+
+@pytest.mark.parametrize("client", [[dict(dataset="img", action="label", name="图片标注", params=dict(limit=5, workers=1), status="running",
+                                         done=2, total=5, stats=dict(ok=2, match=2), log=["10:00:00 开始"])]], indirect=True)
+def test_restart_label_task_continues_progress_and_limit(client):
+    """标注任务（IMG / SEN / 补写）重启续跑：进度从上次的条数接着走，「本次最多」只跑剩下的，统计接着累加。"""
+    st = client.store
+    client.portal.call(client.svc.label_kick)
+    assert wait(client, lambda: st.rows[1]["status"] == "done")
+    t = st.rows[1]
+    assert (t["done"], t["total"]) == (5, 5)  # 不是从 0 / 5 重新开始
+    assert t["stats"]["ok"] == 5 and t["stats"]["match"] == 2  # 2（之前）+ 3（剩下的）
+    assert any("之前已处理 2 条，这次只跑剩下的 3 条" in x for x in t["log"])
