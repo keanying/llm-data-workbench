@@ -285,206 +285,31 @@
       }
     },
     "raw_sen": {
-      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di，复核列不进 raw）。JSON 文本列（image_list、video_list、extra_content、mark_word_tags）解析成数组 / 对象；文本已有的 AI 标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags）跟在 extra_content 后面，表里没值的为 []，模型以它为起点核对修正；thread 是工作台补充的同一会话上级评论，只用来理解指代、不标注",
+      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di，只留评论本身的 20 个字段）：image_list、video_list 解析成数组；文本已有的 AI 标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags）表里没值的为 []，模型以它为起点核对修正。表自增 id、comment_uk、评论人、extra_content、采集信息、mark_word_tags 不进 raw；comment_uk = md5(scenic_id␟channel␟work_id␟comment_id)，写在 meta.source_record_id",
       "type": "object",
-      "required": [
-        "id",
-        "comment_uk",
-        "scenic_id",
-        "scenic_name",
-        "channel",
-        "work_id",
-        "comment_level",
-        "comment_parent_id",
-        "comment_id",
-        "root_comment_id",
-        "commenter_id",
-        "commenter_name",
-        "image_list",
-        "video_list",
-        "location",
-        "content",
-        "likes",
-        "sub_comment_count",
-        "extra_content",
-        "publish_time",
-        "crawl_time",
-        "source_box",
-        "mark_word_tags"
-      ],
+      "required": ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "root_comment_id", "image_list", "video_list", "location", "content", "likes", "sub_comment_count", "sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags", "publish_time"],
       "additionalProperties": false,
       "properties": {
-        "id": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "description": "表自增主键（写回用；样例里可为 null）"
-        },
-        "comment_uk": {
-          "type": "string",
-          "description": "评论唯一键 = md5(scenic_id␟channel␟work_id␟comment_id)；思维链表按它存"
-        },
-        "scenic_id": {
-          "type": "string"
-        },
-        "scenic_name": {
-          "type": "string"
-        },
-        "channel": {
-          "type": "string",
-          "description": "渠道：ctrip、douyin、xiaohongshu……"
-        },
-        "work_id": {
-          "type": "string",
-          "description": "作品 / 帖子 / 笔记 ID（携程为 POI ID）"
-        },
-        "comment_level": {
-          "type": "string",
-          "description": "level_1 一级评论 / level_2 回复……"
-        },
-        "comment_parent_id": {
-          "type": "string"
-        },
-        "comment_id": {
-          "type": "string"
-        },
-        "root_comment_id": {
-          "type": "string"
-        },
-        "commenter_id": {
-          "type": "string",
-          "description": "评论用户 ID（隐私，不给模型看）"
-        },
-        "commenter_name": {
-          "type": "string",
-          "description": "评论用户昵称（隐私，不给模型看）"
-        },
-        "image_list": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          }
-        },
-        "video_list": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          }
-        },
-        "location": {
-          "type": "string",
-          "description": "发布地址（IP 属地）"
-        },
-        "content": {
-          "type": "string"
-        },
-        "likes": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "sub_comment_count": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "extra_content": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "description": "渠道附加信息原样（携程：score 总评分、tourist_type 出游类型、useful_count 等）"
-        },
-        "sentiment_label": {
-          "type": [
-            "string",
-            "array"
-          ],
-          "maxItems": 0,
-          "description": "文本已有的 AI 整体情感：正向 / 中性 / 负向 / 无效；表里没值为 []"
-        },
-        "sentiment_score": {
-          "type": [
-            "integer",
-            "array"
-          ],
-          "maxItems": 0,
-          "description": "文本已有的 AI 情感分：1 / 0 / -1；表里没值为 []"
-        },
-        "dimension_tags": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          },
-          "description": "文本已有的 AI 维度标签 [{dim1, dim2, dim3, sentiment}]；表里没值为 []"
-        },
-        "entity_tags": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          },
-          "description": "文本已有的 AI 实体标签 [{type, value, subtype}]；表里没值为 []"
-        },
-        "keyword_tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "文本已有的 AI 关键词；表里没值为 []"
-        },
-        "publish_time": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "crawl_time": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source_box": {
-          "type": "string"
-        },
-        "mark_word_tags": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          },
-          "description": "客户规则命中的标注字（只作参考，不当答案）"
-        },
-        "thread": {
-          "type": "object",
-          "description": "工作台补充：上级评论，{root, parent} 各为 {comment_id, content} 或 null",
-          "additionalProperties": false,
-          "properties": {
-            "root": {
-              "type": [
-                "object",
-                "null"
-              ]
-            },
-            "parent": {
-              "type": [
-                "object",
-                "null"
-              ]
-            }
-          }
-        }
+        "scenic_id": {"type": "string"},
+        "scenic_name": {"type": "string"},
+        "channel": {"type": "string", "description": "渠道：ctrip、douyin、xiaohongshu……"},
+        "work_id": {"type": "string", "description": "作品 / 帖子 / 笔记 ID（携程为 POI ID）"},
+        "comment_level": {"type": "string", "description": "level_1 一级评论 / level_2 回复……"},
+        "comment_parent_id": {"type": "string"},
+        "comment_id": {"type": "string"},
+        "root_comment_id": {"type": "string"},
+        "image_list": {"type": ["array", "null"], "items": {"type": "string"}},
+        "video_list": {"type": ["array", "null"], "items": {"type": "string"}},
+        "location": {"type": "string", "description": "发布地址（IP 属地）"},
+        "content": {"type": "string"},
+        "likes": {"type": ["integer", "null"]},
+        "sub_comment_count": {"type": ["integer", "null"]},
+        "sentiment_label": {"type": ["string", "array"], "maxItems": 0, "description": "文本已有的 AI 整体情感：正向 / 中性 / 负向 / 无效；表里没值为 []"},
+        "sentiment_score": {"type": ["integer", "array"], "maxItems": 0, "description": "文本已有的 AI 情感分：1 / 0 / -1；表里没值为 []"},
+        "dimension_tags": {"type": "array", "items": {"type": "object"}, "description": "文本已有的 AI 维度标签 [{dim1, dim2, dim3, sentiment}]；表里没值为 []"},
+        "entity_tags": {"type": "array", "items": {"type": "object"}, "description": "文本已有的 AI 实体标签 [{type, value, subtype}]；表里没值为 []"},
+        "keyword_tags": {"type": "array", "items": {"type": "string"}, "description": "文本已有的 AI 关键词；表里没值为 []"},
+        "publish_time": {"type": ["string", "null"]}
       }
     },
     "raw_nar": {

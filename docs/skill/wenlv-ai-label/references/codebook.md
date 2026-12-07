@@ -9,7 +9,7 @@
 | IMG | 景点图像识别 | `img_label` | `record_id` | `examples/IMG.json`（2 条） |
 | CS | 智能客服对话 | `cs_label` | `session_id` | `examples/CS.json`（2 条） |
 | GE | 讲解内容评价 | `ge_label` | `eval_task_id` | `examples/GE.json`（1 条） |
-| SEN | 游客反馈情感分析 | `sen_label` | `comment_uk` | `examples/SEN.json`（7 条） |
+| SEN | 游客反馈情感分析 | `sen_label` | `comment_uk`（raw 不带，按 scenic_id、channel、work_id、comment_id 算 md5） | `examples/SEN.json`（7 条） |
 | NAR | 智能叙事与个性化讲解 | `nar_label` | `request_id` | `examples/NAR.json`（1 条） |
 | REC | 票务产品组合推荐 | `rec_label` | `request_id` | `examples/REC.json`（3 条） |
 | PRI | 票务产品动态定价 | `pri_label` | `pricing_task_id` | `examples/PRI.json`（3 条） |

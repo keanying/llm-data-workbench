@@ -189,15 +189,12 @@ RAW = {
         "output.refused": "拒答（转写质量太差等）时为 true",
     },
     "SEN": {
-        "raw.id": "评论表自增主键（写回 AI 结果列用；隐私 / 运维字段，不给模型看）", "raw.comment_uk": "评论唯一键 = md5(scenic_id␟channel␟work_id␟comment_id)，思维链表按它存",
         "raw.scenic_id": "景区 ID", "raw.scenic_name": "景区名字", "raw.channel": "渠道：ctrip、douyin、xiaohongshu……",
         "raw.work_id": "作品 / 帖子 / 笔记 ID（携程为 POI ID）", "raw.comment_level": "评论层级：level_1 一级评论 / level_2 回复……",
         "raw.comment_parent_id": "父评论 ID，一级评论为空", "raw.comment_id": "评论 ID", "raw.root_comment_id": "所属一级评论 ID",
-        "raw.commenter_id": "评论用户 ID（隐私，不给模型看，样例已脱敏）", "raw.commenter_name": "评论用户昵称（隐私，不给模型看，样例已脱敏）",
         "raw.image_list": "评论配图链接数组 → media img1、img2…；没有配图为 null 或空", "raw.image_list[]": "一张配图链接",
         "raw.video_list": "评论视频链接数组（只留在 raw，不送模型）", "raw.location": "发布地址（IP 属地）",
         "raw.content": "评论正文 —— 情感以它为准", "raw.likes": "点赞数", "raw.sub_comment_count": "子评论数",
-        "raw.extra_content": "渠道附加信息（表里的 JSON 原样解析；头像、详情链接是隐私，进 raw 前去掉）",
         "raw.sentiment_label": "文本已有的 AI 整体情感：正向 / 中性 / 负向 / 无效；表里没值为 [] —— 模型以它为起点核对修正，标完和 output 对比",
         "raw.sentiment_score": "文本已有的 AI 情感分：1 / 0 / -1；表里没值为 []",
         "raw.dimension_tags": "文本已有的 AI 维度标签 [{dim1, dim2, dim3, sentiment}]；表里没值为 []", "raw.dimension_tags[]": "一个已有维度标签",
@@ -206,13 +203,7 @@ RAW = {
         "raw.entity_tags": "文本已有的 AI 实体标签 [{type, value, subtype}]；表里没值为 []", "raw.entity_tags[]": "一个已有实体标签",
         "raw.entity_tags[].type": "实体大类", "raw.entity_tags[].value": "实体名称", "raw.entity_tags[].subtype": "实体子类（景区地名没有）",
         "raw.keyword_tags": "文本已有的 AI 关键词；表里没值为 []", "raw.keyword_tags[]": "一个已有关键词",
-        "raw.extra_content.score": "总评分 —— 只作参考，不作情感依据", "raw.extra_content.landscape_score": "景色分（只作参考）",
-        "raw.extra_content.fun_score": "趣味分（只作参考）", "raw.extra_content.price_quality_score": "性价比分（只作参考）",
-        "raw.extra_content.tourist_type": "出游类型（渠道字段；正文没提到就不算实体）", "raw.extra_content.useful_count": "有用数",
-        "raw.extra_content.collect_count": "收藏数", "raw.extra_content.from_type": "来源，如 来自订单", "raw.extra_content.user_member": "用户会员等级",
-        "raw.extra_content.poi_id": "携程 POI ID", "raw.extra_content.reply": "商家 / 官方回复（不是游客评价，不参与标注）",
-        "raw.publish_time": "发布时间", "raw.crawl_time": "采集时间（不给模型看）", "raw.source_box": "上报这条数据的景区盒子编号（不给模型看）",
-        "raw.mark_word_tags": "客户规则命中的标注字（只作参考）", "raw.thread": "工作台补充的上级评论（回复类评论用来理解指代，不标注）",
+        "raw.publish_time": "发布时间",
         "output.discard": "剔除原因；能标注时为「正常标注」。剔除的评论 sentiment_label 写回「无效」",
         "output.sentiment": "整体情感：正面 / 中性 / 负面 → sentiment_label 正向 / 中性 / 负向、sentiment_score 1 / 0 / -1",
         "output.entities": "识别到的实体 → entity_tags（含只出现、没被评价的实体）", "output.entities[]": "一个实体",
@@ -486,7 +477,10 @@ def links(x):
         add(f"raw_hidden[{i}]", f"raw.{h}", "hidden", f"raw.{h} 不给模型看：推理和感知里都不能出现（MM7 答案隔离）")
     task = x.get("task")
     if task in S.RAW_ID:
-        add("meta.source_record_id", f"raw.{S.RAW_ID[task]}", "id", f"meta.source_record_id 等于 raw.{S.RAW_ID[task]}：标注结果按它回查原始记录")
+        if task == "SEN":  # raw 不带 comment_uk：由 scenic_id、channel、work_id、comment_id 算
+            add("meta.source_record_id", "raw.comment_id", "id", "meta.source_record_id = 评论表 comment_uk = md5(scenic_id␟channel␟work_id␟comment_id)：标注结果按它回查、写回原评论")
+        else:
+            add("meta.source_record_id", f"raw.{S.RAW_ID[task]}", "id", f"meta.source_record_id 等于 raw.{S.RAW_ID[task]}：标注结果按它回查原始记录")
     out += _output_links(x, raw)
     return out
 
