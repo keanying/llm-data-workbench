@@ -395,7 +395,8 @@ CREATE TABLE IF NOT EXISTS dwd_ai_cot_label_di (
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',
   PRIMARY KEY (dataset, record_id),
   KEY idx_status (dataset, status),
-  KEY idx_updated (dataset, updated_at)
+  KEY idx_updated (dataset, updated_at),
+  KEY idx_run (dataset, run_id)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='AI 标注结果：生成数据的多模态思维链（ai-label/2.0 标准 JSON，一条样本一行）';
 
 CREATE TABLE IF NOT EXISTS dwd_ai_label_run (

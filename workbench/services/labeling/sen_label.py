@@ -403,16 +403,24 @@ def delete_ids(uks, cur=None):
 
 # ---------------------------------------------------------------- 跑一批
 def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda d, t: None, on_item=lambda it: None, label=None,
-        extra=lambda: 0):
+        labeled=None):
     """按条件取行、并发标注、逐条存思维链并写回。返回统计 {total, ok, review, failed, written}。
-    extra()：跑的过程中「本次最多」要再加几条（标注结果里删了本任务的结果 → 接着补满）。"""
+    labeled()：标注表（思维链表）里本任务现在有几条（标注任务传进来）。传了就按它标到「本次最多」：边标边审、删掉的会接着补；
+    不传就是老规矩，本次最多处理 limit 条。"""
     from workbench.core import db
     label = label or label_one
     with db.cursor() as cur:
         avail = count(a, cur)
 
-    def cap():
-        return min(avail, a.limit + max(0, int(extra() or 0))) if a.limit else avail
+    def cap():  # 本次一共要处理几条（老规矩）
+        return min(avail, a.limit) if a.limit else avail
+
+    def need():  # 还要再取几条
+        if a.limit and labeled:
+            if st["failed"] >= max(a.limit, 10):  # 失败太多（超过目标条数）就停，免得把评论全试一遍
+                return 0
+            return max(0, a.limit - int(labeled() or 0))
+        return cap() - done
     total = cap()
     st = dict(total=total, ok=0, review=0, failed=0, written=0)
     log(f"SEN 评价情感：评论表 {settings.tables.sen_comment}，范围「{SCOPES[a.scope]}」"
@@ -422,10 +430,9 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         return st
     progress(0, total)
     done, after, seen = 0, 0, set()
-    while done < cap() and not should_stop():
-        total = st["total"] = cap()
+    while not should_stop() and (want := need()) > 0:
         with db.cursor() as cur:
-            rows = [r for r in fetch(cur, a, after, min(200, total - done)) if r["comment_uk"] not in seen]
+            rows = [r for r in fetch(cur, a, after, min(200, want)) if r["comment_uk"] not in seen]
             th = threads(cur, rows) if rows else {}
         if not rows:
             break
@@ -453,7 +460,7 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
                 if res["status"] == "failed":
                     log(f"  {r.get('channel')}/{r.get('comment_id')} 失败：{'；'.join(res['problems'][:2])[:200]}")
                 on_item(dict(kind=res["status"], row=r, result=res, error=None if res["status"] != "failed" else res["problems"][0]))
-                progress(done, cap())
+                progress(done, total)
     log(f"SEN 完成：通过 {st['ok']}，需复核 {st['review']}，失败 {st['failed']}（未写回，下次再跑），写回评论表 {st['written']} 行")
     return st
 

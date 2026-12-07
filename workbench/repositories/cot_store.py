@@ -20,7 +20,7 @@ DDL = commented(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   problems TEXT NULL COMMENT '校验问题（JSON 数组）',
   std_json LONGTEXT NOT NULL COMMENT 'ai-label/2.0 标准 JSON（感知 + 五步推理 + 结果）',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (dataset, record_id), KEY idx_status (dataset, status), KEY idx_updated (dataset, updated_at)
+  PRIMARY KEY (dataset, record_id), KEY idx_status (dataset, status), KEY idx_updated (dataset, updated_at), KEY idx_run (dataset, run_id)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='生成数据的多模态思维链（ai-label/2.0 标准 JSON）'""")
 _READY = set()
 
@@ -31,6 +31,13 @@ def ensure(cur=None):
         return
     with cursor() as c:
         c.execute(DDL)
+
+
+def ensure_run_index(cur):
+    """老库补 idx_run：标注任务按批次数「本任务标了几条」（任务列表每隔两秒刷新一次），没索引要扫全表。"""
+    cur.execute(f"SHOW INDEX FROM {TABLE} WHERE Key_name = 'idx_run'")
+    if not cur.fetchall():
+        cur.execute(f"ALTER TABLE {TABLE} ADD KEY idx_run (dataset, run_id)")
 
 
 def save(cur, std, status, problems=(), run_id=""):

@@ -45,6 +45,25 @@ def register(app, svc, store=None):
         modes = {"cs": ("rewrite", "expand"), "ge": ("guide_eval",), "nar": ("guide_narr",)}.get(ds)
         return any(j.type in legacy and j.status in LIVE and (modes is None or (j.params or {}).get("mode") in modes) for j in svc.jobs.values())
 
+    def counts(rows):
+        """给任务补上从标注表数出来的条数（table：已标注 / 目标 / 待标注…），有目标条数的任务进度也按它显示。
+        边标边审、边删：删了进度就退回去，跑着的任务会接着补满。数不出来（库连不上等）就照旧显示内存 / 记录里的进度。"""
+        try:
+            got = lt.task_counts(rows, detail=len(rows) == 1)
+        except Exception as e:  # noqa: BLE001
+            for r in rows:
+                r["table_error"] = f"{type(e).__name__}: {e}"[:200]
+            return rows
+        for r in rows:
+            c = got.get(r["id"])
+            if not c:
+                continue
+            r["table"] = c
+            main = {"img": "label", "sen": "sen", "cs": "gen", "ge": "gen", "nar": "gen"}.get(r["dataset"])
+            if c["target"] and (r.get("status") != "running" or (r.get("stage") or main) == main):
+                r["done"], r["total"] = c["labeled"], c["target"]
+        return rows
+
     def merge(row):
         """数据库里的记录 + 内存里的实时状态。"""
         j = live.get(row["id"])
@@ -81,11 +100,12 @@ def register(app, svc, store=None):
             job.log.extend((row.get("log") or [])[-300:])  # 接着上次的日志写
             job.stats = prev  # 统计接着累加（生成任务：已生成的算在目标条数里）
             job.stats.pop("repair", None)
-            if action != "generate":
+            job.stats.pop("deleted", None)  # 旧版本的「删后补标」计数：现在按标注表里的条数补，不用了
+            if action == "fill":  # 补写任务没有标注表可数：接着上次处理的条数，「本次最多」只跑剩下的
                 done0 = int(row.get("done") or 0)
                 lim = int(p.get("limit") or 0)
-                if lim:  # 剩下的 = 本次最多 + 标注结果里删掉要补的 - 已处理的
-                    p = dict(p, limit=max(lim + lt.deleted(prev) - done0, 0))
+                if lim:
+                    p = dict(p, limit=max(lim - done0, 0))
         live[tid] = job
         log = job.write
 
@@ -104,7 +124,7 @@ def register(app, svc, store=None):
 
         def fn(progress):
             def prog(d, t):
-                progress(done0 + d, done0 + t)  # 续跑：接着上次的进度
+                progress(done0 + d, done0 + t)  # 补写任务续跑：接着上次的进度；其他任务的进度本来就是标注表里的条数
                 persist(tid, job)
 
             def on_item(it):
@@ -120,17 +140,27 @@ def register(app, svc, store=None):
             ctx = lt.Ctx(log=write, should_stop=lambda: job.cancel, progress=prog, on_item=on_item, stage=stage)
             ctx.stats = job.stats
             return lt.execute(ds, action, p, cfg, ctx)
-        if resume and action != "generate" and int((row.get("params") or {}).get("limit") or 0) and not p.get("limit"):
+        lim0 = int((row.get("params") or {}).get("limit") or 0)
+        if resume and action == "fill" and lim0 and not p.get("limit"):
             job.status, job.done, job.total = "done", done0, done0
             job.write(f"本次最多 {done0} 条已经跑满，没有剩下的")
             persist(tid, job, final=True)
             return
+        have = 0
+        if resume and action == "label" and lim0:  # 标注表里本任务的条数已经够了：不用再跑（审核时删了就不够，会接着补）
+            have = (counts([dict(row, stats=job.stats)])[0].get("table") or {}).get("labeled", 0)
+            if have >= lim0:
+                job.status, job.done, job.total = "done", have, lim0
+                job.write(f"标注表里本任务已有 {have} 条，够了本次最多 {lim0} 条，没有要补的")
+                persist(tid, job, final=True)
+                return
         await asyncio.to_thread(store.update, tid, status="running", stage=None, done=done0, total=done0, error=None, started_at=_now(), finished_at=None)
         rest = int(p.get("limit") or 0) if done0 else 0
-        how = {"interrupted": "服务重启后自动接着跑", "cancelled": "继续", "failed": "失败后重跑"}.get(resume)
+        how = {"interrupted": "服务重启后自动接着跑", "cancelled": "继续", "failed": "失败后重跑", "refill": "补满审核时删掉的"}.get(resume)
         write(f"{'—— ' + how + '（断点续跑：已完成的不会重复调用模型）' if how else '开始'}：{row.get('name') or ''}（{lt.ACTIONS[action]}）· 模型 {cfg.get('ai_model')}"
               + (f" · 之前已生成 {int(job.stats.get('ok') or 0)} 条" if resume and action == "generate" and job.stats.get("ok") else "")
-              + (f" · 之前已处理 {done0} 条" + (f"，这次只跑剩下的 {rest} 条" if rest else "") if done0 else ""))
+              + (f" · 之前已处理 {done0} 条" + (f"，这次只跑剩下的 {rest} 条" if rest else "") if done0 else "")
+              + (f" · 标注表里本任务已有 {have} 条，还差 {lim0 - have} 条" if have else ""))
         await svc.launch(job, fn)
         if job.status == "done":
             job.write("全部完成")
@@ -236,7 +266,7 @@ def register(app, svc, store=None):
             r = await asyncio.to_thread(store.list, ds, offset, min(limit, 200))
         except Exception as e:  # noqa: BLE001
             raise err(e) from e
-        r["items"] = [merge(x) for x in r["items"]]
+        r["items"] = counts([merge(x) for x in r["items"]])
         return r
 
     @app.post("/api/lt/tasks")
@@ -270,7 +300,7 @@ def register(app, svc, store=None):
     @app.get("/api/lt/tasks/{tid}")
     def lt_task(tid: int, offset: int = 0, limit: int = 100):
         """任务详情：参数、状态、阶段、进度、统计、日志、处理明细（最近 1000 条，只在服务内存里）。"""
-        row = merge(must(tid))
+        row = counts([merge(must(tid))])[0]
         j = live.get(tid)
         items = list(j.items)[::-1] if j else []
         if row["dataset"] == "sen":
@@ -306,11 +336,15 @@ def register(app, svc, store=None):
         if (j and j.status in LIVE) or row["status"] in ("queued", "running"):
             raise HTTPException(409, "这个任务已经在排队或在跑")
         upd = dict(status="queued", error=None)
-        if row["status"] in ("cancelled", "interrupted", "failed"):  # 继续：记下从哪接着跑（生成任务的已生成条数接着算）
-            upd["stats"] = dict(row.get("stats") or {}, resume_from=row["status"])
+        refill = False
+        if row["status"] == "done" and lt.target_of(row["dataset"], row["action"], row.get("params")):
+            c = (counts([dict(row)])[0].get("table") or {})
+            refill = bool(c.get("pending"))  # 跑完后审核删了一些：接着补满到目标条数（不是从头再标一批）
+        if row["status"] in ("cancelled", "interrupted", "failed") or refill:  # 继续：记下从哪接着跑（已标的条数接着算）
+            upd["stats"] = dict(row.get("stats") or {}, resume_from="refill" if refill else row["status"])
         await asyncio.to_thread(store.update, tid, **upd)
         kick()
-        return merge(store.get(tid))
+        return counts([merge(store.get(tid))])[0]
 
     @app.post("/api/lt/tasks/{tid}/stop")
     async def lt_stop(tid: int):
@@ -425,7 +459,7 @@ def register(app, svc, store=None):
     @app.post("/api/lt/results/delete")
     async def lt_results_delete(payload: dict = Body(...)):
         """标注结果多选删除：IMG 删四张表；CS / GE / NAR 删生成的样本 + 思维链；SEN 评论表 AI 结果列置空、flag 回 0（人工复核过的不动）。
-        都从断点水印里去掉，下次会重新标。删的是正在跑的任务的结果时，这个任务自动多标同样条数，补满目标条数。"""
+        都从断点水印里去掉，下次会重新标。删的是正在跑的任务的结果时：任务按标注表里的条数标，少了就接着补满目标条数。"""
         ds = payload.get("ds") or ""
         ids = [str(x) for x in (payload.get("ids") or []) if x][:5000]
         if ds not in lt.DATASETS or not lt.DATASETS[ds]["ready"]:
@@ -449,14 +483,13 @@ def register(app, svc, store=None):
         for tid, j in live.items():  # 正在跑的任务：删了它自己的结果 → 多标同样条数补满
             if j.status not in LIVE or j.params["dataset"] != ds:
                 continue
-            mine = sum(runs.get(r, 0) for r in str((j.stats or {}).get("run_id") or "").split(",") if r)
+            mine = sum(runs.get(r, 0) for r in lt.run_list(j.stats))
             if not mine:
                 continue
-            p = (await asyncio.to_thread(store.get, tid) or {}).get("params") or {}
-            if j.params["action"] == "fill" or (j.params["action"] != "generate" and not int(p.get("limit") or 0)):
+            row = await asyncio.to_thread(store.get, tid) or {}
+            if not lt.target_of(ds, j.params["action"], row.get("params")):
                 continue  # 补写任务、不限条数的任务没有目标条数，不用补
-            j.stats["deleted"] = int(j.stats.get("deleted") or 0) + mine
-            j.write(f"标注结果里删了本任务的 {mine} 条，接着多标 {mine} 条补满（累计补标 {j.stats['deleted']} 条）")
+            j.write(f"标注结果里删了本任务的 {mine} 条：标注表里少了，接着标补满")
             refill.append(dict(task=tid, n=mine))
         msg = f"已删 {n} 条" + ("".join(f"，任务 #{x['task']} 会接着补标 {x['n']} 条" for x in refill) if refill else "")
         msg += (f"；源图片删了 {gone['deleted']} 张（图片表 + 交付表 {gone.get('ods_deleted', 0)} 行），之后重采也不会写回" if gone

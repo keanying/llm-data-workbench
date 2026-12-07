@@ -1729,22 +1729,36 @@
   const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）' };
   const ltVal = (k, v) => (v === true ? '是' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : Array.isArray(v) ? v.join('、') : String(v));
 
+  /** 任务的条数：标注表里数出来的（t.table：删了就少）优先，没有的（失败、调用次数等）用运行时的累计（t.stats） */
+  const ltNum = (t) => { const s = t.stats || {}, c = t.table; return (k) => (c ? c[k] : s[k]) || 0; };
+  const ltTableLine = (t) => {
+    const c = t.table;
+    if (!c) return '';
+    return c.target ? `已标注 ${fmt(c.labeled)} / ${fmt(c.target)}${c.pending ? ` · 待标注 ${fmt(c.pending)}` : ''}` : `已标注 ${fmt(c.labeled)}`;
+  };
+
   function ltStats(t) {
-    const s = t.stats || {};
-    const n = (k) => fmt(s[k] || 0);
-    if (t.dataset === 'sen') return `标注 ${fmt((s.ok || 0) + (s.review || 0))}${s.total != null ? ` / ${fmt(s.total)}` : ''} · 正面 ${n('s_正面')} · 中性 ${n('s_中性')} · 负面 ${n('s_负面')} · 剔除 ${n('s_剔除')} · 需复核 ${n('review')}${s.failed ? ` · 失败 ${n('failed')}` : ''}`;
-    if (t.dataset === 'img') return `选中 ${n('match')} · 无法判断 ${n('unsure')} · 错配 ${n('mismatch')} · 无效 ${n('invalid')} · 需复核 ${n('review')}${s.fail ? ` · 失败 ${n('fail')}` : ''}`;
-    if (t.action === 'fill') return `补写 ${n('total')}${s.todo != null ? ` / ${fmt(s.todo)}` : ''} · 通过 ${n('cot_ok')} · 需复核 ${n('cot_review')} · 失败 ${n('cot_failed')}${s.outdated ? ` · 不符口径 ${n('outdated')}` : ''}`;
+    const s = t.stats || {}, v = ltNum(t), c = t.table;
+    const n = (k) => fmt(v(k));
+    const head = (x) => [ltTableLine(t), x].filter(Boolean).join(' · ');
+    if (t.dataset === 'sen') return head(`${c ? '' : `标注 ${fmt((s.ok || 0) + (s.review || 0))}${s.total != null ? ` / ${fmt(s.total)}` : ''} · `}`
+      + (c && c['s_正面'] == null ? `通过 ${n('ok')}` : `正面 ${n('s_正面')} · 中性 ${n('s_中性')} · 负面 ${n('s_负面')} · 剔除 ${n('s_剔除')}`)
+      + ` · 需复核 ${n('review')}${s.failed ? ` · 失败 ${fmt(s.failed)}` : ''}`);
+    if (t.dataset === 'img') return head(`选中 ${n('match')} · 无法判断 ${n('unsure')} · 错配 ${n('mismatch')} · 无效 ${n('invalid')} · 需复核 ${n('review')}${s.fail ? ` · 失败 ${fmt(s.fail)}` : ''}`);
+    if (t.action === 'fill') return `补写 ${fmt(s.total || 0)}${s.todo != null ? ` / ${fmt(s.todo)}` : ''} · 通过 ${fmt(s.cot_ok || 0)} · 需复核 ${fmt(s.cot_review || 0)} · 失败 ${fmt(s.cot_failed || 0)}${s.outdated ? ` · 不符口径 ${fmt(s.outdated)}` : ''}`;
     const target = (t.params || {}).count;
-    return `生成 ${n('ok')}${target ? ` / ${fmt(target)}` : ''} · 需复核 ${n('review')} · 思维链 通过 ${n('cot_ok')} / 复核 ${n('cot_review')} / 失败 ${n('cot_failed')}`
+    return (c ? ltTableLine(t) : `生成 ${n('ok')}${target ? ` / ${fmt(target)}` : ''}`)
+      + ` · 需复核 ${n('review')} · 思维链 通过 ${n('cot_ok')} / 复核 ${n('cot_review')} / ${c ? `没有 ${n('no_cot')}` : `失败 ${n('cot_failed')}`}`
       + ((s.rejected || 0) + (s.failed || 0) ? ` · 不合格 / 调用失败 ${fmt((s.rejected || 0) + (s.failed || 0))}` : '');
   }
 
   function LtProgress({ t, h = 6 }) {
     if (!t.total) return null;
-    return html`<div style=${{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <${Progress} percent=${pct(t.done, t.total)} showInfo=${false} style=${{ flex: 1, margin: 0, height: h }} stroke="#6c4dff" />
-      <span className="num sm">${fmt(t.done)} / ${fmt(t.total)}</span></div>`;
+    const left = t.table && t.table.target ? t.table.pending : 0;
+    return html`<div style=${{ display: 'flex', alignItems: 'center', gap: 8 }}
+        title=${t.table && t.table.target ? `标注表里本任务现有 ${fmt(t.table.labeled)} 条，目标 ${fmt(t.table.target)} 条${left ? `，还差 ${fmt(left)} 条` : ''}（审核时删了会退回去）` : ''}>
+      <${Progress} percent=${pct(Math.min(t.done, t.total), t.total)} showInfo=${false} style=${{ flex: 1, margin: 0, height: h }} stroke="#6c4dff" />
+      <span className="num sm nw">${fmt(t.done)} / ${fmt(t.total)}${left ? html` <span style=${{ color: '#9a5b00' }}>待 ${fmt(left)}</span>` : ''}</span></div>`;
   }
 
   /** 任务上的操作：开始 / 继续 / 停止 / 移出队列 / 删除记录 */
@@ -1754,8 +1768,10 @@
     return html`<span className="toolbar" onClick=${(e) => e.stopPropagation()}>
       ${live ? html`<${Button} size=${size} type="danger" disabled=${t.cancel} icon=${html`<${Ic.IconStop} />`}
           onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/stop`), t.status === 'queued' ? '已移出队列' : '正在停止…')}>${t.status === 'queued' ? '移出队列' : t.cancel ? '停止中' : '停止'}<//>`
-        : t.status !== 'done' && html`<${Tooltip} content="按同样的参数排队再跑：有断点水印，已完成的不重复调用模型；生成任务接着生成到目标条数（已生成的算在里面）"><${Button} size=${size} icon=${html`<${Ic.IconPlay} />`}
-          onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/start`), '已排队')}>${t.status === 'created' ? '开始' : '继续'}<//><//>`}
+        : t.status !== 'done' ? html`<${Tooltip} content="按同样的参数排队再跑：有断点水印，已完成的不重复调用模型；标到标注表里本任务够目标条数为止（已标的算在里面）"><${Button} size=${size} icon=${html`<${Ic.IconPlay} />`}
+          onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/start`), '已排队')}>${t.status === 'created' ? '开始' : '继续'}<//><//>`
+        : t.table && t.table.pending > 0 && html`<${Tooltip} content=${`跑完后审核删了一些：标注表里本任务还差 ${fmt(t.table.pending)} 条。点这里排队接着标，补满到 ${fmt(t.table.target)} 条（不是从头再标一批）`}>
+          <${Button} size=${size} icon=${html`<${Ic.IconPlay} />`} onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/start`), '已排队，接着补满')}>补满<//><//>`}
       ${t.status !== 'running' && html`<${Button} size=${size} theme="borderless" type="tertiary" icon=${html`<${Ic.IconDelete} />`}
         onClick=${() => confirmBox({ title: `删除任务记录 #${t.id}`, danger: true, okText: '删除',
           points: [['del', '删掉这条运行记录：参数、进度、日志'], ['keep', '标注结果不动，在「标注结果」里照常能看、能导出']],
@@ -1771,7 +1787,7 @@
         <div className="d ell">${ds ? '' : `${LT_NAME[r.dataset] || r.dataset} · `}${LT_ACT[r.action] || r.action}${r.created_by ? ' · ' + r.created_by : ''}</div></div>` },
       { title: '状态', dataIndex: 'status', width: 90, render: (v) => ltTag(v) },
       { title: '阶段 / 进度', dataIndex: 'done', width: 260, render: (v, r) => html`<div className="cell-2">
-        <div className="sm ell">${r.status === 'running' ? (r.stage_name || '准备中') : r.status === 'queued' ? '等前面的任务跑完' : r.status === 'done' ? '全部完成' : (r.stage_name ? `停在：${r.stage_name}` : '—')}</div>
+        <div className="sm ell">${r.status === 'running' ? (r.stage_name || '准备中') : r.status === 'queued' ? '等前面的任务跑完' : r.status === 'done' ? (r.table && r.table.pending ? `完成 · 标注表里还差 ${fmt(r.table.pending)} 条` : '全部完成') : (r.stage_name ? `停在：${r.stage_name}` : '—')}</div>
         <${LtProgress} t=${r} /></div>` },
       { title: '统计', dataIndex: 'stats', render: (v, r) => html`<div className="cell-2"><div className="sm ell" title=${ltStats(r)}>${ltStats(r)}</div>
         ${r.error ? html`<div className="d ell" style=${{ color: '#c62828' }} title=${r.error}>${r.error}</div>` : ''}</div>` },
@@ -1781,7 +1797,8 @@
     ];
     const box = useRef(null); const h = useHeight(box);
     return html`<${Card} title=${ds ? '标注任务' : 'AI 标注任务（全部数据集）'} className="fill" bodyClass="flush"
-        sub=${d ? `共 ${fmt(d.total)} 个` : ''} note="点一行看详情" help=${['按创建顺序排队，同时只跑一个', '停了的任务点「开始」会接着跑']}
+        sub=${d ? `共 ${fmt(d.total)} 个` : ''} note="点一行看详情" help=${['按创建顺序排队，同时只跑一个', '停了的任务点「继续」会接着跑',
+          '进度和条数都是从标注表里数的：审核时删了会退回去，在跑的任务会接着标补满；跑完的任务删了之后点「补满」']}
         extra=${html`<${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${refresh}>刷新<//>`}>
       <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${(d && d.items) || []} rowKey="id" pagination=${false}
         scroll=${{ y: h - 41 }} empty=${html`<${Empty} description="还没有标注任务：点右上角「新建标注任务」" />`}
@@ -1804,16 +1821,20 @@
     const idx = d.stages.findIndex(([k]) => k === t.stage);
     const stepCls = (i) => (t.status === 'done' ? 'done' : i < idx ? 'done' : i === idx ? (t.status === 'running' ? 'on' : 'stop') : '');
     const chip = (k, v, cls) => html`<div key=${k} className=${'lt-tile ' + (cls && v ? cls : '')}><em>${k}</em><b>${typeof v === 'number' ? fmt(v) : v}</b></div>`;
-    const chips = sen ? [chip('要标', s.total ?? '—'), chip('通过', s.ok || 0), chip('需复核', s.review || 0, 'warn'), chip('失败', s.failed || 0, 'bad'),
-      chip('正面', s['s_正面'] || 0), chip('中性', s['s_中性'] || 0), chip('负面', s['s_负面'] || 0), chip('剔除', s['s_剔除'] || 0), chip('写回评论表', s.written || 0)]
-      : img ? [chip('选中', s.match || 0), chip('与来源一致', s.consistent || 0), chip('不一致', s.inconsistent || 0, 'warn'), chip('无法判断', s.unsure || 0),
-      chip('错配', s.mismatch || 0), chip('预检无效', s.invalid || 0), chip('需复核', s.review || 0, 'warn'), chip('失败', s.fail || 0, 'bad')]
+    // 条数从标注表里数（t.table：审核时删了就少）；失败、调用次数这类不进标注表的用运行时累计（stats）
+    const c = t.table, v = ltNum(t);
+    const head = c ? [chip('目标', c.target ?? '不限'), chip(t.action === 'generate' ? '已生成' : '已标注', c.labeled),
+      ...(c.target ? [chip('待标注', c.pending, 'warn')] : [])] : [];
+    const chips = [...head, ...(sen ? [...(c ? [] : [chip('要标', s.total ?? '—')]), chip('通过', v('ok')), chip('需复核', v('review'), 'warn'), chip('失败', s.failed || 0, 'bad'),
+      chip('正面', v('s_正面')), chip('中性', v('s_中性')), chip('负面', v('s_负面')), chip('剔除', v('s_剔除')), chip('写回评论表', s.written || 0)]
+      : img ? [chip('选中', v('match')), chip('与来源一致', v('consistent')), chip('不一致', v('inconsistent'), 'warn'), chip('无法判断', v('unsure')),
+      chip('错配', v('mismatch')), chip('预检无效', v('invalid')), chip('需复核', v('review'), 'warn'), chip('失败', s.fail || 0, 'bad')]
       : t.action === 'fill' ? [chip('要补写', s.todo ?? '—'), chip('已补写', s.total || 0), chip('通过', s.cot_ok || 0), chip('需复核', s.cot_review || 0, 'warn'),
         chip('失败', s.cot_failed || 0, 'bad'), chip('已有跳过', s.skipped || 0), chip('不符口径', s.outdated || 0)]
-        : [chip('目标', p.count || 0), chip('已生成', s.ok || 0), chip('样本需复核', s.review || 0, 'warn'), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
-          ...(s.skipped ? [chip('跳过·非本景区', s.skipped)] : []), chip('思维链通过', s.cot_ok || 0), chip('思维链需复核', s.cot_review || 0, 'warn'), chip('思维链失败', s.cot_failed || 0, 'bad'),
-          ...(s.repair && s.repair.total ? [chip('补写', `${fmt(s.repair.ok + s.repair.review)} / ${fmt(s.repair.total)}`)] : [])];
-    if (s.deleted) chips.push(chip('删后补标', s.deleted, 'warn'));  // 标注结果里删了本任务的结果，任务多标同样条数补满
+        : [...(c ? [] : [chip('目标', p.count || 0), chip('已生成', s.ok || 0)]), chip('样本需复核', v('review'), 'warn'), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
+          ...(s.skipped ? [chip('跳过·非本景区', s.skipped)] : []), chip('思维链通过', v('cot_ok')), chip('思维链需复核', v('cot_review'), 'warn'),
+          c ? chip('没有思维链', c.no_cot || 0, 'bad') : chip('思维链失败', s.cot_failed || 0, 'bad'),
+          ...(s.repair && s.repair.total ? [chip('补写', `${fmt(s.repair.ok + s.repair.review)} / ${fmt(s.repair.total)}`)] : [])])];
     const params = Object.entries(p).filter(([k, v]) => LT_PARAM[k] && v !== '' && v != null && v !== false && !(Array.isArray(v) && !v.length) && !(k === 'mode' && t.dataset !== 'cs'));
     const cols = sen ? [
       { title: '#', dataIndex: 'n', width: 50, render: (v) => html`<span className="num muted">${v}</span>` },
@@ -1861,7 +1882,11 @@
           <div className="lt-steps">${d.stages.map(([k, n], i) => html`<div key=${k} className=${'lt-step ' + stepCls(i)}><b>${stepCls(i) === 'done' ? '✓' : i + 1}</b>${n}</div>`)}</div>
           <div className="lt-bar">
             ${t.total ? html`<${Progress} percent=${pct(t.done, t.total)} showInfo=${false} stroke=${t.status === 'done' ? '#2e9e57' : '#6c4dff'} style=${{ height: 10, margin: 0 }} />
-              <span className="num"><b>${fmt(t.done)}</b> / ${fmt(t.total)} · ${pct(t.done, t.total)}%</span>`
+              <span className="num"><b>${fmt(t.done)}</b> / ${fmt(t.total)} · ${pct(Math.min(t.done, t.total), t.total)}%${t.table && t.table.pending
+                ? html` · <span style=${{ color: '#9a5b00' }}>待标注 ${fmt(t.table.pending)}</span>` : ''}</span>
+              ${t.table && t.table.target && html`<${Help} title="条数从标注表里数" text=${['进度 = 标注表里本任务现在还在的条数（按本任务的批次数，每 2 秒刷新）',
+                '边标边审：标注结果里删了，进度就退回去；任务在跑会接着标补满，跑完了点「补满」',
+                t.action === 'generate' ? '生成任务数的是样本表里还在的样本' : t.dataset === 'sen' ? 'SEN 数的是思维链表里的（失败的不写，不算）' : 'IMG 数的是标注结果表里的（失败的不写，不算）']} />`}`
               : html`<span className="muted sm">${running ? html`<${Spin} size="small" /> 准备中…` : t.status === 'queued' ? '排队中，等前面的任务跑完' : t.status === 'created' ? '还没开始' : ''}</span>`}
           </div>
           ${running && last && html`<div className="lt-last muted sm ell" title=${last}>最新：${last}</div>`}
@@ -2216,7 +2241,7 @@
     const items = [
       ['del', html`删除 <b>${n}</b> 条${what}${ds === 'img' || ds === 'sen' ? '' : '及其思维链'}，不可恢复`],
       src ? ['img', html`源图片一并删除，<b>以后不再标注</b>`, 'bad'] : ['redo', '移出断点水印，下次跑任务会重新标'],
-      run ? ['run', html`任务 <b>#${run.id}</b> 正在运行：删的如果是它标的，会自动补标同样条数`, 'run'] : null,
+      run ? ['run', html`任务 <b>#${run.id}</b> 正在运行：删的如果是它标的，标注表里就少了，任务会接着标补满目标条数`, 'run'] : null,
     ];
     const modal = html`<${Modal} visible=${open} width=${460} title=${`删除 ${n} 条标注结果`} onCancel=${() => !busy && setOpen(false)}
         maskClosable=${!busy} className="del-modal"

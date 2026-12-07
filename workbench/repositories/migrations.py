@@ -32,6 +32,7 @@ def init_db():
             align_collation(cur, t, col)
     ensure_poi_info_column()
     ensure_image_columns()
+    ensure_cot_index()
     n = mark_no_image()
     if n:
         print(f"{n} 个 POI 之前记为「失败 · 没读到第一页点评」，已改为「疑似限流」，之后会重采", flush=True)
@@ -223,6 +224,13 @@ def migrate_image_ids(batch=5000, log=print):
         log(f"  图片 ID 升级：{done + dup} / {total}（{time.time() - t0:.0f} 秒）")
     log(f"图片 ID 升级完成：更新 {done} 条，去掉重复 {dup} 条")
     return done
+
+
+def ensure_cot_index():
+    from workbench.repositories import cot_store
+    with cursor() as cur:
+        if table_exists(cur, cot_store.TABLE):
+            cot_store.ensure_run_index(cur)
 
 
 def ensure_image_columns():

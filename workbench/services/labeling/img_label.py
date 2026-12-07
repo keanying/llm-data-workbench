@@ -1109,8 +1109,9 @@ def preview(args, log=print):
 
 
 def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, total: None, on_item=lambda item: None,
-        run_id=None, extra=lambda: 0):
-    """extra()：跑的过程中「本次最多」要再加几条（标注结果里删了本任务的结果 → 接着补满）。"""
+        run_id=None, count=None):
+    """count()：标注表里本任务现在有几条（标注任务传进来）。传了就按它标到「本次最多」：边标边审、删掉的会接着补，
+    已经够了就不再发新的；不传就是老规矩，本次最多处理 limit 条。"""
     cfg = dict(cfg, ai_web_search=False)  # 看图标注不联网：只凭图片和候选资料
     pool = load_pool(log)
     rows = load_images(args, log)
@@ -1125,8 +1126,17 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     left = len(todo)
     lim = int(args.limit or 0)
 
-    def quota():  # 本次要处理几条：本次最多 + 跑的过程中删掉要补的（不超过还没标的）
-        return min(left, lim + max(0, int(extra() or 0))) if lim else left
+    def quota():  # 本次要处理几条（日志里的分母）：按标注表算时 = 还差几条，不超过还没标的
+        if lim and count:
+            return min(left, max(0, lim - int(count() or 0)))
+        return min(left, lim) if lim else left
+
+    def more(sent, running):  # 还要不要再发一条
+        if not lim:
+            return True
+        if count:  # 标注表里已有的 + 正在标的 够了就不发；失败太多（超过目标条数）也停，免得把还没标的全试一遍
+            return int(count() or 0) + running < lim and st["fail"] < max(lim, 10)
+        return sent < lim
     log(f"景点图像识别：计划 {len(todo_all)} 条（每个 POI 最多 {args.per_poi or '不限'} 张 × {variants} 版），已标 {len(todo_all) - left}，"
         f"本次 {quota()} 条，并发 {args.workers}，模型 {cfg.get('ai_model')}{'（试跑，不写库）' if dry else ''}")
     out = OUT_ROOT / f"ai_label_img_{time.strftime('%Y%m%d')}"
@@ -1179,7 +1189,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         it = iter(todo)
         running = {}
         while True:
-            while len(running) < max(1, int(args.workers or 1)) and sent < quota() and not should_stop():
+            while len(running) < max(1, int(args.workers or 1)) and more(sent, len(running)) and not should_stop():
                 nxt = next(it, None)
                 if nxt is None:
                     break
@@ -1207,16 +1217,16 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                         st["consistent"] += 1
                     elif lb["is_consistent"] == 0:
                         st["inconsistent"] += 1
-                    log(f"[{n}/{quota()}] {img.get('scenic_name')} · {img['image_id']} → {lb['result']}"
+                    log(f"[{n}] {img.get('scenic_name')} · {img['image_id']} → {lb['result']}"
                         + (f"（{'与来源一致' if lb['is_consistent'] else '与来源不一致'}）" if lb["is_consistent"] is not None else "")
                         + (f" · 需复核：{'；'.join(q['check_flags'])[:120]}" if q["needs_review"] else ""))
                 else:
-                    log(f"[{n}/{quota()}] {img.get('scenic_name')} · {img['image_id']} 失败：{r.get('error')}")
+                    log(f"[{n}] {img.get('scenic_name')} · {img['image_id']} 失败：{r.get('error')}")
                     with lock, f_fail.open("a", encoding="utf-8") as ff:
                         ff.write(json.dumps(dict(label_task_id=label_task_id(img, v), image_url=img["image_url"], error=r.get("error"), time=_now()),
                                             ensure_ascii=False) + "\n")
                 on_item(dict(kind=kind, img=img, variant=v, record=rec, error=r.get("error"), exchange=r.get("exchange")))
-                progress(n, quota())
+                progress(n, n + quota() if not count else lim)
     if f_dry:
         f_dry.close()
     if conn is not None:

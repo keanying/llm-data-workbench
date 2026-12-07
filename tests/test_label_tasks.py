@@ -37,6 +37,7 @@ class FakeGen:
     def __init__(self, units=100, fail=(), cot_fail=(), dry_after=None):
         self.units, self.fail, self.cot_fail, self.dry_after = units, set(fail), set(cot_fail), dry_after
         self.calls, self.n = [], 0
+        self.table = set()  # 假的样本表：本任务生成、还在库里的
 
     def preview(self, a, log):
         return dict(usable=self.units, pairs=self.units, units=self.units)
@@ -55,6 +56,7 @@ class FakeGen:
                 continue
             rec = dict(session_id=f"cs_{i}", source=dict(needs_review=False, watermark=dict(run_id=f"run{len(self.calls)}"),
                                                       cot=dict(status="failed" if i in self.cot_fail else "ok")))
+            self.table.add(rec["session_id"])
             on_item(dict(kind="ok", record=rec, source={}))
         return dict(ok=1)
 
@@ -65,6 +67,7 @@ def fake_gen(monkeypatch):
     monkeypatch.setattr(lt, "gen_module", lambda mode: g)
     monkeypatch.setattr(lt, "wm_done", lambda mode: 0)
     monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p, workers=2)))
+    monkeypatch.setattr(lt, "table_counter", lambda ds, stats: lambda: len(g.table))  # 条数从（假的）样本表数
     saved = []
     monkeypatch.setattr(lt, "store_cot", lambda res, run_id: saved.append((res["std"]["id"], run_id)))
     monkeypatch.setattr(cot_gen, "label", lambda task, rec, cfg, run_id: dict(std=dict(id=rec["session_id"]), status="ok", problems=[]))
@@ -111,7 +114,8 @@ def test_generate_stops_when_exhausted(fake_gen):
 
 def test_generate_resume_counts_previous(fake_gen):
     ctx = lt.Ctx(log=lambda m: None)
-    ctx.stats = dict(ok=7, cot_ok=7)  # 之前已生成 7 条
+    ctx.stats = dict(ok=7, cot_ok=7)  # 之前已生成 7 条（样本表里还在）
+    fake_gen.table = {f"old{i}" for i in range(7)}
     st, _ = run_gen(10, ctx)
     assert st["ok"] == 10 and fake_gen.n == 3
 
@@ -149,7 +153,7 @@ def test_sen_execute(monkeypatch):
     from workbench.services.labeling import sen_label
     seen = {}
 
-    def fake_run(a, cfg, run_id="", log=print, should_stop=None, progress=None, on_item=None, label=None, extra=None):
+    def fake_run(a, cfg, run_id="", log=print, should_stop=None, progress=None, on_item=None, label=None, labeled=None):
         seen.update(a=a, cfg=cfg)
         for out, review in ((dict(discard="正常标注", sentiment="负面"), False), (dict(discard="广告/竞品引流", sentiment=None), True)):
             on_item(dict(kind="review" if review else "ok", result=dict(std=dict(output=out, quality=dict(needs_review=review)))))
@@ -157,6 +161,7 @@ def test_sen_execute(monkeypatch):
     monkeypatch.setattr(sen_label, "run", fake_run)
     stages = []
     ctx = lt.Ctx(log=lambda m: None, stage=stages.append)
+    monkeypatch.setattr(lt, "table_counter", lambda ds, stats: lambda: 0)
     st = lt.execute("sen", "label", dict(scope="todo", limit=2), {"ai_model": "v"}, ctx)
     assert stages == ["sen"] and seen["a"].limit == 2
     assert (st["ok"], st["review"], st["written"], st["s_负面"], st["s_剔除"], st["review_flag"]) == (1, 1, 2, 1, 1, 1)
@@ -202,16 +207,34 @@ def client(monkeypatch, request):
     svc.launch = types.MethodType(Service.launch, svc)
     order = []
 
+    table = {}  # 假的标注表：批次 → 条数
+
+    def labeled(stats):
+        return sum(table.get(r, 0) for r in lt.run_list(stats))
+
+    def fake_counts(tasks, detail=False):
+        out = {}
+        for t in tasks:
+            if t.get("action") == "fill":
+                continue
+            target, n = lt.target_of(t["dataset"], t.get("action"), t.get("params")), labeled(t.get("stats"))
+            out[t["id"]] = dict(labeled=n, target=target, pending=max(0, target - n) if target else None)
+        return out
+    monkeypatch.setattr(lt, "task_counts", fake_counts)
+
     def fake_execute(ds, action, p, cfg, ctx):
         order.append(ds)
-        ctx.stage("gen")
-        n = int(p.get("count") or p.get("limit") or 3)  # 生成按 count；标注按「本次最多」limit
-        for i in range(n):
-            if ctx.should_stop():
-                break
+        ctx.stage("gen" if action == "generate" else "label")
+        rid = f"r{len(order)}"
+        lt.add_run_id(ctx.stats, rid)
+        n = int(p.get("count") or p.get("limit") or 3)  # 生成按 count；标注按「本次最多」limit，标到标注表里够数
+        i = 0
+        while (i < n if action == "generate" else labeled(ctx.stats) < n) and not ctx.should_stop():
             time.sleep(0.05)
+            i += 1
+            table[rid] = table.get(rid, 0) + 1
             ctx.stats["ok"] = ctx.stats.get("ok", 0) + 1
-            ctx.progress(i + 1, n)
+            ctx.progress(i if action == "generate" else labeled(ctx.stats), n)
         return ctx.stats
     monkeypatch.setattr(lt, "execute", fake_execute)
     monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p)))
@@ -221,7 +244,7 @@ def client(monkeypatch, request):
         store.rows[store.create(**row)].update(row)
     routes.register(app, svc, store=store)
     with TestClient(app) as c:
-        c.order, c.store, c.svc = order, store, svc
+        c.order, c.store, c.svc, c.table = order, store, svc, table
         yield c
 
 
@@ -299,82 +322,149 @@ def test_continue_after_stop_keeps_generated_count(client):
 
 
 @pytest.mark.parametrize("client", [[dict(dataset="img", action="label", name="图片标注", params=dict(limit=5, workers=1), status="running",
-                                         done=2, total=5, stats=dict(ok=2, match=2), log=["10:00:00 开始"])]], indirect=True)
+                                         done=2, total=5, stats=dict(ok=2, match=2, run_id="r0"), log=["10:00:00 开始"])]], indirect=True)
 def test_restart_label_task_continues_progress_and_limit(client):
-    """标注任务（IMG / SEN / 补写）重启续跑：进度从上次的条数接着走，「本次最多」只跑剩下的，统计接着累加。"""
+    """标注任务（IMG / SEN）重启续跑：标注表里本任务已有的条数算数，只补到「本次最多」，统计接着累加。"""
     st = client.store
+    client.table["r0"] = 2  # 重启前已写进标注表 2 条
     client.portal.call(client.svc.label_kick)
     assert wait(client, lambda: st.rows[1]["status"] == "done")
     t = st.rows[1]
     assert (t["done"], t["total"]) == (5, 5)  # 不是从 0 / 5 重新开始
-    assert t["stats"]["ok"] == 5 and t["stats"]["match"] == 2  # 2（之前）+ 3（剩下的）
-    assert any("之前已处理 2 条，这次只跑剩下的 3 条" in x for x in t["log"])
+    assert t["stats"]["ok"] == 5 and t["stats"]["match"] == 2 and t["stats"]["run_id"] == "r0,r1"  # 2（之前）+ 3（剩下的）
+    assert any("标注表里本任务已有 2 条，还差 3 条" in x for x in t["log"])
 
 
-# ---------------------------------------------------------------- 标注结果多选删除：正在跑的任务删多少补多少
+# ---------------------------------------------------------------- 边标边审：条数从标注表数，删了就补满
 def test_generate_refills_deleted_results(fake_gen):
-    """生成到 3 条时在标注结果里删了本任务的 2 条：接着多生成 2 条，库里留下的还是目标条数。"""
+    """生成到 3 条时在标注结果里删了本任务的 2 条：样本表里少了，接着多生成 2 条，库里留下的还是目标条数。"""
     ctx = lt.Ctx(log=lambda m: None)
 
     def on_item(it):
-        if ctx.stats.get("ok") == 3 and not ctx.stats.get("deleted"):
-            ctx.stats["deleted"] = 2
+        if ctx.stats.get("ok") == 3 and "cs_0" in fake_gen.table:
+            fake_gen.table -= {"cs_0", "cs_1"}
     ctx.on_item = on_item
     st, _ = run_gen(10, ctx)
-    assert fake_gen.n == 12 and st["ok"] == 12 and st["count"] == 10
+    assert fake_gen.n == 12 and st["ok"] == 12 and st["count"] == 10 and len(fake_gen.table) == 10
     assert sum(c["limit"] for c in fake_gen.calls) >= 12  # 第一轮到 10 条停下后再补一轮
 
 
-def test_img_run_quota_grows_with_extra(monkeypatch, tmp_path):
-    """IMG：「本次最多」5 条，跑到第 2 条时删了 3 条 → 一共处理 8 条（不超过还没标的）。"""
+def img_env(monkeypatch, tmp_path, kind="ok"):
     from workbench.services.labeling import img_label
     imgs = [dict(image_id=f"i{k}", image_url=f"u{k}", scenic_name="s", poi_id=1, scenic_id="1") for k in range(20)]
     monkeypatch.setattr(img_label, "OUT_ROOT", tmp_path)
     monkeypatch.setattr(img_label, "load_pool", lambda log: None)
     monkeypatch.setattr(img_label, "load_images", lambda a, log: imgs)
     monkeypatch.setattr(img_label, "plan", lambda rows, per_poi, variants, seed: [(x, 1) for x in rows])
-    monkeypatch.setattr(img_label, "label_one", lambda img, v, pool, cfg, seed=7, retry=1: dict(kind="fail", error="x"))
-    extra, prog = [0], []
+    table = set()
+
+    def one(img, v, pool, cfg, seed=7, retry=1):
+        if kind == "fail":
+            return dict(kind="fail", error="x")
+        table.add(img["image_id"])
+        return dict(kind="invalid", rows={})
+    monkeypatch.setattr(img_label, "label_one", one)
+    return img_label, table
+
+
+def test_img_run_counts_from_table(monkeypatch, tmp_path):
+    """IMG：「本次最多」5 条，按标注表里的条数标：已有 1 条只标 4 条；跑到第 2 条时审核删了 3 条 → 接着补满到 5 条。"""
+    img_label, table = img_env(monkeypatch, tmp_path)
+    table.add("old")
+    prog = []
 
     def progress(d, t):
         prog.append((d, t))
-        if d == 2:
-            extra[0] = 3
+        if d == 2 and "old" in table:
+            for x in ["old", "i0", "i1"]:
+                table.discard(x)
     a = SimpleNamespace(per_poi=0, variants=1, seed=7, limit=5, workers=1, retry=1, dry_run=True)
-    st = img_label.run(a, {}, log=lambda m: None, progress=progress, extra=lambda: extra[0])
-    assert st["processed"] == 8 and prog[-1] == (8, 8)
-    a.limit = 18
-    assert img_label.run(a, {}, log=lambda m: None, extra=lambda: 5)["processed"] == 20  # 不超过还没标的
+    st = img_label.run(a, {}, log=lambda m: None, progress=progress, count=lambda: len(table))
+    assert len(table) == 5 and st["processed"] == 7 and prog[-1] == (7, 5)
+    table.clear()
+    a.limit = 30
+    assert img_label.run(a, {}, log=lambda m: None, count=lambda: len(table))["processed"] == 20  # 不超过还没标的
+
+
+def test_img_run_stops_when_all_fail(monkeypatch, tmp_path):
+    img_label, table = img_env(monkeypatch, tmp_path, kind="fail")
+    a = SimpleNamespace(per_poi=0, variants=1, seed=7, limit=3, workers=1, retry=1, dry_run=True)
+    st = img_label.run(a, {}, log=lambda m: None, count=lambda: len(table))
+    assert st["fail"] == 10 and st["processed"] == 10  # 一直失败：失败到 max(目标, 10) 条就停，不把 20 张全试一遍
+    assert img_label.run(a, {}, log=lambda m: None)["processed"] == 3  # 不传 count：老规矩，最多处理 limit 条
+
+
+def test_sen_run_counts_from_table(monkeypatch):
+    from workbench.services.labeling import sen_label
+    rows = [dict(id=k, comment_uk=f"c{k}", channel="x", comment_id=k) for k in range(1, 31)]
+    table, asked = set(), []
+
+    class Cur:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(sen_label, "count", lambda a, cur: len(rows))
+    monkeypatch.setattr("workbench.core.db.cursor", lambda: Cur())
+    monkeypatch.setattr(sen_label, "threads", lambda cur, rs: {})
+
+    def fetch(cur, a, after, n):
+        asked.append(n)
+        return [r for r in rows if r["id"] > after][:n]
+    monkeypatch.setattr(sen_label, "fetch", fetch)
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id: table.add(res["std"]["id"]) or 1)
+
+    def label(r, cfg, run_id, retry, th):
+        if r["id"] == 2:
+            table.discard("c1")  # 标第 2 条时，审核删了第 1 条
+        return dict(std=dict(id=r["comment_uk"]), status="ok", problems=[])
+    a = SimpleNamespace(limit=5, workers=1, retry=1, scope="todo", scenic="", channel="", date_from="", date_to="")
+    st = sen_label.run(a, {}, log=lambda m: None, label=label, labeled=lambda: len(table))
+    assert len(table) == 5 and st["ok"] == 6 and asked == [5, 1]  # 先取 5 条，删了 1 条再取 1 条补满
 
 
 def test_delete_results_refills_running_task(client, monkeypatch):
+    """正在跑的 IMG 任务：标注结果里删了它的 2 条 → 标注表里少了，任务接着标补满（一共标 8 次，表里留下 6 条）。"""
     from workbench.services.labeling import img_label
 
-    def fake_exec(ds, action, p, cfg, ctx):
-        lt.add_run_id(ctx.stats, "r1")
-        del0, i = lt.deleted(ctx.stats), 0
-        while i < int(p["limit"]) + lt.deleted(ctx.stats) - del0 and not ctx.should_stop():
-            time.sleep(0.05)
-            i += 1
-            ctx.stats["ok"] = ctx.stats.get("ok", 0) + 1
-            ctx.progress(i, int(p["limit"]) + lt.deleted(ctx.stats) - del0)
-        return ctx.stats
-    monkeypatch.setattr(lt, "execute", fake_exec)
+    def delete_ids(ids, with_source=False, by=None):
+        got.append((ids, with_source))
+        mine = 2 if client.table.get("r1", 0) >= 2 else 0
+        client.table["r1"] = client.table.get("r1", 0) - mine
+        return len(ids), ({"r1": mine, "older": 1} if mine else {"older": 1}), (dict(deleted=len(ids), ods_deleted=1) if with_source else None)
     got = []
-    monkeypatch.setattr(img_label, "delete_ids", lambda ids, with_source=False, by=None: (got.append((ids, with_source)), (
-        len(ids), {"r1": 2, "older": 1}, dict(deleted=len(ids), ods_deleted=1) if with_source else None))[1])
+    monkeypatch.setattr(img_label, "delete_ids", delete_ids)
     st = client.store
     assert client.post("/api/lt/results/delete", json=dict(ds="img", ids=[])).status_code == 400
     client.post("/api/lt/tasks", json=dict(ds="img", params=dict(limit=6, workers=1)))
-    assert wait(client, lambda: (st.rows[1]["stats"] or {}).get("ok", 0) >= 1)
+    assert wait(client, lambda: client.table.get("r1", 0) >= 2)
     r = client.post("/api/lt/results/delete", json=dict(ds="img", ids=["a", "b", "c"])).json()
     assert got == [(["a", "b", "c"], False)] and r["deleted"] == 3 and r["refill"] == [dict(task=1, n=2)]  # 只有本任务批次的 2 条要补
     assert "任务 #1 会接着补标 2 条" in r["message"]
+    lst = client.get("/api/lt/tasks?ds=img").json()["items"][0]
+    assert lst["table"]["target"] == 6 and lst["done"] == lst["table"]["labeled"] < 6  # 进度是标注表里的条数，删了就退回去
     assert wait(client, lambda: st.rows[1]["status"] == "done")
-    t = st.rows[1]
-    assert t["stats"]["ok"] == 8 and t["stats"]["deleted"] == 2 and t["stats"]["run_id"] == "r1"
-    assert any("接着多标 2 条补满" in x for x in t["log"])
+    t = client.get("/api/lt/tasks/1").json()["task"]
+    assert t["stats"]["ok"] == 8 and t["stats"]["run_id"] == "r1" and (t["done"], t["total"]) == (6, 6)
+    assert t["table"] == dict(labeled=6, target=6, pending=0)
+    assert any("标注表里少了，接着标补满" in x for x in t["log"])
     r = client.post("/api/lt/results/delete", json=dict(ds="img", ids=["d"])).json()  # 没有在跑的任务：只删，不补
     assert r["refill"] == [] and r["deleted"] == 1
     r = client.post("/api/lt/results/delete", json=dict(ds="img", ids=["e"], with_source=True)).json()  # 连同源图片
     assert got[-1] == (["e"], True) and r["source"]["deleted"] == 1 and "源图片删了 1 张" in r["message"]
+
+
+def test_done_task_refills_after_review(client):
+    """跑完后审核删了 2 条：列表里显示 4 / 6、待标注 2；点「开始」是补满这 2 条，不是从头再标一批。"""
+    st = client.store
+    client.post("/api/lt/tasks", json=dict(ds="img", params=dict(limit=6, workers=1)))
+    assert wait(client, lambda: st.rows[1]["status"] == "done")
+    client.table["r1"] -= 2
+    t = client.get("/api/lt/tasks?ds=img").json()["items"][0]
+    assert (t["done"], t["total"], t["table"]["pending"]) == (4, 6, 2)
+    client.post("/api/lt/tasks/1/start")
+    assert wait(client, lambda: st.rows[1]["status"] == "done" and client.table.get("r2", 0) == 2)
+    t = client.get("/api/lt/tasks/1").json()["task"]
+    assert t["table"] == dict(labeled=6, target=6, pending=0) and t["stats"]["run_id"] == "r1,r2"
+    assert any("补满审核时删掉的" in x for x in t["log"])
