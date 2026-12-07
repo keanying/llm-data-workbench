@@ -19,9 +19,20 @@
       "content": "这景区的演出太敷衍了，音响还差，而且门票卖这么贵，简直是坑人！不过厕所倒是挺干净的。",
       "image_list": [
         "https://dimg04.c-ctrip.com/images/r/20260809/a1.jpg"
-      ]
+      ],
+      "sentiment_label": null,
+      "sentiment_score": null,
+      "dimension_tags": null,
+      "entity_tags": null,
+      "keyword_tags": null
     },
-    "raw_hidden": [],
+    "raw_hidden": [
+      "sentiment_label",
+      "sentiment_score",
+      "dimension_tags",
+      "entity_tags",
+      "keyword_tags"
+    ],
     "prelabel": null,
     "media": [
       {
@@ -271,7 +282,7 @@
         "一评多维",
         "配图失效"
       ],
-      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。配图链接 404，感知如实记录。"
+      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）和表里已有的标注列（放 raw_hidden，不给模型看），评论用户、评分、点赞等列不进。配图链接 404，感知如实记录。"
     }
   },
   {
@@ -291,9 +302,20 @@
       "comment_parent_id": "",
       "comment_id": "684169702",
       "content": "带娃来的，检票员小姐姐超有耐心，帮我们推车过了闸机😭 但是！！中间那个休息区连个遮阳的都没有，娃差点中暑。观光车等了40分钟…算了不说了",
-      "image_list": []
+      "image_list": [],
+      "sentiment_label": null,
+      "sentiment_score": null,
+      "dimension_tags": null,
+      "entity_tags": null,
+      "keyword_tags": null
     },
-    "raw_hidden": [],
+    "raw_hidden": [
+      "sentiment_label",
+      "sentiment_score",
+      "dimension_tags",
+      "entity_tags",
+      "keyword_tags"
+    ],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -532,7 +554,7 @@
         "先褒后贬",
         "表情符号"
       ],
-      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
+      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）和表里已有的标注列（放 raw_hidden，不给模型看），评论用户、评分、点赞等列不进。"
     }
   },
   {
@@ -552,9 +574,20 @@
       "comment_parent_id": "",
       "comment_id": "684169815",
       "content": "早上八点来的，人还不多，走完中轴线大概两个半小时。指示牌有点少，绕了两圈才找到出口。索道没坐，价格劝退。",
-      "image_list": []
+      "image_list": [],
+      "sentiment_label": null,
+      "sentiment_score": null,
+      "dimension_tags": null,
+      "entity_tags": null,
+      "keyword_tags": null
     },
-    "raw_hidden": [],
+    "raw_hidden": [
+      "sentiment_label",
+      "sentiment_score",
+      "dimension_tags",
+      "entity_tags",
+      "keyword_tags"
+    ],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -808,7 +841,7 @@
         "中性陈述",
         "疑似串景区"
       ],
-      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
+      "notes": "正文取自客户语料（携程故宫博物院）；scenic_id 为样例占位。raw 取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）和表里已有的标注列（放 raw_hidden，不给模型看），评论用户、评分、点赞等列不进。"
     }
   },
   {
@@ -828,9 +861,20 @@
       "comment_parent_id": "",
       "comment_id": "772157863",
       "content": "故事吸引人，天池也好看，但是这个性价比不高。不过有一个地方点赞的，就是区间车很新很干净，而且不需要排队，效率高，坐车要系安全带，安全意识点赞",
-      "image_list": []
+      "image_list": [],
+      "sentiment_label": null,
+      "sentiment_score": null,
+      "dimension_tags": null,
+      "entity_tags": null,
+      "keyword_tags": null
     },
-    "raw_hidden": [],
+    "raw_hidden": [
+      "sentiment_label",
+      "sentiment_score",
+      "dimension_tags",
+      "entity_tags",
+      "keyword_tags"
+    ],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -1089,7 +1133,7 @@
         "一评多维",
         "转折"
       ],
-      "notes": "正文取自客户语料（携程天山天池）；raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
+      "notes": "正文取自客户语料（携程天山天池）；raw 取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）和表里已有的标注列（放 raw_hidden，不给模型看），评论用户、评分、点赞等列不进。"
     }
   },
   {
@@ -1112,9 +1156,52 @@
       "content": "祈年殿真的太震撼了，蓝瓦金顶拍出来超好看！就是人也太多了吧，台阶上全是人，想拍张没人的照片根本不可能😅 检票倒是挺快的",
       "image_list": [
         "https://dimg04.c-ctrip.com/images/1mh6c12000h7w8zjk3C96_W_640_10000.jpg?proc=autoorient"
+      ],
+      "sentiment_label": "正向",
+      "sentiment_score": 1,
+      "dimension_tags": [
+        {
+          "dim1": "游玩体验",
+          "dim2": "景色观赏",
+          "dim3": "人文景观",
+          "sentiment": 1
+        },
+        {
+          "dim1": "游玩体验",
+          "dim2": "景色观赏",
+          "dim3": "网红打卡点",
+          "sentiment": -1
+        }
+      ],
+      "entity_tags": [
+        {
+          "type": "景点项目",
+          "value": "祈年殿",
+          "subtype": "人文景观"
+        },
+        {
+          "type": "地理位置",
+          "value": "台阶",
+          "subtype": "区域"
+        },
+        {
+          "type": "地理位置",
+          "value": "检票口",
+          "subtype": "出入口"
+        }
+      ],
+      "keyword_tags": [
+        "蓝瓦金顶拍出来超好看",
+        "台阶上全是人"
       ]
     },
-    "raw_hidden": [],
+    "raw_hidden": [
+      "sentiment_label",
+      "sentiment_score",
+      "dimension_tags",
+      "entity_tags",
+      "keyword_tags"
+    ],
     "prelabel": null,
     "media": [
       {
@@ -1394,6 +1481,11 @@
           "pass": true
         },
         {
+          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags，辅助分析）",
+          "pass": true,
+          "note": "整体情感：表里「正向」=本次「正向」；维度：一致 2/3，本次新增「游玩体验/排队时长(1)」；实体：一致 3/3；关键词：一致 2/3，本次新增「检票倒是挺快的」"
+        },
+        {
           "rule": "MM1 模态声明与媒体索引",
           "pass": true
         },
@@ -1441,7 +1533,7 @@
         "图文互证",
         "一评多维"
       ],
-      "notes": "按评论表结构构造的图文评论，配图为真实游客点评图；scenic_id 为样例占位。raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。"
+      "notes": "按评论表结构构造的图文评论，配图为真实游客点评图；scenic_id 为样例占位；表里已有标注为构造的上一版结果（少检票口一条）。raw 取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）和表里已有的标注列（放 raw_hidden，不给模型看），评论用户、评分、点赞等列不进。"
     }
   },
   {
@@ -1461,9 +1553,30 @@
       "comment_parent_id": "",
       "comment_id": "805192382",
       "content": "去的那天天气晴朗，天池很美，博格达雪山顶清晰可见。索道上山后还有很多台阶路要走，体力有限，只走到了第二观景台就回头了。",
-      "image_list": []
+      "image_list": [],
+      "sentiment_label": "正向",
+      "sentiment_score": 1,
+      "dimension_tags": [
+        {
+          "dim1": "游玩体验",
+          "dim2": "景色观赏",
+          "dim3": "自然风光",
+          "sentiment": 1
+        }
+      ],
+      "entity_tags": null,
+      "keyword_tags": [
+        "天池很美",
+        "清晰可见"
+      ]
     },
-    "raw_hidden": [],
+    "raw_hidden": [
+      "sentiment_label",
+      "sentiment_score",
+      "dimension_tags",
+      "entity_tags",
+      "keyword_tags"
+    ],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -1656,6 +1769,11 @@
           "pass": true
         },
         {
+          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags，辅助分析）",
+          "pass": true,
+          "note": "整体情感：表里「正向」=本次「正向」；维度：一致 1/2，本次新增「交通接驳/内部交通/内部步行(-1)」；实体：一致 0/5，本次新增「地理位置:台阶路、地理位置:第二观景台、景区地名:博格达雪山、景区地名:天山天池、设施设备:索道」；关键词：一致 1/4，表里有本次没有「清晰可见」，本次新增「博格达雪山顶清晰可见、很多台阶路要走」"
+        },
+        {
           "rule": "MM1 模态声明与媒体索引",
           "pass": true
         },
@@ -1703,7 +1821,7 @@
         "一评多维",
         "实体只出现不评价"
       ],
-      "notes": "客户表 id 2 的原行（raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。）。表里旧标签只有自然风光一个维度、关键词「天池很美、清晰可见」；本样例按维度表补了内部步行负面，关键词取完整短语。"
+      "notes": "客户表 id 2 的原行（raw 取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）和表里已有的标注列（放 raw_hidden，不给模型看），评论用户、评分、点赞等列不进。）。表里旧标签只有自然风光一个维度、关键词「天池很美、清晰可见」；本样例按维度表补了内部步行负面，关键词取完整短语；表里实体列样例里留空。"
     }
   },
   {
@@ -1723,9 +1841,35 @@
       "comment_parent_id": "",
       "comment_id": "804326447",
       "content": "一般，感觉不值155",
-      "image_list": []
+      "image_list": [],
+      "sentiment_label": "负向",
+      "sentiment_score": -1,
+      "dimension_tags": [
+        {
+          "dim1": "游玩体验",
+          "dim2": "性价比",
+          "dim3": "门票价格",
+          "sentiment": -1
+        }
+      ],
+      "entity_tags": [
+        {
+          "type": "票务类型",
+          "value": "门票",
+          "subtype": "门票"
+        }
+      ],
+      "keyword_tags": [
+        "不值155"
+      ]
     },
-    "raw_hidden": [],
+    "raw_hidden": [
+      "sentiment_label",
+      "sentiment_score",
+      "dimension_tags",
+      "entity_tags",
+      "keyword_tags"
+    ],
     "prelabel": null,
     "media": [],
     "perception": [],
@@ -1858,6 +2002,11 @@
           "pass": true
         },
         {
+          "rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags，辅助分析）",
+          "pass": true,
+          "note": "整体情感：表里「负向」=本次「负向」；维度：一致 1/1；实体：一致 1/1；关键词：一致 1/1"
+        },
+        {
           "rule": "MM1 模态声明与媒体索引",
           "pass": true
         },
@@ -1904,7 +2053,7 @@
       "tags": [
         "短评"
       ],
-      "notes": "客户表 id 7 的原行（raw 只取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图），评论用户、评分、点赞等列不进。）。表里旧标签与本样例一致。"
+      "notes": "客户表 id 7 的原行（raw 取评论表的核心字段（景区、渠道、作品、评论层级与 ID、正文、配图）和表里已有的标注列（放 raw_hidden，不给模型看），评论用户、评分、点赞等列不进。）。表里旧标签与本样例一致。"
     }
   }
 ]

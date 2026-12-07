@@ -4,11 +4,14 @@
 
 ## 输入
 
-- **raw**：评论表一行里的**核心字段**（字段名和表一致）：`scenic_id, scenic_name, channel, work_id, comment_level, comment_parent_id, comment_id, content, image_list[]`，回复类评论另有 `thread`（上级评论）。评论人、点赞数、评分、采集时间等其他列不读也不存。
-- 表里的 AI 结果列（`sentiment_label, sentiment_score, dimension_tags, entity_tags, keyword_tags` 等）是**标注产出**，不进 raw，由 output 写回（见下文「写回」）。
+- **raw**：评论表一行，字段名和表一致，分两部分：
+  - **核心字段**：`scenic_id, scenic_name, channel, work_id, comment_level, comment_parent_id, comment_id, content, image_list[]`，回复类评论另有 `thread`（上级评论）。
+  - **表里已有的标注**：`sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[]`（标注前表里的值，客户已标或上一版 AI；没标过为 null）。标注后辅助分析靠它和本次结果对照。
+  - 评论人、点赞数、评分、采集时间等其他列不读也不存。
+- **raw_hidden**：`sentiment_label, sentiment_score, dimension_tags, entity_tags, keyword_tags`——表里已有的标注就是答案，**不给模型看、推理不能引用**（MM7），按 content 独立标注。标完程序逐项对比（整体情感、维度、实体、关键词：一致几条、表里有本次没有的、本次新增的），写进 `quality.checks`「与表里原标注对比」，只作分析，不影响校验和复核。
 - 主键 `comment_uk` = md5(scenic_id␟channel␟work_id␟comment_id)，由核心字段算出，和表里的生成列一致，写在 `meta.source_record_id`。
-- `image_list` 在表里是 JSON 文本，进 raw 前解析成数组；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动只留核心字段并处理好。
-- **raw_hidden**：空（隐私列根本不进 raw）。
+- 表里的 JSON 文本列（`image_list`、`dimension_tags`、`entity_tags`、`keyword_tags`）进 raw 前解析成数组，`sentiment_score` 转整数；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理。
+- 本次结果由 output 写回同名列（覆盖表里原值；原值保留在思维链表这条记录的 raw 里）。
 - **media**：`image_list[i]` → `img1…`。视频只留在 raw，不进媒体。没有配图时没有媒体。
 - 情感以 `content` 为准；`thread`（上级评论）只作背景，帮助理解回复里的指代，不参与标注。
 
@@ -64,7 +67,7 @@
 - 跟着评分判极性（5 分但文字是差评）。
 - 图里看得到、文字没评价的内容出了条目。
 - 有配图却写「无图」，或没配图写了「无关」（MM7）。
-- 推理引用了 raw 里没有的字段（如评论人、评分）（MM4 取不到）。
+- 推理引用了 raw 里没有的字段（如评论人、评分）（MM4 取不到）；引用了表里已有的标注 `sentiment_label` 等（MM7）。
 - `quote` 不是原文片段；`opinion` 少于 10 字或超过 30 字。
 - `opinion` 照抄原文：和原文重合超过 70%（validate 按连续 ≥2 字的相同片段计算），要概括成「对象 + 评价点」；结尾加了句号。
 - 疑问句（「厕所干净吗？」）出了情感：疑问句不算评价。

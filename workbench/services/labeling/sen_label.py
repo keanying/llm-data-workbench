@@ -3,12 +3,12 @@
 
     取数：按景区 / 渠道 / 发布日期 / 范围（未标注 flag 0；AI 需复核 flag 6；AI 已标 4、6 全部重标）选行，
           人工复核过的（label_review_flag 1 / 2 / 3 / 5）永远不选、不改、不清。
-    标注：一行 → raw（standard.sen_raw：JSON 列解析、去掉头像 / 详情链接）；回复类评论补上级评论（thread，只作背景）；
+    标注：一行 → raw（standard.sen_raw：核心字段 + 表里已有的标注列，后者放 raw_hidden 不给模型看）；回复类评论补上级评论（thread，只作背景）；
           配图前 MAX_IMAGES 张下载后送看图模型，链接失效的也进媒体（感知写「画面质量」）；正文为空、没有配图的不调模型，
           直接标「只有评分无文字」。模型输出过 standard.validate，不通过带着问题重写（retry 次），取问题最少的一版。
     写回：standard.sen_writeback → sentiment_label / sentiment_score / dimension_tags / entity_tags / keyword_tags /
           aggregation_keyword_tags / attribution_details / label_review_flag（校验通过 4；需复核或校验不过 6）。
-          调用失败的不写回（flag 还是 0，下次再跑）。
+          调用失败的不写回（flag 还是 0，下次再跑）。标完把表里原有标注（raw 里保留的那份）和本次结果对比，写进 quality.checks 供分析。
 """
 import copy
 import json
@@ -154,7 +154,8 @@ def skeleton(raw, run_id=""):
            "meta": {"dataset": DATASET, "model": "", "prompt_version": PROMPT_VERSION, "labeled_at": "",
                     "watermark": {"dataset": DATASET, "key": uk, "run_id": run_id or ""},
                     "source_record_id": uk, "origin": "真实",
-                    "notes": f"客户评论表 {settings.tables.sen_comment} 的一行（raw 只取景区、渠道、作品、评论层级与 ID、正文、配图）"}}
+                    "notes": f"客户评论表 {settings.tables.sen_comment} 的一行（raw 取景区、渠道、作品、评论层级与 ID、正文、配图和表里已有的标注列；"
+                             "已有标注列不给模型看，标完与本次结果对比写进质检）"}}
     std["modalities"] = standard.modalities_of(std)
     return std
 
@@ -386,7 +387,8 @@ def _finish(std, probs, cfg, t0, attempts, review_reason=None, model=None):
     std["meta"].update(model=model or cfg.get("ai_model") or "", labeled_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     flags = list(probs[:30]) + ([f"模型提示复核：{review_reason}"] if review_reason else [])
     std["quality"] = {"needs_review": bool(flags),
-                      "checks": [{"rule": "标准 JSON 校验（Schema + 实体表 / 维度表 + T4 规则）", "pass": not probs}] + standard.mm_checks(std),
+                      "checks": [{"rule": "标准 JSON 校验（Schema + 实体表 / 维度表 + T4 规则）", "pass": not probs}] + standard.mm_checks(std)
+                      + [c for c in [standard.sen_table_check(std)] if c],
                       "flags": flags}
     return dict(std=std, status="ok" if not flags else "review", problems=probs, elapsed=round(time.time() - t0, 1), attempts=attempts)
 

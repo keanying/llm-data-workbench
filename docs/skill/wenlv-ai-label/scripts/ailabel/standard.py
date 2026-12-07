@@ -981,13 +981,16 @@ def from_img_record(rec, run_id=None):
 
 
 # ---------------------------------------------------------------- SEN：客户评论表一行 → raw
-# 评论表进 raw 的只有核心字段：哪个景区、哪个渠道、哪条作品下的哪条评论（层级 / 上级）、正文、配图。
+# 评论表进 raw 的是核心字段：哪个景区、哪个渠道、哪条作品下的哪条评论（层级 / 上级）、正文、配图，
+# 加上表里已有的标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags）——标注后辅助分析要用它们和本次结果对照。
+# 已有标注列放进 raw_hidden：不给模型看（就是答案，看了会照抄；训练样本的输入里也不能带答案），推理不能引用；标完由 sen_table_check 逐项对比写进质检。
 # 评论用户 ID / 昵称、点赞、评分（extra_content）、发布地、采集时间、盒子编号、命中标注字等都不进：和标注无关，用户信息还是隐私。
-# AI 结果列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags…）是 output 写回的，也不进 raw。
-SEN_RAW_COLS = ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "content", "image_list"]
+SEN_TABLE_LABEL_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags"]
+SEN_RAW_COLS = ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "content", "image_list",
+                *SEN_TABLE_LABEL_COLS]
 SEN_FETCH_COLS = ["id", "comment_uk", "root_comment_id", *SEN_RAW_COLS]  # 标注时从表里取的列：id 翻页、comment_uk 写回、root_comment_id 补上级评论
-SEN_JSON_COLS = ("image_list",)
-SEN_HIDDEN = []  # raw 里已经没有隐私 / 运维字段，不用再对模型隐藏
+SEN_JSON_COLS = ("image_list", "dimension_tags", "entity_tags", "keyword_tags")
+SEN_HIDDEN = list(SEN_TABLE_LABEL_COLS)  # 表里已有的标注：答案隔离，不给模型看
 SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # extra_content 里的头像、详情链接：隐私（数据地图预览评论表时去掉）
 
 
@@ -1018,7 +1021,8 @@ def _json_col(v):
 
 
 def sen_raw(row, thread=None):
-    """评论表一行（dict）→ raw_sen：只取核心字段（SEN_RAW_COLS），image_list 解析成链接数组；回复类评论带上级评论（thread，只作背景）。"""
+    """评论表一行（dict）→ raw_sen：只取 SEN_RAW_COLS。image_list 解析成链接数组；表里已有的标注列原样带上
+    （JSON 文本解析成数组，sentiment_score 转整数，空值为 null）；回复类评论带上级评论（thread，只作背景）。"""
     r = {}
     for k in SEN_RAW_COLS:
         v = row.get(k)
@@ -1030,12 +1034,65 @@ def sen_raw(row, thread=None):
             v = [x for x in v if x]
         elif k == "content":
             v = str(v or "")
+        elif k in SEN_JSON_COLS:  # dimension_tags / entity_tags / keyword_tags
+            v = _json_col(v)
+            v = v if isinstance(v, list) else None
+        elif k == "sentiment_score":
+            try:
+                v = None if v in (None, "", "\\N") else int(float(v))
+            except (TypeError, ValueError):
+                v = None
+        elif k == "sentiment_label":
+            v = None if v in (None, "", "\\N") else str(v)
         else:
             v = "" if v is None else str(v)
         r[k] = v
     if thread:
         r["thread"] = thread
     return r
+
+
+def sen_table_check(std):
+    """表里已有的标注（raw 的 sentiment_label…keyword_tags）和本次 output 逐项对比 → 一条 quality.checks；表里没有标注时返回 None。
+    只作辅助分析：pass = 整体情感一致，不一致不算校验不过、不触发复核。"""
+    raw = std.get("raw") or {}
+    if all(raw.get(c) in (None, []) for c in SEN_TABLE_LABEL_COLS):
+        return None
+    ours = sen_writeback(std.get("output") or {})
+
+    def lst(v):
+        if isinstance(v, str):
+            v = _json_col(v)
+        return v if isinstance(v, list) else []
+
+    def dims(v):
+        return {"/".join(str(d.get(k) or "") for k in ("dim1", "dim2", "dim3")).rstrip("/") + f"({d.get('sentiment')})"
+                for d in lst(v) if isinstance(d, dict)}
+
+    def ents(v):
+        return {f"{e.get('type')}:{e.get('value')}" for e in lst(v) if isinstance(e, dict)}
+
+    def kws(v):
+        return {str(k) for k in lst(v)}
+
+    def cmp(name, a, b):
+        if not a and not b:
+            return f"{name}：都为空"
+        same, only_t, only_o = a & b, sorted(a - b), sorted(b - a)
+        t = f"{name}：一致 {len(same)}/{len(a | b)}"
+        if only_t:
+            t += "，表里有本次没有「" + "、".join(only_t[:5]) + "」"
+        if only_o:
+            t += "，本次新增「" + "、".join(only_o[:5]) + "」"
+        return t
+
+    t_lab, o_lab = raw.get("sentiment_label"), ours["sentiment_label"]
+    same = t_lab == o_lab
+    note = "；".join([f"整体情感：表里「{t_lab or '空'}」{'=' if same else '≠'}本次「{o_lab or '空'}」",
+                      cmp("维度", dims(raw.get("dimension_tags")), dims(ours["dimension_tags"])),
+                      cmp("实体", ents(raw.get("entity_tags")), ents(ours["entity_tags"])),
+                      cmp("关键词", kws(raw.get("keyword_tags")), kws(ours["keyword_tags"]))])
+    return {"rule": "与表里原标注对比（sentiment_label / dimension_tags / entity_tags / keyword_tags，辅助分析）", "pass": same, "note": note}
 
 
 def sen_uk(raw):
