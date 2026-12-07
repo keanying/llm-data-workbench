@@ -2080,9 +2080,9 @@
       setN(null);
       if (!runs) api(`/api/lt/clear/count?${qs({ ds, scope, methods: ds === 'cs' ? methods.join(',') : '' })}`).then((r) => setN(r.count)).catch((e) => setN(e.message));
     }, [ds, scope, methods.join(',')]); // eslint-disable-line
-    const what = runs ? '运行记录' : { review: ds === 'img' ? '需复核的标注' : ds === 'sen' ? 'AI 需复核的（flag 6）' : '需复核的（样本或思维链需复核）', legacy: '需按 T1 边界重标的标注', all: ds === 'sen' ? '全部 AI 标注（flag 4、6）' : '全部标注结果' }[scope];
+    const what = runs ? '运行记录' : { review: ds === 'img' ? '需复核的标注' : ds === 'sen' ? '工作台 AI 需复核的（flag 6）' : '需复核的（样本或思维链需复核）', legacy: '需按 T1 边界重标的标注', all: ds === 'sen' ? '工作台的全部 AI 标注（flag 4、6）' : '全部标注结果' }[scope];
     const pts = runs ? [['del', '删掉不在跑、不在排队的任务记录：参数、进度、日志、处理明细'], ['keep', '标注结果不动']]
-      : ds === 'sen' ? [['del', '这些评论的 AI 结果列清空，flag 回 0，思维链删掉'], ['keep', '评论本身不动；人工复核过的不动'], ['redo', '下次跑任务会重新标']]
+      : ds === 'sen' ? [['del', '工作台标过的这些评论：AI 结果列和 flag 还原成标注前的原值（客户原有的标注回来），思维链删掉'], ['keep', '没有工作台思维链的（客户自己的 AI 标的 4 / 6）不动；人工复核过的不动；评论本身不动'], ['redo', '下次跑任务会重新标']]
       : ds === 'img' ? [['del', '从四张表里删掉这些标注，不可恢复'], ['keep', '源图片保留'], ['redo', '下次跑任务会按当前规则重新标这些图']]
         : [['del', '删掉生成的样本和它们的思维链，不可恢复'], ['redo', '同步清断点水印，下次跑任务会重新生成']];
     const ok = async () => {
@@ -2551,7 +2551,7 @@
     const info = meta && meta.datasets[ds];
     const ready = !info || info.ready;
     const clearItems = ds === 'img' ? [['review', '清理需复核的标注'], ['legacy', '清理需按 T1 边界重标的'], ['all', '清理全部标注结果']]
-      : ds === 'sen' ? [['review', '清理 AI 需复核的（flag 6）'], ['all', '清理全部 AI 标注（flag 4、6）']]
+      : ds === 'sen' ? [['review', '清理工作台 AI 需复核的（flag 6）'], ['all', '清理工作台的全部 AI 标注（flag 4、6）']]
       : [['review', '清理需复核的（样本或思维链）'], ['all', '清理全部标注结果']];
     return html`<div className="page">
       <${HeadExtra}>

@@ -415,7 +415,7 @@ def test_sen_run_counts_from_table(monkeypatch):
         asked.append(n)
         return [r for r in rows if r["id"] > after][:n]
     monkeypatch.setattr(sen_label, "fetch", fetch)
-    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id: table.add(res["std"]["id"]) or 1)
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id, snap=None: table.add(res["std"]["id"]) or 1)
 
     def label(r, cfg, run_id, retry, th):
         if r["id"] == 2:

@@ -573,7 +573,7 @@ def register(app, svc, store=None):
         if ds == "sen":
             from workbench.services.labeling import sen_label
             a = sen_label.args(dict(scope="review" if scope == "review" else "redo", scenic=scenic, channel=channel, date_from=date_from, date_to=date_to))
-            return dict(count=sen_label.count(a))
+            return dict(count=sen_label.clear_count(a))  # 只算工作台标过的：客户自己的 AI 标的 4 / 6 不动
         if ds == "img":
             from workbench.services.labeling import img_label
             s = img_label.summary()

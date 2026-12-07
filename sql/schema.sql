@@ -391,6 +391,7 @@ CREATE TABLE IF NOT EXISTS dwd_ai_cot_label_di (
   run_id VARCHAR(40) NULL COMMENT '产出它的标注任务',
   problems TEXT NULL COMMENT '校验问题（JSON 数组）',
   std_json LONGTEXT NOT NULL COMMENT '标准 JSON：感知 + 五步推理 + 结果',
+  src_snapshot LONGTEXT NULL COMMENT '第一次写回前源表这一行的原值（SEN：AI 结果列 + label_review_flag），清理 / 删除时原样还原；只在第一次写入时存',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '首次写入时间',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',
   PRIMARY KEY (dataset, record_id),
