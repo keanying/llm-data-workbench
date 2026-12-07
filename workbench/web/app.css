@@ -292,6 +292,8 @@ a:hover { color: var(--semi-color-link-hover); }
 .ph.selected .pick { background: #6c4dff; border-color: #6c4dff; opacity: 1; }
 .ph.selected .pick::after { content: ''; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .sel-bar { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 12px; border-radius: 10px; background: #f4f2ff; color: #3f2a99; }
+.del-src { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #fff4f2; border: 1px solid #ffd9d2; }
+.del-src .muted { margin: 4px 0 0 24px; line-height: 1.7; }
 .sel-bar b { font-weight: 600; margin-right: 4px; white-space: nowrap; }
 
 /* 客服数据 */

@@ -1905,17 +1905,22 @@
     const what = ds === 'img' ? '四张表里的这些标注（任务、候选、图特征、推理步骤）'
       : ds === 'sen' ? '评论表这些行的 AI 结果列（置空，flag 回 0；人工复核过的不动）和思维链'
       : '这些生成样本和它们的思维链';
+    const opt = { src: false };  // IMG：连同源图片一起删（每次默认不勾）
     const remove = () => Modal.confirm({
       title: `删除所选 ${fmt(sel.length)} 条标注结果？`,
       content: html`<div style=${{ lineHeight: 1.8 }}>删除${what}，同时从断点水印去掉，下次跑任务会重新标。<br />
-        <b>有标注任务在跑、删的是它标的</b>：这个任务会自动多标同样条数，补满目标条数。</div>`,
+        <b>有标注任务在跑、删的是它标的</b>：这个任务会自动多标同样条数，补满目标条数。
+        ${ds === 'img' && html`<div className="del-src">
+          <${Checkbox} onChange=${(e) => { opt.src = e.target.checked; }}>连同源图片一起删除<//>
+          <div className="muted sm">从图片表和交付表删掉这些图片（同「图片库」里的删除，记进已删除表，之后重采也不会写回）；
+            同一张图的其他版本标注一起删，这些图以后不再标注。</div></div>`}</div>`,
       okText: '删除', cancelText: '取消', okButtonProps: { type: 'danger' },
       onOk: async () => {
         setBusy(true);
         try {
-          const r = await post('/api/lt/results/delete', { ds, ids: sel });
+          const r = await post('/api/lt/results/delete', { ds, ids: sel, with_source: ds === 'img' && opt.src });
           Toast.success({ content: r.message, duration: 4 });
-          list.remove((x) => has.has(keyOf(x)));
+          if (r.source) list.reload(); else list.remove((x) => has.has(keyOf(x)));  // 连同源删时其他版本也删了：重新加载
           setSel([]);
           onDone && onDone(r);
         } catch (e) { Toast.error(e.message); } finally { setBusy(false); }
