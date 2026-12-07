@@ -6,7 +6,7 @@
 
 - **raw**：评论表一行里**只留评论本身的 20 个字段**（客户 2026-12-07 定），字段名和表一致、按这个顺序：`scenic_id, scenic_name, channel, work_id, comment_level, comment_parent_id, comment_id, root_comment_id, image_list[], video_list[], location, content, likes, sub_comment_count, sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[], publish_time`。表里其余的列（`id`、`comment_uk`、`commenter_id`、`commenter_name`、`extra_content`、`crawl_time`、`source_box`、`mark_word_tags`）都不进 raw。
 - **主键**：`comment_uk` 不进 raw，按 md5(scenic_id␟channel␟work_id␟comment_id) 算（和表里的生成列一致），写在 `meta.source_record_id`；`new_sample.py` 自动算。
-- 表里导出的 JSON 文本列（`image_list`、`video_list` 和已有标注列）先解析成数组；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理（整行导出也行，多的列自动丢掉）。
+- 表里导出的 JSON 文本列（`image_list`、`video_list` 和已有标注列）先解析成数组，**表里没值（NULL）的一律为 `[]`**；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理（整行导出也行，多的列自动丢掉）。
 - **文本已有的 AI 标注**：`sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[]`——评论文本的情感（正 / 负 / 中）、维度、实体、关键词已由 AI 标注提取（JSON 文本解析成数组，`sentiment_score` 转整数，表里没值的一律为 `[]`）。
 - **怎么用已有标注（T4-已有标注）**：SEN 针对这条评论（有配图连图一起），以已有标注为起点逐条核对——符合原文和 T4 规则的沿用，错的、漏的、违反规则的改正（码表外实体、跨维度合并、用评分定情感、关键词不是原文、漏了评价点…）；有配图的补感知、判断图证。推理第 3 步「对照」逐项核对（证据可引用 `dimension_tags[0].dim3`、`keyword_tags[1]` 等），第 4 步写明改了哪些、为什么。output 写核对后的完整结果；已有标注为 `[]` 时按原文从头标注。标完程序把已有标注和本次结果逐项对比（一致几条、去掉的、新增的），写进 `quality.checks`「与表里原标注对比」；本次结果由 output 写回同名列。
 - **raw_hidden**：`[]`——raw 里没有隐私 / 运维字段，全部给模型看（评论人、头像等根本不进 raw）。

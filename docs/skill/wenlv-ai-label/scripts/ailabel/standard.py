@@ -613,7 +613,8 @@ def pri_expected(raw, action):
 
 PRI_ALIAS = {"channel_price": "supply.channel_prices", "pricing_rules.prev_change_date": "pricing_rules.last_adjust_time"}
 # 停标上报时 raw 缺了就必须写进 missing 的口径：字段 → missing 里要出现的词
-PRI_MUST_REPORT = {"premium_coef": "系数", "discount_coef": "系数", "min_guaranteed_price": "保底", "min_interval_hours": "间隔", "last_adjust_time": "上次调价"}
+PRI_MUST_REPORT = {"cur_price": "执行价", "max_guaranteed_price": "最高限价", "premium_coef": "系数", "discount_coef": "系数",
+                   "min_guaranteed_price": "保底", "min_interval_hours": "间隔", "last_adjust_time": "上次调价"}
 
 
 def pri_raw(raw):
@@ -680,9 +681,13 @@ def _pri_problems(raw, out, steps=()):
         if not any(c.get("pass") is False for c in out.get("checks") or []):
             ps.append("PRI 停标上报的原因要写成不通过的检查（pass = false，如「当前执行价在限价区间内」「当前执行价为整数元」「一致性偏差 ≤ 5%」），checks 全通过却停标对不上")
         miss = "；".join(map(str, out.get("missing") or []))
-        lack = sorted({w for k, w in PRI_MUST_REPORT.items() if rules.get(k) is None and w not in miss})
+        lack = sorted({w for k, w in PRI_MUST_REPORT.items() if rules.get(k) is None and w not in miss and k not in miss
+                       and not (k == "cur_price" and rules.get("display_price") is not None)})
         if lack:
             ps.append(f"PRI 停标上报要把 raw 里缺的口径一起列进 missing（一次补齐）：缺 {'、'.join(lack)}")
+        said = "；".join([miss] + [str(c.get("value") or "") for c in out.get("checks") or []])
+        if rules.get("cur_price") is None and re.search(r"cur_price\s*=\s*0|当前执行价\s*=?\s*0(?![.\d]*[1-9])|缺失（0）", said):
+            ps.append("PRI raw.pricing_rules.cur_price 是 null（缺失），不是 0：checks / missing 照 raw 写「cur_price = null」，不要写成 0")
         t5 = str((st.get(5) or {}).get("title") or "")
         if steps and ("停标" not in t5 or re.search(r"C[1-4]", t5)):
             ps.append(f"PRI 停标时第 5 步标题写「停标上报」，不写 C1~C4（现在是「{t5}」）")
@@ -1110,7 +1115,7 @@ def _json_col(v):
 
 def sen_raw(row):
     """评论表一行（dict）→ raw_sen：只取 SEN_RAW_COLS（其余列丢掉）；JSON 列解析、时间转字符串；
-    文本已有的 AI 标注列：JSON 文本解析成数组，sentiment_score 转整数，表里没值的一律为 []。"""
+    image_list、video_list 和文本已有的 AI 标注列：JSON 文本解析成数组（sentiment_score 转整数），表里没值的一律为 []。"""
     r = {}
     for k in SEN_RAW_COLS:
         v = row.get(k)
@@ -1125,13 +1130,12 @@ def sen_raw(row):
             else:
                 v = _json_col(v)
                 v = v if isinstance(v, list) else []
-        elif k in SEN_JSON_COLS:
+        elif k in SEN_JSON_COLS:  # image_list / video_list：表里没值（NULL、空串、\N）一律为 []
             v = _json_col(v)
             if v is not None and not isinstance(v, list):
                 v = [v]
-            if v:
-                v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in v]
-                v = [x for x in v if x]
+            v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in v or []]
+            v = [x for x in v if x]
         elif k == "publish_time":
             v = str(v)[:19] if v else None
         elif k in ("likes", "sub_comment_count"):

@@ -238,7 +238,7 @@ def test_sen_table_row_and_writeback():
            "entity_tags": None, "keyword_tags": '["不值155"]', "label_review_flag": 4, "mark_word_tags": None, "source_box": "", "crawl_time": None}
     raw = standard.sen_raw(row)
     assert standard.record_id_of("SEN", raw) == "b1f723a11b51461980896647a31ddc84"  # 客户表里这一行的 comment_uk
-    assert raw["video_list"] is None and list(raw) == standard.SEN_RAW_COLS and len(raw) == 20 and standard.SEN_HIDDEN == []
+    assert raw["video_list"] == [] and raw["image_list"] == [] and list(raw) == standard.SEN_RAW_COLS and len(raw) == 20 and standard.SEN_HIDDEN == []
     assert not {"id", "comment_uk", "commenter_id", "commenter_name", "extra_content", "crawl_time", "source_box", "mark_word_tags"} & set(raw)
     assert (raw["sentiment_label"], raw["sentiment_score"], raw["entity_tags"], raw["keyword_tags"]) == ("负向", -1, [], ["不值155"])  # 表里已有的标注；空值为 []
     empty = standard.sen_raw(dict(row, sentiment_label=None, sentiment_score=None, dimension_tags=None, entity_tags="", keyword_tags="\\N"))
@@ -451,3 +451,18 @@ def test_pri_stop_rules():
     z["raw"]["pricing_rules"]["cur_price"] = 99.5
     z["output"].update(rule_id="T5", action="维持", current_price=99.5, suggest_price=100, change_ratio=0.005)
     assert any("维持不了 → 停标上报" in p for p in standard.validate(z))
+
+
+def test_pri_stop_price_missing_not_zero():
+    """停标：raw 的 cur_price / max_guaranteed_price 为 null 时，missing 要列执行价、最高限价；不能写成 0。"""
+    y = copy.deepcopy(BY_ID["pril_dp_2026-10-05_433572_5027984_v1"])
+    y["raw"]["pricing_rules"].update(cur_price=None, max_guaranteed_price=None)
+    y["output"]["current_price"] = None
+    y["output"]["missing"] = ["当前执行价（cur_price = 0.0 / 缺失）", "最低保底价", "溢价系数 / 折扣系数", "最小调价间隔与上次调价时间"]
+    probs = " | ".join(standard.validate(y))
+    assert "缺 最高限价" in probs and "不是 0" in probs
+    y["output"]["missing"] = ["当前执行价 cur_price（null）", "max_guaranteed_price（null）", "最低保底价", "溢价系数 / 折扣系数", "最小调价间隔与上次调价时间"]
+    assert any("不是 0" in p for p in standard.validate(y))  # checks 里还照抄样例写着 cur_price = 0.0
+    for c in y["output"]["checks"]:
+        c["value"] = c["value"].replace("0.0", "null")
+    assert not [p for p in standard.validate(y) if "missing" in p or "不是 0" in p]
