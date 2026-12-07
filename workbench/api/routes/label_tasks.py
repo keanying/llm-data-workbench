@@ -64,6 +64,39 @@ def register(app, svc, store=None):
                 r["done"], r["total"] = c["labeled"], c["target"]
         return rows
 
+    adopted = set()  # 这次服务启动后已经归过老结果的数据集
+
+    def adopt(ds):
+        """把没记到任何任务批次里的老结果按时间归到这个数据集的任务名下（见 lt.adopt_runs）。出错不影响任务。"""
+        adopted.add(ds)
+        try:
+            rows = store.list(ds, 0, 1000)["items"]
+            stats = {r["id"]: dict(r.get("stats") or {}) for r in rows}
+            touched = set()
+
+            def add(tid, rid):
+                j = live.get(tid)
+                if j and j.status in LIVE:
+                    lt.add_run_id(j.stats, rid)
+                else:
+                    lt.add_run_id(stats[tid], rid)
+                    touched.add(tid)
+
+            def note(tid, n):
+                msg = f"标注表里有 {n} 条之前没记到任务批次里的结果（早先的版本跑的），按时间归到本任务，算进已标注"
+                j = live.get(tid)
+                if j and j.status in LIVE:
+                    j.write(msg)
+                else:
+                    row = store.get(tid) or {}
+                    store.update(tid, log=list(row.get("log") or [])[-299:] + [f"{time.strftime('%H:%M:%S')} {msg}"])
+            got = lt.adopt_runs(ds, rows, add, log=note)
+            for tid in touched:
+                store.update(tid, stats=stats[tid])
+            return got
+        except Exception:  # noqa: BLE001
+            return {}
+
     def merge(row):
         """数据库里的记录 + 内存里的实时状态。"""
         j = live.get(row["id"])
@@ -90,6 +123,8 @@ def register(app, svc, store=None):
 
     async def run_one(row):
         """跑一个任务直到结束（排队执行器调用）。"""
+        if row.get("action") != "fill" and await asyncio.to_thread(adopt, row["dataset"]):  # 老结果归到任务名下后重新取一次（批次变了）
+            row = await asyncio.to_thread(store.get, row["id"]) or row
         tid, ds, action, p = row["id"], row["dataset"], row["action"], row["params"] or {}
         job = Job("label_task", dict(task_id=tid, dataset=ds, action=action, mode=p.get("mode")))
         job.items, job.stats, job.stage, job.synced = collections.deque(maxlen=1000), {}, None, 0
@@ -263,6 +298,9 @@ def register(app, svc, store=None):
     async def lt_tasks(ds: str = "", offset: int = 0, limit: int = 50):
         kick()
         try:
+            for x in ([ds] if ds else list(lt.DATASETS)):
+                if x not in adopted and x in lt.DATASETS:  # 服务启动后第一次看任务列表：先把老结果归到任务名下
+                    await asyncio.to_thread(adopt, x)
             r = await asyncio.to_thread(store.list, ds, offset, min(limit, 200))
         except Exception as e:  # noqa: BLE001
             raise err(e) from e
