@@ -285,11 +285,9 @@
       }
     },
     "raw_sen": {
-      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di，AI 标注结果列和复核列不进 raw）。JSON 文本列（image_list、video_list、extra_content、mark_word_tags）解析成数组 / 对象；thread 是工作台补充的同一会话上级评论，只用来理解指代、不标注",
+      "description": "社交媒体 / OTA 评论一行（客户表 src_opinion_social_work_comment_di）的核心字段：景区、渠道、作品、评论层级与 ID、正文、配图（image_list 解析成链接数组）。评论用户、点赞、评分、发布地、采集信息等列和 AI 结果列都不进 raw；thread 是工作台补充的同一会话上级评论，只用来理解指代、不标注。其余属性只有旧版样本才带（不再写）",
       "type": "object",
       "required": [
-        "id",
-        "comment_uk",
         "scenic_id",
         "scenic_name",
         "channel",
@@ -297,20 +295,8 @@
         "comment_level",
         "comment_parent_id",
         "comment_id",
-        "root_comment_id",
-        "commenter_id",
-        "commenter_name",
-        "image_list",
-        "video_list",
-        "location",
         "content",
-        "likes",
-        "sub_comment_count",
-        "extra_content",
-        "publish_time",
-        "crawl_time",
-        "source_box",
-        "mark_word_tags"
+        "image_list"
       ],
       "additionalProperties": false,
       "properties": {

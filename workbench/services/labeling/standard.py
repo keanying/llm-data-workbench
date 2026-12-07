@@ -285,8 +285,8 @@ def validate(std):
         if not s.get("evidence") and not any(it.get("evidence") for it in s.get("items") or []):
             problems.append(f"第 {s.get('no')} 步（{s.get('stage')}）没有写证据")
     task = std.get("task")
-    if task in RAW_ID and str(raw.get(RAW_ID[task])) != str((std.get("meta") or {}).get("source_record_id")):
-        problems.append(f"meta.source_record_id 应等于 raw.{RAW_ID[task]}")
+    if task in RAW_ID and str(record_id_of(task, raw)) != str((std.get("meta") or {}).get("source_record_id")):
+        problems.append(f"meta.source_record_id 应等于 raw.{RAW_ID[task]}" + ("（由 scenic_id、channel、work_id、comment_id 算出）" if task == "SEN" else ""))
 
     # MM1 模态声明与媒体索引
     if std.get("modalities") != modalities_of(std):
@@ -980,12 +980,22 @@ def from_img_record(rec, run_id=None):
 
 
 # ---------------------------------------------------------------- SEN：客户评论表一行 → raw
-SEN_TABLE_COLS = ["id", "scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "root_comment_id",
-                  "commenter_id", "commenter_name", "image_list", "video_list", "location", "content", "likes", "sub_comment_count",
-                  "extra_content", "publish_time", "crawl_time", "source_box", "mark_word_tags", "comment_uk"]
-SEN_JSON_COLS = ("image_list", "video_list", "extra_content", "mark_word_tags")
-SEN_HIDDEN = ["id", "commenter_id", "commenter_name", "crawl_time", "source_box"]  # 隐私 / 运维字段，不给模型看
-SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # extra_content 里的头像、详情链接：隐私，进 raw 前去掉
+# 评论表进 raw 的只有核心字段：哪个景区、哪个渠道、哪条作品下的哪条评论（层级 / 上级）、正文、配图。
+# 评论用户 ID / 昵称、点赞、评分（extra_content）、发布地、采集时间、盒子编号、命中标注字等都不进：和标注无关，用户信息还是隐私。
+# AI 结果列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags…）是 output 写回的，也不进 raw。
+SEN_RAW_COLS = ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "content", "image_list"]
+SEN_FETCH_COLS = ["id", "comment_uk", "root_comment_id", *SEN_RAW_COLS]  # 标注时从表里取的列：id 翻页、comment_uk 写回、root_comment_id 补上级评论
+SEN_JSON_COLS = ("image_list",)
+SEN_HIDDEN = []  # raw 里已经没有隐私 / 运维字段，不用再对模型隐藏
+SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # extra_content 里的头像、详情链接：隐私（数据地图预览评论表时去掉）
+
+
+def record_id_of(task, raw):
+    """样本对应的原始记录 ID（meta.source_record_id 要等于它）。SEN 的 raw 不再带 comment_uk：按 scenic_id、channel、work_id、comment_id 算（旧样本带了就用带的）。"""
+    raw = raw or {}
+    if task == "SEN" and not raw.get("comment_uk"):
+        return sen_uk(raw)
+    return raw.get(RAW_ID[task])
 
 
 def sen_comment_uk(scenic_id, channel, work_id, comment_id):
@@ -1007,29 +1017,26 @@ def _json_col(v):
 
 
 def sen_raw(row, thread=None):
-    """评论表一行（dict）→ raw_sen：JSON 列解析、时间转字符串、extra_content 去掉头像和详情链接。"""
+    """评论表一行（dict）→ raw_sen：只取核心字段（SEN_RAW_COLS），image_list 解析成链接数组；回复类评论带上级评论（thread，只作背景）。"""
     r = {}
-    for k in SEN_TABLE_COLS:
+    for k in SEN_RAW_COLS:
         v = row.get(k)
-        if k in SEN_JSON_COLS:
+        if k == "image_list":
             v = _json_col(v)
-            if k in ("image_list", "video_list", "mark_word_tags") and v is not None and not isinstance(v, list):
+            if v is not None and not isinstance(v, list):
                 v = [v]
-            if k in ("image_list", "video_list") and v:
-                v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in v]
-                v = [x for x in v if x]
-        elif k in ("publish_time", "crawl_time"):
-            v = str(v)[:19] if v else None
-        elif k in ("likes", "sub_comment_count", "id"):
-            v = _int(v)
-        elif v is None and k not in ("content",):
-            v = ""
+            v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in (v or [])]
+            v = [x for x in v if x]
+        elif k == "content":
+            v = str(v or "")
+        else:
+            v = "" if v is None else str(v)
         r[k] = v
-    if isinstance(r.get("extra_content"), dict):
-        r["extra_content"] = {k: v for k, v in r["extra_content"].items() if k not in SEN_EXTRA_HIDDEN}
-    r["content"] = str(r.get("content") or "")
-    if not r.get("comment_uk"):
-        r["comment_uk"] = sen_comment_uk(r["scenic_id"], r["channel"], r["work_id"], r["comment_id"])
     if thread:
         r["thread"] = thread
     return r
+
+
+def sen_uk(raw):
+    """raw 对应的评论唯一键（和评论表的 comment_uk 生成列一致）。"""
+    return sen_comment_uk(raw.get("scenic_id"), raw.get("channel"), raw.get("work_id"), raw.get("comment_id"))

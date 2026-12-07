@@ -17,7 +17,7 @@ def table_row(x, **kw):
     r.pop("thread", None)
     for k in standard.SEN_JSON_COLS:
         r[k] = None if r[k] is None else json.dumps(r[k], ensure_ascii=False)
-    r.update(sentiment_label=None, label_review_flag=0, id=r["id"] or 1)
+    r.update(sentiment_label=None, label_review_flag=0, id=1, comment_uk=standard.sen_uk(x["raw"]))
     r.update(kw)
     return r
 
@@ -44,7 +44,7 @@ def test_label_one_text_ok():
     res = sen_label.label_one(table_row(x), {"ai_model": "m"}, "r1", call=fake_call([model_answer(x)], prompts))
     assert res["status"] == "ok", res["problems"]
     std = res["std"]
-    assert std["output"] == x["output"] and std["meta"]["source_record_id"] == x["raw"]["comment_uk"] and std["sample_id"] == x["sample_id"]
+    assert std["output"] == x["output"] and std["meta"]["source_record_id"] == standard.sen_uk(x["raw"]) and std["sample_id"] == x["sample_id"]
     p = prompts[0]
     assert "commenter_name" not in p and "（已脱敏）" not in p and "天池很美" in p  # 隐私字段不进提示词
     assert "游玩体验 / 景色观赏" in p and "T4-情感判定(4)" in p
@@ -143,7 +143,7 @@ def test_writeback_sql():
     sen_label.writeback(cur, x)
     sql, ps = cur.sql[0]
     assert sql.startswith("UPDATE `src_opinion_social_work_comment_di` SET `sentiment_label` = %s") and "label_review_flag NOT IN (1,2,3,5)" in sql
-    assert ps[0] == "负向" and ps[-2] == 4 and ps[-1] == x["raw"]["comment_uk"]
+    assert ps[0] == "负向" and ps[-2] == 4 and ps[-1] == standard.sen_uk(x["raw"])
     assert json.loads(ps[sen_label.AI_COLS.index("attribution_details")])[0]["word"] == "不值155"
 
 
