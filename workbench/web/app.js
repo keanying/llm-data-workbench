@@ -862,8 +862,6 @@
     <//>`;
   }
 
-  const COT_FMT = { std_jsonl: '标准 JSON（感知 + 五步推理 + 结果）', sft_jsonl: '微调样本（<think> 思维链 + <answer> 结果）',
-    swift_jsonl: '微调样本（ms-swift / LLaMA-Factory）', sharegpt_jsonl: '微调样本（ShareGPT）', alpaca_jsonl: '微调样本（Alpaca）' };
 
   // ------------------------------------------------------------ 任务中心
   /** 批量自动审核（任务中心「新建」）：规则判得了的直接通过，判不了的交给 AI */
@@ -1145,26 +1143,7 @@
     </div>`;
   }
 
-  // ------------------------------------------------------------ 生成样本的交付格式导出（AI 标注 · 标注结果 → 导出）
-  const TD_DS = [['cs', '智能客服对话'], ['eval', '讲解内容评价'], ['narr', '个性化讲解']];
-  const TD_KEYS = {
-    cs: ['method', 'city', 'scenic', 'review', 'gen_date', 'date_from', 'date_to', 'sid'],
-    eval: ['city', 'scenic', 'review', 'verdict', 'gen_date', 'sid'],
-    narr: ['city', 'scenic', 'review', 'gen_date', 'sid'],
-  };
-  const TD_FMT = {
-    cs: [['l1_jsonl', '标注交付 L1 JSONL（给标注员，不含结束方式 / 满意度 / source）'], ['prov_jsonl', '溯源 sidecar JSONL（结束方式 + 满意度 + source）'],
-      ['jsonl', '完整 JSONL（L1 + source）'], ['json', '完整 JSON 数组'], ['csv_sessions', '会话表 CSV（Excel 直接打开）'], ['csv_turns', '轮次表 CSV（一行一条消息）'],
-      ...Object.entries(COT_FMT)],
-    gd: [['l1_jsonl', '标注交付 L1 JSONL（给标注员，不含标准答案）'], ['prov_jsonl', '溯源 sidecar JSONL（标准答案 + source）'],
-      ['jsonl', '完整 JSONL（L1 + 答案 + source）'], ['json', '完整 JSON 数组'], ['csv', '表 CSV（含 record_json，Excel 直接打开）'],
-      ...Object.entries(COT_FMT)],
-  };
   const parseYmd = (v) => (v && /^\d{8}$/.test(v) ? new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6)) : null);
-  function tdExportUrl(ds, f, fmtKey) {
-    const pick = Object.fromEntries(TD_KEYS[ds].map((k) => [k, f[k] || '']));
-    return ds === 'cs' ? `/api/cs/export?${qs({ fmt: fmtKey, ...pick })}` : `/api/gd/export?${qs({ task: ds, fmt: fmtKey, ...pick })}`;
-  }
   const tdReview = (r) => html`<${Tag} size="small" color=${r.needs_review ? 'amber' : 'green'}>${r.needs_review ? '需复核' : '通过'}<//>`;
   const tdTime = (v) => html`<span className="num sm nw muted" title=${v || ''}>${(v || '').slice(5, 16) || '—'}</span>`;
 
@@ -1193,11 +1172,51 @@
   const lbResultTag = (r) => { const [t, c] = LB_RESULT[r.label_result_type || r.result_type] || ['—', 'grey']; return html`<${Tag} size="small" color=${c}>${t}<//>`; };
   const lbConsist = (v) => (v == null ? html`<span className="muted sm">—</span>` : v ? html`<span className="lb-ok sm">与来源一致</span>` : html`<span className="lb-bad sm">与来源不一致</span>`);
 
-  function LbExportMenu({ f, label, theme, formats, disabled }) {
-    return html`<${Dropdown} trigger="click" position="bottomRight" disabled=${disabled} render=${html`<${Dropdown.Menu}>
-        <${Dropdown.Title}>完整结构 = 四张表按 label_task_id 拼好<//>
-        ${Object.entries(formats || {}).map(([k, t]) => html`<${Dropdown.Item} key=${k} onClick=${() => { window.location.href = lbExportUrl(f, k); }}>${t}${k.startsWith('sft_') ? html` <span className="muted sm">只出质检通过的</span>` : ''}<//>`)}<//>`}>
-      <${Button} theme=${theme || 'light'} disabled=${disabled} icon=${html`<${Ic.IconDownload} />`}>${label}<//>
+  /** 标注结果导出：只有两种——完整结构 JSONL、微调 JSONL（选一种训练框架的格式，记住上次的选择）。
+   *  styles：这个数据集支持的微调格式 {style: 导出 fmt}；fullFmt：完整结构用的 fmt。 */
+  const SFT_STYLE = [
+    ['think', '通用', '<think>感知 + 推理</think><answer>结果</answer>，大多数框架都能直接用'],
+    ['split', '推理单独字段', 'reasoning_content 放推理，content 只放结果（DeepSeek-R1 风格）'],
+    ['swift', 'ms-swift / LLaMA-Factory', 'messages + images，文字里用 <image> 占位'],
+    ['sharegpt', 'ShareGPT', 'conversations + images'],
+    ['alpaca', 'Alpaca', 'instruction / input / output + images'],
+  ];
+  const lsGet = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 无痕模式 */ } };
+  function ExportButton({ name, total, sftTotal, filtered, fullFmt, fullNote, styles, urlOf, disabled }) {
+    const [open, setOpen] = useState(false);
+    const [kind, setKind] = useState(() => lsGet('hq_export_kind', 'full'));
+    const avail = SFT_STYLE.filter(([k]) => styles[k]);
+    const [style, setStyle] = useState(() => lsGet('hq_sft_style', 'think'));
+    const st = styles[style] ? style : 'think';
+    const n = kind === 'sft' ? sftTotal : total;
+    const go1 = () => {
+      lsSet('hq_export_kind', kind); lsSet('hq_sft_style', st);
+      window.location.href = urlOf(kind === 'sft' ? styles[st] : fullFmt);
+      setOpen(false);
+    };
+    return html`<${React.Fragment}>
+      <${Button} theme="solid" disabled=${disabled} icon=${html`<${Ic.IconDownload} />`} onClick=${() => setOpen(true)}>导出<//>
+      <${Modal} title=${`导出 ${name}`} visible=${open} onCancel=${() => setOpen(false)} width=${520}
+        footer=${html`<${Button} onClick=${() => setOpen(false)}>取消<//><${Button} theme="solid" disabled=${n === 0} icon=${html`<${Ic.IconDownload} />`} onClick=${go1}>下载 JSONL${n != null ? `（${fmt(n)} 条）` : ''}<//>`}>
+        <div className="exp-opts">
+          <label className=${'exp-opt' + (kind === 'full' ? ' on' : '')} onClick=${() => setKind('full')}>
+            <${Radio} checked=${kind === 'full'} />
+            <div><b>完整结构 JSONL</b><span className="muted sm">${fullNote}${total != null ? ` · ${filtered ? '按当前筛选 ' : ''}${fmt(total)} 条` : ''}</span></div>
+          </label>
+          <label className=${'exp-opt' + (kind === 'sft' ? ' on' : '')} onClick=${() => setKind('sft')}>
+            <${Radio} checked=${kind === 'sft'} />
+            <div><b>微调 JSONL</b><span className="muted sm">直接喂给训练框架；只出质检通过的${sftTotal != null ? ` · ${fmt(sftTotal)} 条` : ''}</span>
+              ${kind === 'sft' && html`<div className="exp-fmt" onClick=${(e) => e.stopPropagation()}>
+                <span className="muted sm">格式</span>
+                <${Select} value=${st} onChange=${setStyle} style=${{ width: 220 }} size="small"
+                  optionList=${avail.map(([k, t]) => ({ value: k, label: t }))} />
+                <span className="muted sm">${(SFT_STYLE.find(([k]) => k === st) || [])[2]}</span>
+              </div>`}
+            </div>
+          </label>
+        </div>
+      <//>
     <//>`;
   }
 
@@ -1811,15 +1830,10 @@
           : s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 生成样本 ${fmt(s.samples)} 条（需复核 ${fmt(s.samples_review)}）${s.no_cot ? ` · 没有思维链 ${fmt(s.no_cot)} 条，可建「补写」任务` : ''}` : ''}
         extra=${html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
-          <${Dropdown} trigger="click" position="bottomRight" render=${html`<${Dropdown.Menu}>
-              <${Dropdown.Title}>思维链 · ${filtered ? '按当前筛选' : '全部'}<//>
-              ${Object.entries((meta && meta.cot_formats) || {}).map(([k, t]) => html`<${Dropdown.Item} key=${k}
-                onClick=${() => { window.location.href = `/api/lt/export?${qs({ ds, fmt: k, review: f.review, run_id: f.run_id })}`; }}>${t}${k !== 'std_jsonl' ? html` <span className="muted sm">只出质检通过的</span>` : ''}<//>`)}
-              ${LT_TD[ds] && html`<${Dropdown.Divider} /><${Dropdown.Title}>生成样本 · 交付格式（全部，不受上面筛选影响）<//>
-                ${TD_FMT[ds === 'cs' ? 'cs' : 'gd'].filter(([k]) => !(k in COT_FMT)).map(([k, t]) => html`<${Dropdown.Item} key=${'td' + k}
-                  onClick=${() => { window.location.href = tdExportUrl(LT_TD[ds], {}, k); }}>${t}<//>`)}`}<//>`}>
-            <${Button} theme="solid" icon=${html`<${Ic.IconDownload} />`} disabled=${!list.total && !(LT_TD[ds] && s.samples)}>导出${list.total != null ? ` ${fmt(list.total)} 条` : ''}<//>
-          <//>
+          <${ExportButton} name=${`${LT_NAME[ds]} · 标注结果`} total=${list.total} sftTotal=${filtered ? null : s.ok} filtered=${filtered} disabled=${!list.total}
+            fullFmt="std_jsonl" fullNote=${`一行一条 ai-label/2.0 多模态思维链：${LT_TD[ds] ? '生成样本原文（raw）' : '原始记录（raw）'} + 感知 + 五步推理 + 结果 + 质检`}
+            styles=${{ think: 'sft_jsonl', swift: 'swift_jsonl', sharegpt: 'sharegpt_jsonl', alpaca: 'alpaca_jsonl' }}
+            urlOf=${(k) => `/api/lt/export?${qs({ ds, fmt: k, review: f.review, run_id: f.run_id, q: f.q })}`} />
         </span>`}>
       <div className="td-bar" style=${{ padding: '0 18px 10px' }}>
         <${Select} value=${f.review} onChange=${(v) => setQ({ review: v || '' })} style=${{ width: 120 }}
@@ -1875,8 +1889,10 @@
         sub=${list.total != null ? `${filtered ? '符合条件' : '共'} ${fmt(list.total)} 条 · 可出微调样本 ${fmt(s.sft_n)} 条` : ''} note="点一行看图片、候选、图特征、推理链和四张表"
         extra=${html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
-          <${LbExportMenu} f=${f} formats=${meta && meta.img_formats} theme="solid" disabled=${!list.total}
-            label=${`导出${filtered ? '筛选结果' : '全部'}${list.total != null ? ` ${fmt(list.total)} 条` : ''}`} />
+          <${ExportButton} name="IMG 景点图像识别 · 标注结果" total=${list.total} sftTotal=${filtered ? null : s.sft_n} filtered=${filtered} disabled=${!list.total}
+            fullFmt="full_jsonl" fullNote="一行一条：任务 + 三个候选 + 图特征 + 推理步骤四张表拼好（含 ai-label/2.0 全部内容）"
+            styles=${{ think: 'sft_jsonl', split: 'sft_split_jsonl', swift: 'sft_swift_jsonl', sharegpt: 'sft_sharegpt_jsonl', alpaca: 'sft_alpaca_jsonl' }}
+            urlOf=${(k) => lbExportUrl(f, k)} />
         </span>`}>
       ${s.total != null && html`<div className="lb-sum" style=${{ padding: '0 18px 8px' }}>
         <span>选中 <b>${fmt(s.match_n)}</b>${s.consistent_rate != null ? html`<em>与来源一致 ${s.consistent_rate}%</em>` : ''}</span>

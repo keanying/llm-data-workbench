@@ -346,7 +346,8 @@ def test_export_formats_wired():
     assert set(cot_gen.EXPORT_FORMATS) == {"std_jsonl", "sft_jsonl", "swift_jsonl", "sharegpt_jsonl", "alpaca_jsonl"}
     assert set(cot_gen.EXPORT_FORMATS) <= set(cs_synth.EXPORT_FORMATS)
     js = (ROOT / "workbench" / "web" / "app.js").read_text(encoding="utf-8")
-    assert all(f"{k}:" in js for k in cot_gen.EXPORT_FORMATS)
+    # 页面导出只有「完整结构 JSONL」(std_jsonl) 和「微调 JSONL」(其余四种选一种)，每种都要接上
+    assert all(f"'{k}'" in js or f'"{k}"' in js for k in cot_gen.EXPORT_FORMATS)
 
 
 # ---------------------------------------------------------------- 思维链表（假游标）
