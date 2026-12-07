@@ -4,17 +4,13 @@
 
 ## 输入
 
-- **raw**：评论表一行，字段名和表一致，分两部分：
-  - **核心字段**：`scenic_id, scenic_name, channel, work_id, comment_level, comment_parent_id, comment_id, content, image_list[]`，回复类评论另有 `thread`（上级评论）。
-  - **文本已有的 AI 标注**：`sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[]`——评论文本的情感（正 / 负 / 中）、维度、实体、关键词已经由 AI 标注提取好（表里没值的一律为 `[]`，不是 null）。
-  - 评论人、点赞数、评分、采集时间等其他列不读也不存。
-- **怎么用已有标注（T4-已有标注）**：SEN 针对这条评论（有配图连图一起），以已有标注为起点逐条核对——符合原文和 T4 规则的沿用，错的、漏的、违反规则的改正（码表外实体、跨维度合并、用评分定情感、关键词不是原文、漏了评价点…）；有配图的补感知、判断图证。推理第 3 步「对照」逐项核对（证据可引用 `raw.dimension_tags[0]`、`raw.keyword_tags[1]` 等），第 4 步写明改了哪些、为什么。output 写核对后的完整结果。已有标注为 `[]` 时按原文从头标注。标完程序把已有标注和本次结果逐项对比（一致几条、去掉的、新增的），写进 `quality.checks`「与表里原标注对比」。
-- **raw_hidden**：空（隐私列根本不进 raw）。
-- 主键 `comment_uk` = md5(scenic_id␟channel␟work_id␟comment_id)，由核心字段算出，和表里的生成列一致，写在 `meta.source_record_id`。
-- 表里的 JSON 文本列（`image_list`、`dimension_tags`、`entity_tags`、`keyword_tags`）进 raw 前解析成数组，`sentiment_score` 转整数，空值写 `[]`；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理。
-- 本次结果由 output 写回同名列（覆盖表里原值；原值保留在思维链表这条记录的 raw 里）。
+- **raw**：评论表一行，字段名和表一致：`id, comment_uk, scenic_id, scenic_name, channel, work_id, comment_level, comment_parent_id, comment_id, root_comment_id, commenter_id, commenter_name, image_list[], video_list[], location, content, likes, sub_comment_count, extra_content{}, sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[], publish_time, crawl_time, source_box, mark_word_tags[]`，回复类评论另有 `thread`（上级评论）。主键 `comment_uk`（= md5(scenic_id␟channel␟work_id␟comment_id)，和表里的生成列一致）。
+- 表里导出的 JSON 文本列（`image_list`、`video_list`、`extra_content`、`mark_word_tags`）先解析成数组 / 对象；`scripts/new_sample.py SEN --raw 导出.jsonl` 会自动处理。
+- **文本已有的 AI 标注**：`sentiment_label, sentiment_score, dimension_tags[], entity_tags[], keyword_tags[]`——评论文本的情感（正 / 负 / 中）、维度、实体、关键词已由 AI 标注提取（JSON 文本解析成数组，`sentiment_score` 转整数，表里没值的一律为 `[]`）。
+- **怎么用已有标注（T4-已有标注）**：SEN 针对这条评论（有配图连图一起），以已有标注为起点逐条核对——符合原文和 T4 规则的沿用，错的、漏的、违反规则的改正（码表外实体、跨维度合并、用评分定情感、关键词不是原文、漏了评价点…）；有配图的补感知、判断图证。推理第 3 步「对照」逐项核对（证据可引用 `dimension_tags[0].dim3`、`keyword_tags[1]` 等），第 4 步写明改了哪些、为什么。output 写核对后的完整结果；已有标注为 `[]` 时按原文从头标注。标完程序把已有标注和本次结果逐项对比（一致几条、去掉的、新增的），写进 `quality.checks`「与表里原标注对比」；本次结果由 output 写回同名列。
+- **raw_hidden**：`id, commenter_id, commenter_name, crawl_time, source_box` 不给模型看；`extra_content` 里的头像 `user_avatar`、详情链接 `detail_url` 是隐私，进 raw 前就去掉。样例里评论用户已脱敏。
 - **media**：`image_list[i]` → `img1…`。视频只留在 raw，不进媒体。没有配图时没有媒体。
-- 情感以 `content` 为准；`thread`（上级评论）只作背景，帮助理解回复里的指代，不参与标注。
+- 情感以 `content` 为准；`extra_content.score` 等评分只作参考；`extra_content.reply`（商家回复）、`thread`（上级评论）只作背景，不参与标注；`mark_word_tags` 是客户规则命中的词，只作参考。
 
 ## 感知（有配图时）
 
@@ -34,7 +30,7 @@
 
 | 字段 | 取值 | 写回评论表 |
 |---|---|---|
-| `discard` | 正常标注 / 广告/竞品引流 / 纯表情/符号 / 链接/联系方式 / 与景区无关 / 纯情绪无实体 / 评论已删除 / 只有评分无文字 / 多景区串味 / 外语评论 | 剔除的 `sentiment_label` 写「无效」，其余列留空 |
+| `discard` | 正常标注 / 广告/竞品引流 / 与景区无关 / 纯情绪无实体 / 评论已删除 / 只有评分无文字 / 多景区串味 / 外语评论 | 剔除的 `sentiment_label` 写「无效」，其余列留空 |
 | `sentiment` | 整体情感 正面 / 中性 / 负面；剔除为 null（纯情绪无实体可保留） | `sentiment_label` 正向 / 中性 / 负向，`sentiment_score` 1 / 0 / -1 |
 | `entities[≤10]` | `type` 大类、`subtype` 子类（实体标签表；`景区地名` 没有子类，写 null）、`value` 归一后的实体名、`quote` 原文出处 | `entity_tags` `[{"type","value","subtype"}]` |
 | `feedbacks[≤5]` | `dim1 / dim2 / dim3`（评价维度表；排队时长没有三级，写空串）、`polarity`、`entity`（= 某个 entities[].value，没有具体对象为 null）、`keyword` 原文逐字关键词、`keyword_norm` 归集关键字（≤12 字）、`reason` 归因、`opinion` 核心观点（对象 + 评价点，10~30 字）、`quote` 原文片段、`image_support` | `dimension_tags` `[{"dim1","dim2","dim3","sentiment"}]`（去重）、`keyword_tags`、`aggregation_keyword_tags`（去重）、`attribution_details` `[{"word","reason"}]`（与 keyword_tags 一一对应） |
@@ -50,8 +46,8 @@
 剔除口径补充（`T4-剔除(2)~(4)`）：
 
 - **广告/竞品引流**：推销商品或服务、代购代订、刷单返现、「加微信 / 私信领优惠」、给别的景区或商家拉客。有对景区的真实体验、顺带留了联系方式的不算。
-- **纯表情/符号**：只有表情、颜文字、`[微笑]` 这类表情代码、标点或重复符号，没有文字内容；配图只是表情包、贴纸的也算。
-- **链接/联系方式**：正文主要是网址、二维码、口令，或电话 / 微信 / QQ 号，没有对景区的评价。有评价、只是附了一个链接的照常标注。
+- **纯表情 / 符号 → 「纯情绪无实体」**：只有表情、颜文字、`[微笑]` 这类表情代码、标点或重复符号，没有文字内容；配图只是表情包、贴纸的也算。
+- **只有链接 / 联系方式 → 「广告/竞品引流」**：正文主要是网址、二维码、口令，或电话 / 微信 / QQ 号，没有对景区的评价。有评价、只是附了一个链接的照常标注。剔除取值只用字段手册里的 8 种，不新增。
 
 ## 待客户确认（交付时提醒）
 
@@ -68,7 +64,7 @@
 - 跟着评分判极性（5 分但文字是差评）。
 - 图里看得到、文字没评价的内容出了条目。
 - 有配图却写「无图」，或没配图写了「无关」（MM7）。
-- 推理引用了 raw 里没有的字段（如评论人、评分）（MM4 取不到）。
+- 推理引用了 `commenter_id`、`commenter_name` 等不给模型看的字段（MM7）。
 - `quote` 不是原文片段；`opinion` 少于 10 字或超过 30 字。
 - `opinion` 照抄原文：和原文重合超过 70%（validate 按连续 ≥2 字的相同片段计算），要概括成「对象 + 评价点」；结尾加了句号。
 - 疑问句（「厕所干净吗？」）出了情感：疑问句不算评价。

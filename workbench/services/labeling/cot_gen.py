@@ -112,7 +112,7 @@ MODEL_FIELDS = {
 
 # ---------------------------------------------------------------- 骨架：raw / media / 答案（程序按生成时的答案填）
 def _id(task, rec):
-    return str(standard.record_id_of(task, rec))
+    return str(rec.get(standard.RAW_ID[task]))
 
 
 def _raw(task, rec):

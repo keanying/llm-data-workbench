@@ -92,7 +92,7 @@
         {"no": 4, "key": "viewpoint", "name": "核心观点", "require": ["conclusion"]}
       ],
       "reason_codes": {"veto": [], "soft": []},
-      "answer_schema": {"type": "object", "required": ["filter", "feedbacks"], "properties": {"filter": {"enum": ["正常标注", "广告/竞品引流", "纯表情/符号", "链接/联系方式", "与景区无关", "纯情绪无实体", "评论已删除", "只有评分无文字"]}, "feedbacks": {"type": "array", "maxItems": 5}}}
+      "answer_schema": {"type": "object", "required": ["filter", "feedbacks"], "properties": {"filter": {"enum": ["正常标注", "广告/竞品引流", "与景区无关", "纯情绪无实体", "评论已删除", "只有评分无文字"]}, "feedbacks": {"type": "array", "maxItems": 5}}}
     },
     "PRI": {
       "status": "draft",

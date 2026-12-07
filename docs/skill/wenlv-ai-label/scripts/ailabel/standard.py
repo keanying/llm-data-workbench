@@ -981,21 +981,21 @@ def from_img_record(rec, run_id=None):
 
 
 # ---------------------------------------------------------------- SEN：客户评论表一行 → raw
-# 评论表进 raw 的是核心字段：哪个景区、哪个渠道、哪条作品下的哪条评论（层级 / 上级）、正文、配图，
-# 加上表里已有的标注列（sentiment_label、sentiment_score、dimension_tags、entity_tags、keyword_tags）：评论文本已有的 AI 标注（情感、维度、实体已提取）。
-# SEN 以它为起点：模型看评论（和配图）逐条核对，符合 T4 的沿用、错漏的改正、补图证（T4-已有标注）；标完由 sen_table_check 逐项对比改了什么，写进质检。
-# 评论用户 ID / 昵称、点赞、评分（extra_content）、发布地、采集时间、盒子编号、命中标注字等都不进：和标注无关，用户信息还是隐私。
+# raw = 评论表一行（字段以字段手册为准，已对接，不轻易改）+ 文本已有的 AI 标注列（sentiment_label、sentiment_score、dimension_tags、
+# entity_tags、keyword_tags：评论文本的情感、维度、实体、关键词已由 AI 提取，按表的列顺序放在 extra_content 后面）。
+# SEN 以已有标注为起点：模型看评论（和配图）逐条核对，符合 T4 的沿用、错漏的改正、补图证（T4-已有标注）；标完由 sen_table_check 对比改了什么。
 SEN_TABLE_LABEL_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags"]
-SEN_RAW_COLS = ["scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "content", "image_list",
-                *SEN_TABLE_LABEL_COLS]
-SEN_FETCH_COLS = ["id", "comment_uk", "root_comment_id", *SEN_RAW_COLS]  # 标注时从表里取的列：id 翻页、comment_uk 写回、root_comment_id 补上级评论
-SEN_JSON_COLS = ("image_list", "dimension_tags", "entity_tags", "keyword_tags")
-SEN_HIDDEN = []  # 文本已有的标注给模型看（作为起点）；评论用户等隐私列根本不进 raw
-SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # extra_content 里的头像、详情链接：隐私（数据地图预览评论表时去掉）
+SEN_TABLE_COLS = ["id", "scenic_id", "scenic_name", "channel", "work_id", "comment_level", "comment_parent_id", "comment_id", "root_comment_id",
+                  "commenter_id", "commenter_name", "image_list", "video_list", "location", "content", "likes", "sub_comment_count",
+                  "extra_content", *SEN_TABLE_LABEL_COLS, "publish_time", "crawl_time", "source_box", "mark_word_tags", "comment_uk"]
+SEN_FETCH_COLS = SEN_TABLE_COLS  # 标注时从表里取的列
+SEN_JSON_COLS = ("image_list", "video_list", "extra_content", "mark_word_tags", "dimension_tags", "entity_tags", "keyword_tags")
+SEN_HIDDEN = ["id", "commenter_id", "commenter_name", "crawl_time", "source_box"]  # 隐私 / 运维字段，不给模型看
+SEN_EXTRA_HIDDEN = ("user_avatar", "detail_url")  # extra_content 里的头像、详情链接：隐私，进 raw 前去掉
 
 
 def record_id_of(task, raw):
-    """样本对应的原始记录 ID（meta.source_record_id 要等于它）。SEN 的 raw 不再带 comment_uk：按 scenic_id、channel、work_id、comment_id 算（旧样本带了就用带的）。"""
+    """样本对应的原始记录 ID（meta.source_record_id 要等于它）。SEN 是 raw.comment_uk；没带时按 scenic_id、channel、work_id、comment_id 算（与表的生成列一致）。"""
     raw = raw or {}
     if task == "SEN" and not raw.get("comment_uk"):
         return sen_uk(raw)
@@ -1021,32 +1021,41 @@ def _json_col(v):
 
 
 def sen_raw(row, thread=None):
-    """评论表一行（dict）→ raw_sen：只取 SEN_RAW_COLS。image_list 解析成链接数组；表里已有的标注列原样带上
-    （JSON 文本解析成数组，sentiment_score 转整数；表里没值的一律为 []）；回复类评论带上级评论（thread，只作背景）。"""
+    """评论表一行（dict）→ raw_sen：JSON 列解析、时间转字符串、extra_content 去掉头像和详情链接；
+    文本已有的 AI 标注列：JSON 文本解析成数组，sentiment_score 转整数，表里没值的一律为 []。"""
     r = {}
-    for k in SEN_RAW_COLS:
+    for k in SEN_TABLE_COLS:
         v = row.get(k)
-        if k == "image_list":
+        if k in SEN_TABLE_LABEL_COLS:
+            if k == "sentiment_score":
+                try:
+                    v = [] if v in (None, "", "\\N", []) else int(float(v))
+                except (TypeError, ValueError):
+                    v = []
+            elif k == "sentiment_label":
+                v = [] if v in (None, "", "\\N", []) else str(v)
+            else:
+                v = _json_col(v)
+                v = v if isinstance(v, list) else []
+        elif k in SEN_JSON_COLS:
             v = _json_col(v)
-            if v is not None and not isinstance(v, list):
+            if k in ("image_list", "video_list", "mark_word_tags") and v is not None and not isinstance(v, list):
                 v = [v]
-            v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in (v or [])]
-            v = [x for x in v if x]
-        elif k == "content":
-            v = str(v or "")
-        elif k in SEN_JSON_COLS:  # dimension_tags / entity_tags / keyword_tags
-            v = _json_col(v)
-            v = v if isinstance(v, list) else []
-        elif k == "sentiment_score":
-            try:
-                v = [] if v in (None, "", "\\N", []) else int(float(v))
-            except (TypeError, ValueError):
-                v = []
-        elif k == "sentiment_label":
-            v = [] if v in (None, "", "\\N", []) else str(v)
-        else:
-            v = "" if v is None else str(v)
+            if k in ("image_list", "video_list") and v:
+                v = [x if isinstance(x, str) else (x.get("url") or x.get("src") or "") for x in v]
+                v = [x for x in v if x]
+        elif k in ("publish_time", "crawl_time"):
+            v = str(v)[:19] if v else None
+        elif k in ("likes", "sub_comment_count", "id"):
+            v = _int(v)
+        elif v is None and k not in ("content",):
+            v = ""
         r[k] = v
+    if isinstance(r.get("extra_content"), dict):
+        r["extra_content"] = {k: v for k, v in r["extra_content"].items() if k not in SEN_EXTRA_HIDDEN}
+    r["content"] = str(r.get("content") or "")
+    if not r.get("comment_uk"):
+        r["comment_uk"] = sen_comment_uk(r["scenic_id"], r["channel"], r["work_id"], r["comment_id"])
     if thread:
         r["thread"] = thread
     return r
