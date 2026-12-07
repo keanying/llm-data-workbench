@@ -1018,6 +1018,26 @@ def clear(scope="all"):
     return n
 
 
+def delete_ids(ids):
+    """删掉选中的标注结果（四张表）并去掉水印，下次会重新标。返回 (删掉的条数, {run_id: 条数})。"""
+    from workbench.core import db
+    ids = [str(x) for x in ids or [] if x]
+    if not ids:
+        return 0, {}
+    runs = watermark.run_ids("img_label", keys=ids)
+    n = 0
+    with db.cursor() as cur:
+        ensure_tables(cur)
+        for i in range(0, len(ids), 1000):
+            chunk = ids[i:i + 1000]
+            ph = ",".join(["%s"] * len(chunk))
+            for k in ("candidates", "features", "steps"):
+                cur.execute(f"DELETE FROM {_t(TABLE_OF[k])} WHERE label_task_id IN ({ph})", chunk)
+            n += cur.execute(f"DELETE FROM {_t(TASK_TABLE)} WHERE label_task_id IN ({ph})", chunk) or 0
+    watermark.unmark("img_label", keys=ids)
+    return n, runs
+
+
 # ---------------------------------------------------------------- 批量跑
 def preview(args, log=print):
     """不调模型：按条件有多少张图、计划标注多少条、已标多少。"""
@@ -1033,7 +1053,9 @@ def preview(args, log=print):
                 planned=len(todo), done=len(todo) - left, left=left)
 
 
-def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, total: None, on_item=lambda item: None):
+def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, total: None, on_item=lambda item: None,
+        run_id=None, extra=lambda: 0):
+    """extra()：跑的过程中「本次最多」要再加几条（标注结果里删了本任务的结果 → 接着补满）。"""
     cfg = dict(cfg, ai_web_search=False)  # 看图标注不联网：只凭图片和候选资料
     pool = load_pool(log)
     rows = load_images(args, log)
@@ -1041,15 +1063,17 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     todo_all = plan(rows, int(args.per_poi or 0), variants, args.seed)
     dry = getattr(args, "dry_run", False)
     done = set() if dry else done_ids(log)
-    run_id = watermark.new_run_id()
+    run_id = run_id or watermark.new_run_id()
     if not dry:
         log(f"断点续跑：已完成 {len(done)} 个标注单元（结果表 + 水印表），本次任务 {run_id}")
     todo = [(img, v) for img, v in todo_all if label_task_id(img, v) not in done]
     left = len(todo)
-    if args.limit:
-        todo = todo[: int(args.limit)]
+    lim = int(args.limit or 0)
+
+    def quota():  # 本次要处理几条：本次最多 + 跑的过程中删掉要补的（不超过还没标的）
+        return min(left, lim + max(0, int(extra() or 0))) if lim else left
     log(f"景点图像识别：计划 {len(todo_all)} 条（每个 POI 最多 {args.per_poi or '不限'} 张 × {variants} 版），已标 {len(todo_all) - left}，"
-        f"本次 {len(todo)} 条，并发 {args.workers}，模型 {cfg.get('ai_model')}{'（试跑，不写库）' if dry else ''}")
+        f"本次 {quota()} 条，并发 {args.workers}，模型 {cfg.get('ai_model')}{'（试跑，不写库）' if dry else ''}")
     out = OUT_ROOT / f"ai_label_img_{time.strftime('%Y%m%d')}"
     out.mkdir(parents=True, exist_ok=True)
     f_dry = (out / "dry_run.jsonl").open("a", encoding="utf-8") if dry else None
@@ -1091,7 +1115,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 r = dict(kind="fail", error=f"写 MySQL 失败：{type(e).__name__}: {e}", exchange=r.get("exchange"))
         return r
 
-    n = 0
+    n = sent = 0
     if not dry:
         from workbench.core import db
         with db.cursor() as cur:
@@ -1100,11 +1124,12 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         it = iter(todo)
         running = {}
         while True:
-            while len(running) < max(1, int(args.workers or 1)) and not should_stop():
+            while len(running) < max(1, int(args.workers or 1)) and sent < quota() and not should_stop():
                 nxt = next(it, None)
                 if nxt is None:
                     break
                 running[ex.submit(one, *nxt)] = nxt
+                sent += 1
             if not running:
                 break
             fin, _ = wait(running, return_when=FIRST_COMPLETED)
@@ -1127,16 +1152,16 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                         st["consistent"] += 1
                     elif lb["is_consistent"] == 0:
                         st["inconsistent"] += 1
-                    log(f"[{n}/{len(todo)}] {img.get('scenic_name')} · {img['image_id']} → {lb['result']}"
+                    log(f"[{n}/{quota()}] {img.get('scenic_name')} · {img['image_id']} → {lb['result']}"
                         + (f"（{'与来源一致' if lb['is_consistent'] else '与来源不一致'}）" if lb["is_consistent"] is not None else "")
                         + (f" · 需复核：{'；'.join(q['check_flags'])[:120]}" if q["needs_review"] else ""))
                 else:
-                    log(f"[{n}/{len(todo)}] {img.get('scenic_name')} · {img['image_id']} 失败：{r.get('error')}")
+                    log(f"[{n}/{quota()}] {img.get('scenic_name')} · {img['image_id']} 失败：{r.get('error')}")
                     with lock, f_fail.open("a", encoding="utf-8") as ff:
                         ff.write(json.dumps(dict(label_task_id=label_task_id(img, v), image_url=img["image_url"], error=r.get("error"), time=_now()),
                                             ensure_ascii=False) + "\n")
                 on_item(dict(kind=kind, img=img, variant=v, record=rec, error=r.get("error"), exchange=r.get("exchange")))
-                progress(n, len(todo))
+                progress(n, quota())
     if f_dry:
         f_dry.close()
     if conn is not None:

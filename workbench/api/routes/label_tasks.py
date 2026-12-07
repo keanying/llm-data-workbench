@@ -84,8 +84,8 @@ def register(app, svc, store=None):
             if action != "generate":
                 done0 = int(row.get("done") or 0)
                 lim = int(p.get("limit") or 0)
-                if lim:
-                    p = dict(p, limit=max(lim - done0, 0))
+                if lim:  # 剩下的 = 本次最多 + 标注结果里删掉要补的 - 已处理的
+                    p = dict(p, limit=max(lim + lt.deleted(prev) - done0, 0))
         live[tid] = job
         log = job.write
 
@@ -420,6 +420,44 @@ def register(app, svc, store=None):
                 yield "".join(buf)
         name = f"{ds}_label_{fmt.replace('_jsonl', '')}_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"
         return StreamingResponse(gen(), media_type="application/json; charset=utf-8", headers={"Content-Disposition": f"attachment; filename={name}"})
+
+    @app.post("/api/lt/results/delete")
+    async def lt_results_delete(payload: dict = Body(...)):
+        """标注结果多选删除：IMG 删四张表；CS / GE / NAR 删生成的样本 + 思维链；SEN 评论表 AI 结果列置空、flag 回 0（人工复核过的不动）。
+        都从断点水印里去掉，下次会重新标。删的是正在跑的任务的结果时，这个任务自动多标同样条数，补满目标条数。"""
+        ds = payload.get("ds") or ""
+        ids = [str(x) for x in (payload.get("ids") or []) if x][:5000]
+        if ds not in lt.DATASETS or not lt.DATASETS[ds]["ready"]:
+            raise HTTPException(400, "这个数据集不能删")
+        if not ids:
+            raise HTTPException(400, "没选要删的")
+        try:
+            if ds == "img":
+                from workbench.services.labeling import img_label
+                n, runs = await asyncio.to_thread(img_label.delete_ids, ids)
+            elif ds == "sen":
+                from workbench.services.labeling import sen_label
+                n, runs = await asyncio.to_thread(sen_label.delete_ids, ids)
+            else:
+                from workbench.services.fix import data_clean
+                n, runs = await asyncio.to_thread(data_clean.delete_records, {"cs": "cs", "ge": "eval", "nar": "narr"}[ds], ids, lambda *_: None)
+        except Exception as e:  # noqa: BLE001
+            raise err(e) from e
+        refill = []
+        for tid, j in live.items():  # 正在跑的任务：删了它自己的结果 → 多标同样条数补满
+            if j.status not in LIVE or j.params["dataset"] != ds:
+                continue
+            mine = sum(runs.get(r, 0) for r in str((j.stats or {}).get("run_id") or "").split(",") if r)
+            if not mine:
+                continue
+            p = (await asyncio.to_thread(store.get, tid) or {}).get("params") or {}
+            if j.params["action"] == "fill" or (j.params["action"] != "generate" and not int(p.get("limit") or 0)):
+                continue  # 补写任务、不限条数的任务没有目标条数，不用补
+            j.stats["deleted"] = int(j.stats.get("deleted") or 0) + mine
+            j.write(f"标注结果里删了本任务的 {mine} 条，接着多标 {mine} 条补满（累计补标 {j.stats['deleted']} 条）")
+            refill.append(dict(task=tid, n=mine))
+        msg = f"已删 {n} 条" + ("".join(f"，任务 #{x['task']} 会接着补标 {x['n']} 条" for x in refill) if refill else "") + "；删掉的已从断点水印去掉，下次会重新标"
+        return dict(deleted=n, refill=refill, message=msg)
 
     # ---------------- 清理标注结果
     # ---------------- 原始语料阅览（只读）

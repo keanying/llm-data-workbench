@@ -95,6 +95,21 @@ def delete(dataset, record_ids=None):
         return n
 
 
+def run_ids(dataset, record_ids):
+    """这些记录的思维链各是哪次任务写的：{run_id: 条数}。"""
+    out = {}
+    ids = [str(x) for x in record_ids or [] if x]
+    with cursor() as c:
+        c.execute(DDL)
+        for i in range(0, len(ids), 1000):
+            chunk = ids[i:i + 1000]
+            c.execute(f"SELECT run_id, COUNT(*) n FROM {TABLE} WHERE dataset = %s AND record_id IN ({','.join(['%s'] * len(chunk))}) GROUP BY run_id",
+                      [dataset, *chunk])
+            for r in c.fetchall():
+                out[r["run_id"] or ""] = out.get(r["run_id"] or "", 0) + int(r["n"])
+    return out
+
+
 def _where(dataset, f):
     """筛选：review=ok / review；run_id；q = 记录 ID 片段。"""
     f = f or {}

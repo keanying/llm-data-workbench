@@ -149,7 +149,7 @@ def test_sen_execute(monkeypatch):
     from workbench.services.labeling import sen_label
     seen = {}
 
-    def fake_run(a, cfg, run_id="", log=print, should_stop=None, progress=None, on_item=None, label=None):
+    def fake_run(a, cfg, run_id="", log=print, should_stop=None, progress=None, on_item=None, label=None, extra=None):
         seen.update(a=a, cfg=cfg)
         for out, review in ((dict(discard="正常标注", sentiment="负面"), False), (dict(discard="广告/竞品引流", sentiment=None), True)):
             on_item(dict(kind="review" if review else "ok", result=dict(std=dict(output=out, quality=dict(needs_review=review)))))
@@ -309,3 +309,69 @@ def test_restart_label_task_continues_progress_and_limit(client):
     assert (t["done"], t["total"]) == (5, 5)  # 不是从 0 / 5 重新开始
     assert t["stats"]["ok"] == 5 and t["stats"]["match"] == 2  # 2（之前）+ 3（剩下的）
     assert any("之前已处理 2 条，这次只跑剩下的 3 条" in x for x in t["log"])
+
+
+# ---------------------------------------------------------------- 标注结果多选删除：正在跑的任务删多少补多少
+def test_generate_refills_deleted_results(fake_gen):
+    """生成到 3 条时在标注结果里删了本任务的 2 条：接着多生成 2 条，库里留下的还是目标条数。"""
+    ctx = lt.Ctx(log=lambda m: None)
+
+    def on_item(it):
+        if ctx.stats.get("ok") == 3 and not ctx.stats.get("deleted"):
+            ctx.stats["deleted"] = 2
+    ctx.on_item = on_item
+    st, _ = run_gen(10, ctx)
+    assert fake_gen.n == 12 and st["ok"] == 12 and st["count"] == 10
+    assert sum(c["limit"] for c in fake_gen.calls) >= 12  # 第一轮到 10 条停下后再补一轮
+
+
+def test_img_run_quota_grows_with_extra(monkeypatch, tmp_path):
+    """IMG：「本次最多」5 条，跑到第 2 条时删了 3 条 → 一共处理 8 条（不超过还没标的）。"""
+    from workbench.services.labeling import img_label
+    imgs = [dict(image_id=f"i{k}", image_url=f"u{k}", scenic_name="s", poi_id=1, scenic_id="1") for k in range(20)]
+    monkeypatch.setattr(img_label, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(img_label, "load_pool", lambda log: None)
+    monkeypatch.setattr(img_label, "load_images", lambda a, log: imgs)
+    monkeypatch.setattr(img_label, "plan", lambda rows, per_poi, variants, seed: [(x, 1) for x in rows])
+    monkeypatch.setattr(img_label, "label_one", lambda img, v, pool, cfg, seed=7, retry=1: dict(kind="fail", error="x"))
+    extra, prog = [0], []
+
+    def progress(d, t):
+        prog.append((d, t))
+        if d == 2:
+            extra[0] = 3
+    a = SimpleNamespace(per_poi=0, variants=1, seed=7, limit=5, workers=1, retry=1, dry_run=True)
+    st = img_label.run(a, {}, log=lambda m: None, progress=progress, extra=lambda: extra[0])
+    assert st["processed"] == 8 and prog[-1] == (8, 8)
+    a.limit = 18
+    assert img_label.run(a, {}, log=lambda m: None, extra=lambda: 5)["processed"] == 20  # 不超过还没标的
+
+
+def test_delete_results_refills_running_task(client, monkeypatch):
+    from workbench.services.labeling import img_label
+
+    def fake_exec(ds, action, p, cfg, ctx):
+        lt.add_run_id(ctx.stats, "r1")
+        del0, i = lt.deleted(ctx.stats), 0
+        while i < int(p["limit"]) + lt.deleted(ctx.stats) - del0 and not ctx.should_stop():
+            time.sleep(0.05)
+            i += 1
+            ctx.stats["ok"] = ctx.stats.get("ok", 0) + 1
+            ctx.progress(i, int(p["limit"]) + lt.deleted(ctx.stats) - del0)
+        return ctx.stats
+    monkeypatch.setattr(lt, "execute", fake_exec)
+    got = []
+    monkeypatch.setattr(img_label, "delete_ids", lambda ids: (got.append(ids), (len(ids), {"r1": 2, "older": 1}))[1])
+    st = client.store
+    assert client.post("/api/lt/results/delete", json=dict(ds="img", ids=[])).status_code == 400
+    client.post("/api/lt/tasks", json=dict(ds="img", params=dict(limit=6, workers=1)))
+    assert wait(client, lambda: (st.rows[1]["stats"] or {}).get("ok", 0) >= 1)
+    r = client.post("/api/lt/results/delete", json=dict(ds="img", ids=["a", "b", "c"])).json()
+    assert got == [["a", "b", "c"]] and r["deleted"] == 3 and r["refill"] == [dict(task=1, n=2)]  # 只有本任务批次的 2 条要补
+    assert "任务 #1 会接着补标 2 条" in r["message"]
+    assert wait(client, lambda: st.rows[1]["status"] == "done")
+    t = st.rows[1]
+    assert t["stats"]["ok"] == 8 and t["stats"]["deleted"] == 2 and t["stats"]["run_id"] == "r1"
+    assert any("接着多标 2 条补满" in x for x in t["log"])
+    r = client.post("/api/lt/results/delete", json=dict(ds="img", ids=["d"])).json()  # 没有在跑的任务：只删，不补
+    assert r["refill"] == [] and r["deleted"] == 1

@@ -126,6 +126,22 @@ def unmark(dataset, keys=None, record_ids=None):
         return n
 
 
+def run_ids(dataset, keys=None, record_ids=None):
+    """这些单元各是哪次任务（run_id）生成的：{run_id: 条数}。删标注结果时用来判断是不是正在跑的任务的、要不要补标。"""
+    out = {}
+    with cursor() as cur:
+        cur.execute(DDL)
+        for col, vals in (("gen_key", keys), ("record_id", record_ids)):
+            vals = [x for x in (vals or []) if x]
+            for i in range(0, len(vals), 2000):
+                chunk = vals[i:i + 2000]
+                cur.execute(f"SELECT run_id, COUNT(*) n FROM {TABLE} WHERE dataset=%s AND {col} IN ({','.join(['%s'] * len(chunk))}) GROUP BY run_id",
+                            (dataset, *chunk))
+                for r in cur.fetchall():
+                    out[r["run_id"] or ""] = out.get(r["run_id"] or "", 0) + int(r["n"])
+    return out
+
+
 def summary():
     """每个数据集：已完成 / 跳过 / 其中需复核 / 最近一次任务。"""
     out = {k: dict(name=v, done=0, skipped=0, review=0, last_run=None, last_at=None) for k, v in DATASETS.items()}

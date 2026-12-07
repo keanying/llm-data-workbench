@@ -260,27 +260,71 @@
     if (i < m.length) out.push(m.slice(i));
     return out;
   }
-  /** lines：字符串数组（行首可带 HH:MM:SS 时间）；live：在跑（显示闪烁光标、标题栏绿点）。贴底时自动跟随，往上翻就不打扰，右下角可回到底部。 */
+  /** 复制文字：优先 clipboard API；用局域网 IP 打开（非安全上下文）时退回 execCommand */
+  async function copyText(text, ok = '已复制') {
+    try {
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+      else {
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.cssText = 'position:fixed;top:-9999px;opacity:0';
+        document.body.appendChild(ta); ta.select();
+        const done = document.execCommand('copy'); ta.remove();
+        if (!done) throw new Error('copy');
+      }
+      Toast.success(ok);
+    } catch (e) { Toast.error('浏览器不让复制'); }
+  }
+
+  const logParse = (l) => {
+    const m = /^(\d\d:\d\d:\d\d)\s?(.*)$/s.exec(l);
+    const msg = (m ? m[2] : l), lv = logLevel(msg);
+    return { ts: m ? m[1] : '', msg, flat: msg.replace(/\s*\n\s*/g, ' '), lv, tag: LOG_TAG[lv] || 'INFO' };
+  };
+  const logLine = (x) => [x.ts, x.tag, x.flat].filter(Boolean).join(' ');
+
+  /** lines：字符串数组（行首可带 HH:MM:SS 时间）；live：在跑（显示闪烁光标、标题栏绿点）。贴底时自动跟随，往上翻就不打扰，右下角可回到底部。
+   *  一条一行不折行；鼠标停在行上：右侧出「复制」（复制整行：时间 级别 内容），行被截断时稍停一下浮出整行全文（只看，不挡鼠标）。 */
   function LogBox({ lines, style, live, title = '日志' }) {
-    const ref = useRef(null);
+    const ref = useRef(null), termRef = useRef(null), timer = useRef(0);
     const [stick, setStick] = useState(true);
+    const [hov, setHov] = useState(null); // { i, top, h, cut, pop }
     const list = lines || [];
     useEffect(() => { const el = ref.current; if (el && stick) el.scrollTop = el.scrollHeight; }, [list.length, list[list.length - 1], stick]);
-    const onScroll = () => { const el = ref.current; if (el) setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 40); };
-    const copy = () => { try { navigator.clipboard.writeText(list.join('\n')); Toast.success('已复制'); } catch (e) { Toast.error('复制失败'); } };
-    return html`<div className="term" style=${style}>
+    useEffect(() => () => clearTimeout(timer.current), []);
+    const leave = () => { clearTimeout(timer.current); setHov(null); };
+    const onScroll = () => { const el = ref.current; if (el) setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 40); leave(); };
+    const enter = (i, e) => {
+      const row = e.currentTarget, body = ref.current, term = termRef.current;
+      if (!body || !term) return;
+      const top = row.getBoundingClientRect().top - term.getBoundingClientRect().top;
+      const msg = row.querySelector('.msg');
+      const cut = !!msg && msg.getBoundingClientRect().right > body.getBoundingClientRect().left + body.clientWidth - 40;
+      clearTimeout(timer.current);
+      setHov({ i, top, h: row.offsetHeight, cut, pop: false });
+      if (cut) timer.current = setTimeout(() => setHov((o) => (o && o.i === i ? { ...o, pop: true } : o)), 450);
+    };
+    const cur = hov && list[hov.i] != null ? logParse(list[hov.i]) : null;
+    const termH = termRef.current ? termRef.current.clientHeight : 0;
+    const below = hov && hov.top < termH * 0.55; // 上半截往下弹，下半截往上弹
+    return html`<div className="term" style=${style} ref=${termRef} onMouseLeave=${leave}>
       <div className="term-bar"><i></i><i></i><i></i><span className="tt">${title}</span>
         ${live ? html`<span className="live"><b></b>实时</span>` : ''}<span className="grow"></span>
         <span className="cnt">${fmt(list.length)} 行</span>
-        <a onClick=${copy} title="复制全部日志"><${Ic.IconCopy} size="small" /></a></div>
+        <${Tooltip} content="复制全部日志"><a onClick=${() => copyText(list.join('\n'), `已复制 ${fmt(list.length)} 行`)}><${Ic.IconCopy} size="small" /></a><//></div>
       <div className="term-body" ref=${ref} onScroll=${onScroll}>
         ${list.length ? list.map((l, i) => {
-          const m = /^(\d\d:\d\d:\d\d)\s?(.*)$/s.exec(l);
-          const msg = m ? m[2] : l, lv = logLevel(msg), tag = LOG_TAG[lv] || 'INFO';
-          return html`<div key=${i} className=${'tl ' + lv} title=${l}>${m ? html`<span className="ts">${m[1]}</span>` : ''}<span className=${'lv ' + tag.toLowerCase()}>${tag}</span><span className="msg">${logMsg(msg.replace(/\s*\n\s*/g, ' '))}</span></div>`;
+          const x = logParse(l);
+          return html`<div key=${i} className=${'tl ' + x.lv + (hov && hov.i === i ? ' hov' : '')} onMouseEnter=${(e) => enter(i, e)}>
+            ${x.ts && html`<span className="ts">${x.ts}</span>`}<span className=${'lv ' + x.tag.toLowerCase()}>${x.tag}</span><span className="msg">${logMsg(x.flat)}</span></div>`;
         }) : html`<div className="tl empty">暂无日志</div>`}
         ${live && html`<div className="tl"><span className="cursor"></span></div>`}
       </div>
+      ${cur && html`<a className="term-copy" style=${{ top: hov.top + (hov.h - 22) / 2 }} onClick=${() => copyText(logLine(cur), '已复制这一行')}>
+        <${Ic.IconCopy} size="small" />复制</a>`}
+      ${cur && hov.pop && html`<div className=${'term-pop ' + cur.lv} style=${below ? { top: hov.top + hov.h + 4 } : { bottom: termH - hov.top + 4 }}>
+        <div className="hd">${cur.ts && html`<span className="ts">${cur.ts}</span>`}<span className=${'lv ' + cur.tag.toLowerCase()}>${cur.tag}</span>
+          <span className="grow"></span><span className="muted">${fmt(cur.flat.length)} 字 · 点右侧「复制」复制整行</span></div>
+        <div className="bd">${logMsg(cur.flat)}</div></div>`}
       ${!stick && list.length > 0 && html`<a className="term-down" onClick=${() => setStick(true)}><${Ic.IconArrowDown} size="small" /> 回到底部</a>`}
     </div>`;
   }
@@ -1486,6 +1530,7 @@
         : [chip('目标', p.count || 0), chip('已生成', s.ok || 0), chip('样本需复核', s.review || 0, 'warn'), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
           ...(s.skipped ? [chip('跳过·非本景区', s.skipped)] : []), chip('思维链通过', s.cot_ok || 0), chip('思维链需复核', s.cot_review || 0, 'warn'), chip('思维链失败', s.cot_failed || 0, 'bad'),
           ...(s.repair && s.repair.total ? [chip('补写', `${fmt(s.repair.ok + s.repair.review)} / ${fmt(s.repair.total)}`)] : [])];
+    if (s.deleted) chips.push(chip('删后补标', s.deleted, 'warn'));  // 标注结果里删了本任务的结果，任务多标同样条数补满
     const params = Object.entries(p).filter(([k, v]) => LT_PARAM[k] && v !== '' && v != null && v !== false && !(Array.isArray(v) && !v.length) && !(k === 'mode' && t.dataset !== 'cs'));
     const cols = sen ? [
       { title: '#', dataIndex: 'n', width: 50, render: (v) => html`<span className="num muted">${v}</span>` },
@@ -1851,12 +1896,48 @@
     <//>`;
   }
 
+  /** 标注结果多选删除：勾选（表头勾选 = 已加载的全选）→ 删除所选。删的是正在跑的任务的结果时，后端让那个任务多标同样条数补满。 */
+  function useResultDelete(ds, list, keyOf, resetKey, onDone) {
+    const [sel, setSel] = useState([]);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => setSel([]), [resetKey]);
+    const has = new Set(sel);
+    const what = ds === 'img' ? '四张表里的这些标注（任务、候选、图特征、推理步骤）'
+      : ds === 'sen' ? '评论表这些行的 AI 结果列（置空，flag 回 0；人工复核过的不动）和思维链'
+      : '这些生成样本和它们的思维链';
+    const remove = () => Modal.confirm({
+      title: `删除所选 ${fmt(sel.length)} 条标注结果？`,
+      content: html`<div style=${{ lineHeight: 1.8 }}>删除${what}，同时从断点水印去掉，下次跑任务会重新标。<br />
+        <b>有标注任务在跑、删的是它标的</b>：这个任务会自动多标同样条数，补满目标条数。</div>`,
+      okText: '删除', cancelText: '取消', okButtonProps: { type: 'danger' },
+      onOk: async () => {
+        setBusy(true);
+        try {
+          const r = await post('/api/lt/results/delete', { ds, ids: sel });
+          Toast.success({ content: r.message, duration: 4 });
+          list.remove((x) => has.has(keyOf(x)));
+          setSel([]);
+          onDone && onDone(r);
+        } catch (e) { Toast.error(e.message); } finally { setBusy(false); }
+      },
+    });
+    const rowSelection = { selectedRowKeys: sel, onChange: (keys) => setSel(keys || []), fixed: true };
+    const bar = sel.length ? html`<span className="sel-bar">
+        <b>已选 ${fmt(sel.length)} 条</b>
+        <${Button} theme="borderless" type="tertiary" onClick=${() => setSel([])}>取消选择<//>
+        <${Button} type="danger" theme="solid" icon=${html`<${Ic.IconDelete} />`} loading=${busy} onClick=${remove}>删除所选<//>
+      </span>` : null;
+    return { rowSelection, bar };
+  }
+
   function CotResults({ ds, meta, query, tick }) {
     const f = { ds, review: query.review || '', run_id: query.run_id || '', q: query.q || '' };
     const setQ = (patch) => go('label', { ds, view: 'results', review: f.review, run_id: f.run_id, q: f.q, ...patch });
     const list = useInfinite('/api/lt/results', { ...f, tick }, 50);
-    const [sum] = usePoll(() => api(`/api/lt/results/summary?ds=${ds}`).catch((e) => ({ error: e.message })), 0, [ds, tick]);
+    const [sumTick, setSumTick] = useState(0);
+    const [sum] = usePoll(() => api(`/api/lt/results/summary?ds=${ds}`).catch((e) => ({ error: e.message })), 0, [ds, tick, sumTick]);
     const [cur, setCur] = useState(-1);
+    const dsel = useResultDelete(ds, list, (x) => x.record_id, `${ds}|${f.review}|${f.run_id}|${f.q}|${tick}`, () => { setCur(-1); setSumTick((n) => n + 1); });
     const [kw, setKw] = useState(f.q);
     const [rid, setRid] = useState(f.run_id);
     useEffect(() => { setKw(f.q); setRid(f.run_id); setCur(-1); }, [ds, f.q, f.run_id, f.review]);
@@ -1877,7 +1958,7 @@
     return html`<${Card} title="标注结果" className="fill" bodyClass="flush"
         sub=${s.error ? s.error : ds === 'sen' && s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 评论表：${Object.entries(s.flags || {}).map(([k, v]) => `${k} ${fmt(v)}`).join('，')}`
           : s.total != null ? `思维链 ${fmt(s.total)} 条（通过 ${fmt(s.ok)}，需复核 ${fmt(s.review)}）· 生成样本 ${fmt(s.samples)} 条（需复核 ${fmt(s.samples_review)}）${s.no_cot ? ` · 没有思维链 ${fmt(s.no_cot)} 条，可建「补写」任务` : ''}` : ''}
-        extra=${html`<span className="toolbar">
+        extra=${dsel.bar || html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
           <${ExportButton} name=${`${LT_NAME[ds]} · 标注结果`} total=${list.total} sftTotal=${filtered ? null : s.ok} filtered=${filtered} disabled=${!list.total}
             fullFmt="std_jsonl" fullNote=${`一行一条 ai-label/2.0 多模态思维链：${LT_TD[ds] ? '生成样本原文（raw）' : '原始记录（raw）'} + 感知 + 五步推理 + 结果 + 质检`}
@@ -1893,7 +1974,7 @@
           placeholder="任务批次 run_id，回车" style=${{ width: 210 }} />
         ${filtered && html`<a className="sm" onClick=${() => go('label', { ds, view: 'results' })}>清空筛选</a>`}
       </div>
-      <${InfiniteTable} list=${list} columns=${cols} rowKey="record_id" unit="条" onRowClick=${(r) => setCur(list.items.indexOf(r))}
+      <${InfiniteTable} list=${list} columns=${cols} rowKey="record_id" unit="条" onRowClick=${(r) => setCur(list.items.indexOf(r))} rowSelection=${dsel.rowSelection}
         rowClassName=${(r) => (row && r.record_id === row.record_id ? 'td-cur' : '')}
         emptyText=${filtered ? '没有符合条件的数据' : '还没有标注结果：切到「标注任务」新建任务'} />
       <${CotSheet} ds=${ds} row=${row} onClose=${() => setCur(-1)} pos=${row ? { i: cur, n: list.items.length, total: list.total, more: list.hasMore } : null}
@@ -1911,8 +1992,10 @@
     const [sidKw, setSidKw] = useState(f.sid);
     const [cur, setCur] = useState(-1);
     useEffect(() => { setKw(query.scenic || ''); setSidKw(query.sid || ''); setCur(-1); }, [fkey]); // eslint-disable-line
-    const [sum] = usePoll(() => api('/api/label/summary').catch(() => null), 0, [tick]);
+    const [sumTick, setSumTick] = useState(0);
+    const [sum] = usePoll(() => api('/api/label/summary').catch(() => null), 0, [tick, sumTick]);
     const list = useInfinite('/api/label/list', { ...f, tick }, 50);
+    const dsel = useResultDelete('img', list, (x) => x.id, `${fkey}|${tick}`, () => { setCur(-1); setSumTick((n) => n + 1); });
     const row = cur >= 0 ? list.items[cur] : null;
     const filtered = LB_KEYS.some((k) => f[k]);
     const go2 = (i) => {
@@ -1936,7 +2019,7 @@
     const s = sum || {};
     return html`<${Card} title="标注结果" className="fill" bodyClass="flush"
         sub=${list.total != null ? `${filtered ? '符合条件' : '共'} ${fmt(list.total)} 条 · 可出微调样本 ${fmt(s.sft_n)} 条` : ''} note="点一行看图片、候选、图特征、推理链和四张表"
-        extra=${html`<span className="toolbar">
+        extra=${dsel.bar || html`<span className="toolbar">
           <${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${() => list.reload()}>刷新<//>
           <${ExportButton} name="IMG 景点图像识别 · 标注结果" total=${list.total} sftTotal=${filtered ? null : s.sft_n} filtered=${filtered} disabled=${!list.total}
             fullFmt="full_jsonl" fullNote="一行一条：任务 + 三个候选 + 图特征 + 推理步骤四张表拼好（含 ai-label/2.0 全部内容）"
@@ -1964,7 +2047,7 @@
         <${Input} value=${sidKw} onChange=${setSidKw} onEnterPress=${() => setK('sid')(sidKw.trim())} onClear=${() => setK('sid')('')} showClear placeholder="label_task_id，回车" style=${{ width: 190 }} />
         ${filtered && html`<a className="sm" onClick=${() => go('label', { ds: 'img', view: 'results' })}>清空筛选</a>`}
       </div>
-      <${InfiniteTable} list=${list} columns=${cols} rowKey="id" unit="条"
+      <${InfiniteTable} list=${list} columns=${cols} rowKey="id" unit="条" rowSelection=${dsel.rowSelection}
         onRowClick=${(r) => setCur(list.items.indexOf(r))} rowClassName=${(r) => (row && r.id === row.id ? 'td-cur' : '')}
         emptyText=${filtered ? '没有符合条件的数据，换个筛选条件试试' : '还没有 AI 标注数据：切到「标注任务」新建任务'} />
       <${LbItemSheet} row=${row} onClose=${() => setCur(-1)} pos=${row ? { i: cur, n: list.items.length, total: list.total, more: list.hasMore } : null}
