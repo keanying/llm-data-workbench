@@ -150,11 +150,33 @@ _SENT = re.compile(r"[。！？!?；;\n]")
 
 # 标注口径（T4：正面 / 中性 / 负面）→ 客户表取值（sentiment_label 正向 / 中性 / 负向，sentiment_score 与维度 sentiment 为 1 / 0 / -1）
 POLARITY = {"正面": ("正向", 1), "中性": ("中性", 0), "负面": ("负向", -1)}
-INVALID_LABEL = "无效"  # 剔除（广告、外语等）的评论：sentiment_label 写「无效」，分数和各标签留空；与景区无关的不移除，写中性 / 0
+INVALID_LABEL = "无效"  # 只有剔除（广告/竞品引流：推销、纯链接、联系方式拉客）的评论写「无效」，分数和各标签留空；其余类别都不移除，照常写情感
 
 # label_review_flag（客户表）：0 未标注 1 人工复核正确 2 人工复核错误 3 复核成功（人工复核） 4 AI 标注成功 5 AI 标注错误 6 需人工标注复核
 FLAG_NONE, FLAG_AI_OK, FLAG_AI_REVIEW = 0, 4, 6
 FLAG_HUMAN = (1, 2, 3, 5)  # 人工动过的：AI 不再改写、不清理
+# 评论表 channel 列（varchar(20) NOT NULL）：weibo / douyin / kuaishou / xiaohongshu / ctrip / tongcheng → 页面上显示的中文名
+CHANNELS = {"weibo": "微博", "douyin": "抖音", "kuaishou": "快手", "xiaohongshu": "小红书", "ctrip": "携程", "tongcheng": "同程"}
+
+
+def channel_list(v):
+    """渠道筛选：列表或逗号分隔的字符串（老任务存的是单个渠道）→ 去重的渠道代码列表；中文名也认。"""
+    items = v if isinstance(v, (list, tuple)) else str(v or "").replace("，", ",").split(",")
+    by_name = {n: k for k, n in CHANNELS.items()}
+    out = []
+    for x in items:
+        x = str(x or "").strip()
+        x = by_name.get(x, x.lower())
+        if x and x not in out:
+            out.append(x)
+    return out
+
+
+def channel_text(v):
+    """渠道代码 → 中文名（「携程、抖音」）；码表外的照原样。"""
+    return "、".join(CHANNELS.get(c, c) for c in channel_list(v))
+
+
 FLAG_NAME = {0: "未标注", 1: "人工复核正确", 2: "人工复核错误", 3: "复核成功（人工复核）", 4: "AI标注成功", 5: "AI标注错误", 6: "需人工标注复核"}
 
 
@@ -226,6 +248,7 @@ def markdown():
           for a, b, c, pos, neg in DIMENSION]
     L += ["", "### 情感取值", "", "| 标注（T4） | sentiment_label | sentiment_score / 维度 sentiment |", "|---|---|---|"]
     L += [f"| {k} | {v[0]} | {v[1]} |" for k, v in POLARITY.items()]
-    L.append(f"| 剔除的评论 | {INVALID_LABEL} | null |")
-    L.append("| 与景区无关（不移除） | 中性 | 0 |")
+    L.append(f"| 剔除（只有 广告/竞品引流：推销、纯链接、联系方式拉客） | {INVALID_LABEL} | null |")
+    L.append("| 与景区无关 / 只有评分无文字 / 评论已删除（不移除） | 中性 | 0 |")
+    L.append("| 纯情绪无实体 / 多景区串味 / 外语评论（不移除） | 按文字判的情感 | 1 / 0 / -1 |")
     return "\n".join(L)

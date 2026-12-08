@@ -23,22 +23,25 @@ from workbench.config import settings
 from workbench.services.labeling import cot_gen, sen_codes, standard
 
 DATASET = standard.DATASET["SEN"]
-PROMPT_VERSION = "sen_label_v4"  # v4：与景区无关不移除、整体情感默认中性； v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
+PROMPT_VERSION = "sen_label_v5"  # v5：只有广告/推销/纯链接/引流剔除，纯情绪无实体等其余类别都不移除、照常判情感； v4：与景区无关不移除、整体情感默认中性； v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
 # v2：剔除口径写细：纯表情 / 符号归「纯情绪无实体」，只有链接 / 联系方式归「广告/竞品引流」（剔除取值以字段手册为准，不新增）
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
-SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）"}
+SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）",
+          "invalid": "标成无效的重标（flag 4、6，情感为「无效」）"}  # 口径改过（2026-12-08 只有广告引流才剔除）：之前剔除的按新口径重标
 # flag 4 / 6 也包括客户自己的 AI 已经标过的行：重标时已有标注照表取，写回前的原值备份在思维链表里，清理时原样还原
-SCOPE_FLAGS = {"todo": (sen_codes.FLAG_NONE,), "review": (sen_codes.FLAG_AI_REVIEW,), "redo": (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW)}
+SCOPE_FLAGS = {"todo": (sen_codes.FLAG_NONE,), "review": (sen_codes.FLAG_AI_REVIEW,), "redo": (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW),
+               "invalid": (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW)}
 AI_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags", "aggregation_keyword_tags", "attribution_details"]
 EXAMPLE_ID = "senl_ctrip_684170023_v1"  # 提示词里的示例：图文评论，感知 + 推理 + 结果都有
 
 # 《标注规则 T4》里和本任务有关的条款（编号即推理里 rule 证据的 ref）
-RULES = """T4-剔除 广告/竞品引流、纯情绪无实体（只有「好」「垃圾」没有对象）、评论已删除、只有评分无文字、多景区串味、外语评论：剔除，不出实体和评价点
-T4-剔除(1) 与景区无关（评的是酒店、外地餐馆、别的城市等，没有这个景区的景点、设施、服务）：不移除，discard 写「与景区无关」，sentiment 默认「中性」（写回 中性 / 0），不出实体和评价点；只要评了景区里的任何一项，就按正常标注只标景区那部分。和景区不相干的内容里，只有广告、纯链接、推销拉客才剔除（写回无效），其余都不移除
+RULES = """T4-剔除 只有「广告/竞品引流」（推销、纯链接、联系方式拉客引流）剔除：sentiment 写 null（写回无效），不出实体和评价点。其余类别（纯情绪无实体、与景区无关、评论已删除、只有评分无文字、多景区串味、外语评论）都只是标记类别，不移除，照常给整体情感
+T4-剔除(1) 与景区无关（评的是酒店、外地餐馆、别的城市等，没有这个景区的景点、设施、服务）：不移除，discard 写「与景区无关」，sentiment 默认「中性」（写回 中性 / 0），不出实体和评价点；只要评了景区里的任何一项，就按正常标注只标景区那部分
 T4-剔除(2) 广告/竞品引流：推销商品或服务、代购代订、刷单返现、「加微信 / 私信领优惠」、给别的景区或商家拉客；有对景区的真实体验、顺带提到联系方式的不算
-T4-剔除(3) 纯表情 / 符号 → 剔除为「纯情绪无实体」：只有表情、颜文字、[微笑] 这类表情代码、标点或重复符号，没有文字内容；配图只是表情包、贴纸的也算
+T4-剔除(3) 纯情绪无实体：只有总评、没有具体对象（「非常值得」「好」「垃圾」「推荐」，或只有表情 / 颜文字 / [微笑] 这类表情代码 / 符号）：不移除，discard 写「纯情绪无实体」，sentiment 按文字（表情）表达的情绪判（「非常值得」→ 正面、「垃圾」→ 负面、看不出倾向 → 中性），不出实体和评价点。笔误、谐音不影响判断（「非常NG值得」读作「非常值得」→ 正面）
 T4-剔除(4) 只有链接 / 联系方式 → 剔除为「广告/竞品引流」：正文主要是网址、二维码、口令，或电话 / 微信 / QQ 号，没有对景区的评价；有评价、只是附了一个链接的照常标注
+T4-剔除(5) 评论已删除、只有评分无文字：不移除，sentiment 写「中性」，不出实体和评价点；多景区串味：不移除，只标本景区那部分；外语评论：不移除，按意思判情感，能对上码表的照常出实体和评价点（keyword 仍从原文逐字摘）
 T4-实体识别(1) 同义词归一到实体标签表（区间车 → 观光车；洗手间 → 厕所）；景区、山峰、湖泊等专名记 景区地名
 T4-实体识别(2) 只出现、没被评价的实体（出游类型、时间、上山方式）也进 entities，但不出评价点
 T4-情感判定(1) 三值：正面 / 中性 / 负面，不设混合；有褒有贬拆成对立条目
@@ -56,7 +59,7 @@ T4-会话 回复类评论（level_2 及以下）的上级评论只用来理解�
 T4-抽取粒度(3) 同一维度情感相反必须拆 2 条；一条只覆盖 1 个维度，禁止跨维度合并（「演出和门票都不行」拆 2 条）
 T4-实体识别(3) 只认码表内实体：码表外的对象不标、不新造
 T4-实体识别(4) 具体人员先归岗位再定维度：能判断岗位（导游、检票员、保安、司机…）按 工作人员/岗位 标；判断不了岗位的具体人员、店铺 / 品牌名（餐饮商品/餐厅名称）本期不标实体，评价点照出、entity 写 null
-T4-实体识别(5) 指代消解：「那个东西太脏了」这类找不到所指对象（上级评论里也没有）的，不出评价点，按 纯情绪无实体 剔除
+T4-实体识别(5) 指代消解：「那个东西太脏了」这类找不到所指对象（上级评论里也没有）的，不出评价点；整条都是这样的记 纯情绪无实体（不移除，按文字判情感）
 T4-情感判定(5) 期望式表达 → 负面（隐含现状不足）：「希望能多设几个厕所」→ 负面
 T4-情感判定(6) 程度修饰影响措辞不影响极性：「有点脏」「太脏了」都是负面
 T4-情感判定(7) 条件句只标事实部分：「如果下雨就惨了」→ 中性（假设不是事实）
@@ -67,10 +70,10 @@ T4-核心观点(4) 去掉表情、@官方、纯语气词（哈哈哈、？？？
 T4-已有标注 raw 里 sentiment_label / sentiment_score / dimension_tags / entity_tags / keyword_tags 是这条评论文本已有的 AI 标注（情感、维度、实体、关键词已提取）：以它为起点逐条核对，符合原文和以上规则的沿用，错的、漏的、违反规则的改正；有配图的结合配图补感知、判断图证；为 [] 时按原文从头标注"""
 
 MODEL_OUTPUT = f"""\"discard\"：{' / '.join(standard.schema()['$defs']['out_sen']['properties']['discard']['enum'])}，能标注写「正常标注」
-\"sentiment\"：整体情感 正面 / 中性 / 负面；剔除的写 null（纯情绪无实体可保留情感）；与景区无关的不移除，写「中性」
+\"sentiment\"：整体情感 正面 / 中性 / 负面；只有「广告/竞品引流」写 null；纯情绪无实体、多景区串味、外语评论按文字判；与景区无关、评论已删除、只有评分无文字写「中性」
 \"entities\"：实体列表（最多 10 个），每个 {{"type":"大类","subtype":"子类（景区地名写 null）","value":"归一后的实体名","quote":"原文里提到它的片段"}}
 \"feedbacks\"：评价点列表（最多 5 条），每条 {{"dim1":"一级","dim2":"二级","dim3":"三级（排队时长写空串）","polarity":"正面/中性/负面","entity":"评价对象，= entities 里某个 value；没有具体对象写 null","keyword":"原文逐字关键词","keyword_norm":"归集关键字（≤12 字）","reason":"为什么提取这个关键词（要写出关键词）","opinion":"核心观点 10~30 字","quote":"对应的原文片段","image_support":"无图/佐证/无关/矛盾"}}
-剔除的评论：entities、feedbacks 都是 []"""
+广告/竞品引流、纯情绪无实体、与景区无关、评论已删除、只有评分无文字：entities、feedbacks 都是 []"""
 
 
 def args(p):
@@ -78,7 +81,8 @@ def args(p):
     a.update({k: v for k, v in (p or {}).items() if k in DEFAULTS and v is not None})
     a["scope"] = a["scope"] if a["scope"] in SCOPES else "todo"
     a["limit"], a["workers"], a["retry"] = max(0, int(a["limit"] or 0)), max(1, min(int(a["workers"] or 1), 32)), max(0, min(int(a["retry"] or 0), 3))
-    for k in ("scenic", "channel", "date_from", "date_to", "ai_model"):
+    a["channel"] = ",".join(sen_codes.channel_list(a["channel"]))  # 渠道可多选：存成逗号分隔的代码（老任务的单个渠道照样认）
+    for k in ("scenic", "date_from", "date_to", "ai_model"):
         a[k] = str(a[k] or "").strip()
     for k in ("date_from", "date_to"):  # 20260801 / 2026-08-01 / 2026/8/1 → 2026-08-01
         m = re.match(r"^(\d{4})[-/]?(\d{1,2})[-/]?(\d{1,2})", a[k])
@@ -97,12 +101,16 @@ def where(a, flags=None):
     """选行条件：范围对应的 flag + 景区（ID 或名字）/ 渠道 / 发布日期。人工复核过的 flag 永远排除。"""
     flags = [f for f in (flags or SCOPE_FLAGS[a.scope]) if f not in sen_codes.FLAG_HUMAN]
     sql, ps = [f"label_review_flag IN ({','.join(['%s'] * len(flags))})"], list(flags)
+    if a.scope == "invalid":
+        sql.append("sentiment_label = %s")
+        ps.append(sen_codes.INVALID_LABEL)
     if a.scenic:
         sql.append("(scenic_id = %s OR scenic_name = %s)")
         ps += [a.scenic, a.scenic]
-    if a.channel:
-        sql.append("channel = %s")
-        ps.append(a.channel)
+    chs = sen_codes.channel_list(a.channel)
+    if chs:
+        sql.append(f"channel IN ({','.join(['%s'] * len(chs))})")
+        ps += chs
     if a.date_from:
         sql.append("publish_time >= %s")
         ps.append(a.date_from[:10] + " 00:00:00")
@@ -176,7 +184,7 @@ def skeleton(raw, run_id="", uk=None):
     return std
 
 
-# 明显该剔除的不调模型（省调用）：只剩表情 / 符号、只有链接、微信 / QQ 引流。拿不准的都交给模型按 T4-剔除 判
+# 明显该剔除的不调模型（省调用）：只有链接、微信 / QQ 引流（剔除只剩 广告/竞品引流 一类）。拿不准的都交给模型按 T4-剔除 判
 _BRACKET_EMOJI = re.compile(r"\[[^\[\]\s]{1,8}\]")  # [微笑] [doge] 这类表情代码
 _URL = re.compile(r"(?:https?://|www\.)[^\s，。！？、]+|\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|cn|net|org|top|cc|vip|xyz|me|io|ink|link)\b(?:/[^\s，。！？、]*)?", re.I)
 _CONTACT = re.compile(r"(?:微信|威信|薇信|徽信|v信|vx|wx|weixin|扣扣|qq)\s*(?:号)?\s*[:：]?\s*[A-Za-z][A-Za-z0-9_-]{5,19}|(?:微信|威信|薇信|v信|vx|wx|扣扣|qq)\s*(?:号)?\s*[:：]?\s*\d{5,12}", re.I)
@@ -195,8 +203,7 @@ def prefilter(content, has_media):
     text = str(content or "").strip()
     if not text:
         return None
-    if not has_media and _wordy(text) == 0:
-        return "纯情绪无实体", "正文只有表情、表情代码或符号，没有文字", text[:30], "T4-剔除(3)"
+    # 只有表情 / 符号的（纯情绪无实体）不再规则剔除：不移除，要按表情判情感（👍 → 正面），交给模型
     urls = _URL.findall(text)
     if urls and _wordy(_URL.sub("", text)) < 4:
         return "广告/竞品引流", "正文只有链接，没有对景区的评价", urls[0][:60], "T4-剔除(4)"
@@ -226,19 +233,19 @@ def rule_discard(std, discard, why, quote, ref="T4-剔除"):
 
 
 def no_text(std):
-    """正文为空、没有配图：不调模型，按 T4 剔除「只有评分无文字」。"""
+    """正文为空、没有配图：不调模型，标「只有评分无文字」——不移除，整体情感默认中性（写回 中性 / 0），不出实体和评价点。"""
     std = copy.deepcopy(std)
     r = lambda q: {"type": "rule", "ref": "T4-剔除", "quote": q}  # noqa: E731
     std["reasoning"] = {"steps": [
         {"no": 1, "stage": "观察", "title": "看正文和配图", "content": "正文为空，没有配图，只有渠道附加的评分等信息。", "evidence": [{"type": "raw", "ref": "content"}]},
-        {"no": 2, "stage": "提取", "title": "抽取实体与评价点", "content": "没有文字，抽不出实体、评价点和关键词。", "evidence": [r("只有评分无文字：剔除")]},
-        {"no": 3, "stage": "对照", "title": "对照码表", "content": "没有可对照实体标签表、评价维度表的内容。", "evidence": [r("剔除的评论不出实体和评价点")]},
-        {"no": 4, "stage": "排除", "title": "判断剔除", "content": "评分不作为情感依据，没有文字就不能判情感，按只有评分无文字剔除。",
-         "evidence": [{"type": "rule", "ref": "T4-情感判定(4)", "quote": "评分不作为依据，必须独立判断文本情感"}]},
-        {"no": 5, "stage": "结论", "title": "整体情感与标签", "content": "剔除：只有评分无文字；整体情感为空，写回情感标签「无效」。", "evidence": []}],
-        "summary": "这条评论正文为空，也没有配图，只有渠道附加的评分。评分不作为情感依据，没有文字就抽不出实体、评价点和关键词，"
-                   "按标注规则剔除为只有评分无文字：整体情感为空，实体和评价点都不出，写回评论表时情感标签记为无效。"}
-    std["output"] = {"discard": "只有评分无文字", "sentiment": None, "entities": [], "feedbacks": []}
+        {"no": 2, "stage": "提取", "title": "抽取实体与评价点", "content": "没有文字，抽不出实体、评价点和关键词。", "evidence": [r("只有评分无文字：不移除，不出实体和评价点")]},
+        {"no": 3, "stage": "对照", "title": "对照码表", "content": "没有可对照实体标签表、评价维度表的内容。", "evidence": [r("只有评分无文字：不出实体和评价点")]},
+        {"no": 4, "stage": "排除", "title": "判断类别", "content": "不是广告、推销、链接引流，不剔除；评分不作为情感依据，没有文字看不出倾向，整体情感记中性。",
+         "evidence": [{"type": "rule", "ref": "T4-情感判定(4)", "quote": "评分不作为依据，必须独立判断文本情感"}, {"type": "rule", "ref": "T4-剔除(5)", "quote": "只有评分无文字：不移除，sentiment 写「中性」"}]},
+        {"no": 5, "stage": "结论", "title": "整体情感与标签", "content": "只有评分无文字：不移除，整体情感中性，不出实体和评价点。", "evidence": []}],
+        "summary": "这条评论正文为空，也没有配图，只有渠道附加的评分。评分不作为情感依据，没有文字就抽不出实体、评价点和关键词；"
+                   "它不是广告、推销或链接引流，按标注规则不移除，标为只有评分无文字，整体情感记中性，写回评论表 中性 / 0。"}
+    std["output"] = {"discard": "只有评分无文字", "sentiment": "中性", "entities": [], "feedbacks": []}
     return std
 
 
@@ -332,6 +339,10 @@ def output_of(got):
 def assemble(base, js):
     std, problems = cot_gen.assemble("SEN", base, js if isinstance(js, dict) else {})
     std["output"] = output_of((js or {}).get("output"))
+    if not std.get("media") and std.get("perception"):  # 没有配图：模型常写一条「无配图」感知，按约定去掉（连同引用它的证据）
+        std["perception"] = []
+        for st in (std.get("reasoning") or {}).get("steps") or []:
+            st["evidence"] = [e for e in st.get("evidence") or [] if not (isinstance(e, dict) and e.get("type") == "perception")]
     return std, problems
 
 
@@ -599,7 +610,7 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
     total = cap()
     st = dict(total=total, ok=0, review=0, failed=0, written=0)
     log(f"SEN 评价情感：评论表 {settings.tables.sen_comment}，范围「{SCOPES[a.scope]}」"
-        + (f"，景区 {a.scenic}" if a.scenic else "") + (f"，渠道 {a.channel}" if a.channel else "")
+        + (f"，景区 {a.scenic}" if a.scenic else "") + (f"，渠道 {sen_codes.channel_text(a.channel)}" if a.channel else "")
         + (f"，发布 {a.date_from or '…'} ~ {a.date_to or '…'}" if a.date_from or a.date_to else "") + f"：共 {total} 条，并发 {a.workers}")
     if not total:
         return st

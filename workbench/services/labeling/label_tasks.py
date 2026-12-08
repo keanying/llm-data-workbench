@@ -151,8 +151,9 @@ def default_name(ds, action, p):
     short = d["name"].split()[0]
     if ds == "sen":
         from workbench.services.labeling import sen_label
-        what = f"{sen_label.SCOPES.get(p.get('scope'), '')} · {p.get('limit') or '全部'} 条" + "".join(
-            f" · {p[k]}" for k in ("scenic", "channel") if p.get(k))
+        from workbench.services.labeling import sen_codes
+        what = f"{sen_label.SCOPES.get(p.get('scope'), '')} · {p.get('limit') or '全部'} 条" + (f" · {p['scenic']}" if p.get("scenic") else "") + (
+            f" · {sen_codes.channel_text(p['channel'])}" if p.get("channel") else "")
     elif action == "label":
         what = f"标注 {p.get('limit') or '全部'} 条" + (f" · {p['city']}" if p.get("city") else "")
     elif action == "fill":

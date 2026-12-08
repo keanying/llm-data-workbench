@@ -1719,15 +1719,17 @@
   const LT_COM_DEF = { scenic_city: '', scenic: '', grade: [], only_approved: false, workers: 3, ai_model: '', data_dir: '' };
   const LT_FILL_DEF = { method: '', limit: 0, workers: 4, recheck: false, ai_model: '' };
   const SEN_DEF = { scope: 'todo', scenic: '', channel: '', date_from: '', date_to: '', limit: 50, workers: 3, retry: 1, ai_model: '' };
-  const SEN_CHANNELS = ['ctrip', 'douyin', 'xiaohongshu', 'meituan', 'dianping', 'weibo'];
+  // 评论表 channel 列的取值 → 中文名（和 sen_codes.CHANNELS 一致；页面元数据里有就用后端的）
+  const SEN_CHANNELS = { weibo: '微博', douyin: '抖音', kuaishou: '快手', xiaohongshu: '小红书', ctrip: '携程', tongcheng: '同程' };
+  const senCh = (v) => String(v || '').split(',').filter(Boolean).map((c) => SEN_CHANNELS[c] || c).join('、');
   const SEN_POL = { 正面: 'green', 中性: 'grey', 负面: 'red' };
   const senDay = (d) => { const v = ymd(d); return v ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : ''; };
   const LT_PARAM = { count: '生成条数', mode: '方式', method: '方式', scenic_city: '城市', city: '城市', scenic: '景区', grade: '等级', only_approved: '只要已审核',
     topics: '主题', kb: '知识来源', limit: '本次最多', recheck: '按当前口径复查', file: '图片来源', per_poi: '每个 POI 最多', variants: '每张几版', retry: '质检没过重写',
     workers: '并发', ai_model: '模型', ai_web_search: '联网搜索', data_dir: '数据目录', scope: '范围', channel: '渠道', date_from: '发布起', date_to: '发布止' };
   const ltSplit = (v) => (Array.isArray(v) ? v : String(v || '').split(',').filter(Boolean));
-  const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）' };
-  const ltVal = (k, v) => (v === true ? '是' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : Array.isArray(v) ? v.join('、') : String(v));
+  const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）', invalid: '标成无效的重标（flag 4、6，情感为「无效」）' };
+  const ltVal = (k, v) => (v === true ? '是' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : k === 'channel' ? senCh(v) : Array.isArray(v) ? v.join('、') : String(v));
 
   /** 任务的条数：标注表里数出来的（t.table：删了就少）优先，没有的（失败、调用次数等）用运行时的累计（t.stats） */
   const ltNum = (t) => { const s = t.stats || {}, c = t.table; return (k) => (c ? c[k] : s[k]) || 0; };
@@ -1839,7 +1841,7 @@
     const cols = sen ? [
       { title: '#', dataIndex: 'n', width: 50, render: (v) => html`<span className="num muted">${v}</span>` },
       { title: '评论', dataIndex: 'content', render: (v, r) => html`<div className="cell-2"><div className="ell sm" title=${v}>${v || html`<span className="muted">（正文为空）</span>`}</div>
-        <div className="d ell">${[r.scenic_name, r.channel, r.images ? `${r.images} 张图` : ''].filter(Boolean).join(' · ')}</div></div>` },
+        <div className="d ell">${[r.scenic_name, senCh(r.channel), r.images ? `${r.images} 张图` : ''].filter(Boolean).join(' · ')}</div></div>` },
       { title: '结果', dataIndex: 'sentiment', width: 170, render: (v, r) => (r.kind === 'failed' ? html`<${Tag} size="small" color="red">失败<//>`
         : r.discard && r.discard !== '正常标注' ? html`<${Tag} size="small" color="grey">剔除 · ${r.discard}<//>`
           : html`<span><${Tag} size="small" color=${SEN_POL[v] || 'grey'}>${v || '—'}<//> <span className="muted sm">${r.feedbacks} 个评价点</span></span>`) },
@@ -1998,8 +2000,9 @@
           <//>
           <${Field} label="筛选">
             <${Input} value=${sn.scenic} onChange=${setS('scenic')} placeholder="景区 ID 或名称（空 = 全部）" style=${{ width: 200 }} showClear />
-            <${Select} value=${sn.channel} onChange=${setS('channel')} placeholder="全部渠道" style=${{ width: 140 }} showClear filter allowCreate
-              optionList=${SEN_CHANNELS.map((x) => ({ value: x, label: x }))} />
+            <${Select} multiple maxTagCount=${3} showRestTagsPopover value=${ltSplit(sn.channel)} onChange=${(v) => setSn((o) => ({ ...o, channel: (v || []).join(',') }))}
+              placeholder="全部渠道（可多选）" style=${{ width: 300 }} showClear filter
+              optionList=${Object.entries((meta && meta.sen_channels) || SEN_CHANNELS).map(([value, label]) => ({ value, label, title: value }))} />
             <${DatePicker} type="dateRange" density="compact" style=${{ width: 250 }} placeholder=${['发布日期起', '止']}
               value=${sn.date_from && sn.date_to ? [parseYmd(sn.date_from.replace(/-/g, '')), parseYmd(sn.date_to.replace(/-/g, ''))] : undefined}
               onChange=${(d) => setSn((o) => ({ ...o, date_from: d && d[0] ? senDay(d[0]) : '', date_to: d && d[1] ? senDay(d[1]) : '' }))} />
@@ -2129,7 +2132,7 @@
     const had = SEN_TABLE_COLS.some((k) => raw[k] != null && !(Array.isArray(raw[k]) && !raw[k].length));
     const kv = (o, keys) => html`<div className="kv sm" style=${{ gridTemplateColumns: '200px minmax(0, 1fr)' }}>${keys.map((k) => html`<span key=${'k' + k} className="num">${k}</span><div key=${'v' + k} className="num" style=${{ wordBreak: 'break-all' }}>${o[k] == null ? 'NULL' : typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])}</div>`)}</div>`;
     return html`<div className="sm" style=${{ lineHeight: 1.8 }}>
-      <div className="muted">${raw.scenic_name} · ${raw.channel} · ${raw.comment_level} · 发布 ${raw.publish_time || '—'}${raw.location ? ' · ' + raw.location : ''} · <span className="num">${raw.comment_uk || (std && std.meta && std.meta.source_record_id) || ''}</span></div>
+      <div className="muted">${raw.scenic_name} · ${senCh(raw.channel)} · ${raw.comment_level} · 发布 ${raw.publish_time || '—'}${raw.location ? ' · ' + raw.location : ''} · <span className="num">${raw.comment_uk || (std && std.meta && std.meta.source_record_id) || ''}</span></div>
       ${(th.root || th.parent) && html`<div className="lb-text"><span className="muted sm">上级评论（只作背景）</span><div>${(th.parent || th.root).content}</div></div>`}
       <div className="lb-text"><span className="muted sm">评论正文</span><div>${raw.content || html`<span className="muted">（空）</span>`}</div></div>
       ${(raw.image_list || []).length ? html`<div style=${{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' }}>${raw.image_list.map((u, i) => html`<a key=${i} href=${u} target="_blank" rel="noreferrer"><img className="lb-thumb" src=${u} referrerpolicy="no-referrer" loading="lazy" alt="" /></a>`)}</div>` : ''}
