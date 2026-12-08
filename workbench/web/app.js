@@ -26,6 +26,11 @@
     if (!r.ok) throw new Error(await errText(r));
     return r.json();
   }
+  async function patch(path, body) {
+    const r = await fetch(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    if (!r.ok) throw new Error(await errText(r));
+    return r.json();
+  }
   async function del(path) { const r = await fetch(path, { method: 'DELETE' }); if (!r.ok) throw new Error(await errText(r)); return r.json(); }
   const go = (path, q) => { const s = qs(q); location.hash = `#/${path}${s ? '?' + s : ''}`; };
 
@@ -1407,7 +1412,7 @@
     };
     const set = (k) => (v) => setSt((o) => ({ ...o, [k]: v }));
     const sw = (k) => html`<${Switch} checked=${!!st[k]} onChange=${set(k)} />`;
-    const AI_FIELDS = ['ai_enabled', 'ai_base_url', 'ai_model', 'ai_web_search', 'ai_max_keyword', 'ai_min_confidence', 'ai_auto_approve', 'ai_timeout_s', 'ai_thinking', 'ai_mode'];
+    const AI_FIELDS = ['ai_enabled', 'ai_base_url', 'ai_model', 'ai_web_search', 'ai_max_keyword', 'ai_min_confidence', 'ai_auto_approve', 'ai_timeout_s', 'ai_retries', 'ai_thinking', 'ai_mode'];
     const save = async () => {
       setBusy(true);
       try {
@@ -1461,7 +1466,10 @@
             <${Field} label="自动完成">${sw('ai_auto_approve')}<span className="lbl">${(st.ai_mode || 'all') === 'all' ? 'AI 判完自动审核完成（是这个景区就自动保留，不是也完成）；只保留置信度 ≥' : '置信度 ≥'}</span>
               <${InputNumber} hideButtons value=${st.ai_min_confidence} onChange=${set('ai_min_confidence')} min=${0.5} max=${1} step=${0.05} precision=${2} style=${{ width: 90 }} />
               <span className="lbl">${(st.ai_mode || 'all') === 'all' ? '的 POI；之后在「AI 通过（待复核）」里人工复核' : '时自动保留并审核通过；低于这个只打标签、留给人'}</span><//>
-            <${Field} label="超时"><${InputNumber} hideButtons value=${st.ai_timeout_s} onChange=${set('ai_timeout_s')} min=${10} max=${300} style=${{ width: 100 }} suffix="秒" /><//>
+            <${Field} label="超时"><${InputNumber} hideButtons value=${st.ai_timeout_s} onChange=${set('ai_timeout_s')} min=${10} max=${600} style=${{ width: 100 }} suffix="秒" />
+              <span className="lbl">单次请求最多等多久没返回算超时</span><//>
+            <${Field} label="失败重试"><${InputNumber} hideButtons value=${st.ai_retries} onChange=${set('ai_retries')} min=${0} max=${10} style=${{ width: 100 }} suffix="次" />
+              <span className="lbl">连接被断开（10054）/ 超时 / 限流 / 服务端 5xx 自动重试，间隔 2、4、8、16、30 秒；全部失败才记为这条失败</span><//>
             <${Field} label="">
               <${Button} onClick=${runTest} loading=${test && test.loading} icon=${html`<${Ic.IconPulse} />`}>测试连接<//>
               <span className="lbl">用当前填的（还没保存的也算）试一次</span>
@@ -1724,7 +1732,7 @@
   const LT_GEN_DEF = { on: false, count: 100, mode: 'rewrite', topics: [], kb: [] };
   const LT_COM_DEF = { scenic_city: '', scenic: '', grade: [], only_approved: false, workers: 3, ai_model: '', data_dir: '' };
   const LT_FILL_DEF = { method: '', limit: 0, workers: 4, recheck: false, ai_model: '' };
-  const SEN_DEF = { scope: 'todo', scenic: '', channel: '', date_from: '', date_to: '', limit: 50, workers: 3, retry: 1, ai_model: '' };
+  const SEN_DEF = { scope: 'todo', scenic: '', channel: '', date_from: '', date_to: '', limit: 50, workers: 3, retry: 1, ai_model: '', relabel: false };
   // 评论表 channel 列的取值 → 中文名（和 sen_codes.CHANNELS 一致；页面元数据里有就用后端的）
   const SEN_CHANNELS = { weibo: '微博', douyin: '抖音', kuaishou: '快手', xiaohongshu: '小红书', ctrip: '携程', tongcheng: '同程' };
   const senCh = (v) => String(v || '').split(',').filter(Boolean).map((c) => SEN_CHANNELS[c] || c).join('、');
@@ -1732,10 +1740,10 @@
   const senDay = (d) => { const v = ymd(d); return v ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : ''; };
   const LT_PARAM = { count: '生成条数', mode: '方式', method: '方式', scenic_city: '城市', city: '城市', scenic: '景区', grade: '等级', only_approved: '只要已审核',
     topics: '主题', kb: '知识来源', limit: '本次最多', recheck: '按当前口径复查', file: '图片来源', per_poi: '每个 POI 最多', variants: '每张几版', retry: '质检没过重写',
-    workers: '并发', ai_model: '模型', ai_web_search: '联网搜索', data_dir: '数据目录', scope: '范围', channel: '渠道', date_from: '发布起', date_to: '发布止' };
+    workers: '并发', ai_model: '模型', ai_web_search: '联网搜索', data_dir: '数据目录', scope: '范围', channel: '渠道', date_from: '发布起', date_to: '发布止', relabel: '已标过的也重标' };
   const ltSplit = (v) => (Array.isArray(v) ? v : String(v || '').split(',').filter(Boolean));
   const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）', discarded: '按旧口径剔除的重标（工作台标成剔除类别的，flag 4、6）' };
-  const ltVal = (k, v) => (v === true ? '是' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : k === 'channel' ? senCh(v) : Array.isArray(v) ? v.join('、') : String(v));
+  const ltVal = (k, v) => (v === true ? '是' : v === false ? '否' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : k === 'channel' ? senCh(v) : Array.isArray(v) ? v.join('、') : String(v));
 
   /** 任务的条数：标注表里数出来的（t.table：删了就少）优先，没有的（失败、调用次数等）用运行时的累计（t.stats） */
   const ltNum = (t) => { const s = t.stats || {}, c = t.table; return (k) => (c ? c[k] : s[k]) || 0; };
@@ -1769,7 +1777,9 @@
       <span className="num sm nw">${fmt(t.done)} / ${fmt(t.total)}${left ? html` <span style=${{ color: '#9a5b00' }}>待 ${fmt(left)}</span>` : ''}</span></div>`;
   }
 
-  /** 任务上的操作：开始 / 继续 / 停止 / 移出队列 / 删除记录 */
+  let ltEdit = null;  // 打开「编辑任务」弹窗（LabelPage 挂上来；任务列表和详情页的「编辑」按钮用）
+
+  /** 任务上的操作：开始 / 继续 / 停止 / 移出队列 / 编辑 / 删除记录 */
   function LtOps({ t, onChanged, size = 'small' }) {
     const act = async (fn, ok) => { try { const r = await fn(); if (r && r.message) say.info(r.message); else if (ok) say.ok(ok); onChanged && onChanged(r); } catch (e) { say.err(e, '操作没成功'); } };
     const live = ['running', 'queued'].includes(t.status);
@@ -1780,6 +1790,8 @@
           onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/start`), '已排队')}>${t.status === 'created' ? '开始' : '继续'}<//><//>`
         : t.table && t.table.pending > 0 && html`<${Tooltip} content=${`跑完后审核删了一些：标注表里本任务还差 ${fmt(t.table.pending)} 条。点这里排队接着标，补满到 ${fmt(t.table.target)} 条（不是从头再标一批）`}>
           <${Button} size=${size} icon=${html`<${Ic.IconPlay} />`} onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/start`), '已排队，接着补满')}>补满<//><//>`}
+      ${t.status !== 'running' && html`<${Tooltip} content="修改任务名称、参数（数据集和任务类型不能改）；改完点「继续」按新参数接着跑，本任务已标过的不重标">
+        <${Button} size=${size} theme="borderless" type="tertiary" icon=${html`<${Ic.IconEdit} />`} onClick=${() => ltEdit && ltEdit(t)}>${size === 'small' ? '' : '编辑'}<//><//>`}
       ${t.status !== 'running' && html`<${Button} size=${size} theme="borderless" type="tertiary" icon=${html`<${Ic.IconDelete} />`}
         onClick=${() => confirmBox({ title: `删除任务记录 #${t.id}`, danger: true, okText: '删除',
           points: [['del', '删掉这条运行记录：参数、进度、日志'], ['keep', '标注结果不动，在「标注结果」里照常能看、能导出']],
@@ -1801,7 +1813,7 @@
         ${r.error ? html`<div className="d ell" style=${{ color: '#c62828' }} title=${r.error}>${r.error}</div>` : ''}</div>` },
       { title: '时间', dataIndex: 'created_at', width: 140, render: (v, r) => html`<div className="cell-2"><div className="num sm nw">${(r.started_at || v || '').slice(5, 16)}</div>
         <div className="d num nw">${r.finished_at ? '→ ' + r.finished_at.slice(5, 16) : ''}</div></div>` },
-      { title: '', dataIndex: 'op', width: 140, render: (v, r) => html`<${LtOps} t=${r} onChanged=${refresh} />` },
+      { title: '', dataIndex: 'op', width: 170, render: (v, r) => html`<${LtOps} t=${r} onChanged=${refresh} />` },
     ];
     const box = useRef(null); const h = useHeight(box);
     return html`<${Card} title=${ds ? '标注任务' : 'AI 标注任务（全部数据集）'} className="fill" bodyClass="flush"
@@ -1922,10 +1934,11 @@
   }
 
   /** 新建标注任务：CS / GE / NAR 可以一次勾几个，各填生成条数（几通 / 几版自动配置），建好排队依次跑；IMG 直接标注；SEN 读评论表标注并写回 */
-  function LtCreate({ ds, meta, cities, onClose, onDone }) {
+  function LtCreate({ ds, meta, cities, onClose, onDone, edit }) {
     const gen = LT_GEN.includes(ds);
-    const saved = (meta && meta.params) || {};
-    const [tab, setTab] = useState('generate');
+    // 编辑：表单按这个任务现在的参数填；新建：按上次用的参数填
+    const saved = edit ? { [`${edit.dataset}:${edit.action}`]: edit.params || {} } : (meta && meta.params) || {};
+    const [tab, setTab] = useState(edit && edit.action === 'fill' ? 'fill' : 'generate');
     const [rows, setRows] = useState(() => Object.fromEntries(LT_GEN.map((k) => {
       const x = saved[`${k}:generate`] || {};
       return [k, { ...LT_GEN_DEF, ...(x.count ? { count: x.count } : {}), mode: x.mode || 'rewrite', topics: ltSplit(x.topics), kb: ltSplit(x.kb), on: k === ds }];
@@ -1938,7 +1951,7 @@
     const [im, setIm] = useState(() => ({ ...LB_DEF, ...(saved['img:label'] || {}) }));
     const [sn, setSn] = useState(() => ({ ...SEN_DEF, ...(saved['sen:label'] || {}) }));
     const setS = (f) => (v) => setSn((o) => ({ ...o, [f]: v }));
-    const [name, setName] = useState('');
+    const [name, setName] = useState(edit ? edit.name || '' : '');
     const [pv, setPv] = useState({});
     const [busy, setBusy] = useState(false);
     const setRow = (k, f) => (v) => setRows((o) => ({ ...o, [k]: { ...o[k], [f]: v } }));
@@ -1958,6 +1971,18 @@
       }
       setPv(out); setBusy(false);
     };
+    const save = async (start) => {
+      const x = tasks()[0];
+      if (!x) return;
+      setBusy(true);
+      try {
+        await patch(`/api/lt/tasks/${edit.id}`, { name, params: x.params });
+        if (start) await post(`/api/lt/tasks/${edit.id}/start`);
+        say.ok(`任务 #${edit.id} 已修改`, start ? '已按新参数排队接着跑（本任务标过的不重标）' : edit.status === 'queued' ? '还在排队，轮到时按新参数跑' : '点「继续」按新参数接着跑');
+        onDone(edit.id);
+      } catch (e) { say.err(e, '修改没成功'); }
+      setBusy(false);
+    };
     const submit = async (start) => {
       const list = tasks();
       if (!list.length) { say.warn('还没选数据集', '至少勾一个要建任务的数据集'); return; }
@@ -1972,7 +1997,7 @@
     const units = (k, x) => (x.error ? html`<span className="lb-bad sm">${x.error}</span>`
       : html`<span className="muted sm">每版可生成 <b>${fmt(x.usable ?? x.pairs ?? x.units)}</b> 条${(meta && meta.gen_caps) ? `，最多 ${fmt((x.usable ?? x.pairs ?? x.units) * meta.gen_caps[k === 'cs' ? rows.cs.mode : k === 'ge' ? 'guide_eval' : 'guide_narr'])} 条` : ''}${(x.scenics != null) ? ` · ${fmt(x.scenics)} 个景区` : ''}</span>`);
     const genRow = (k) => html`<div key=${k} className="lt-gen-row">
-      <${Checkbox} checked=${rows[k].on} onChange=${(e) => setRow(k, 'on')(e.target.checked)}><b>${LT_NAME[k]}</b><//>
+      <${Checkbox} checked=${rows[k].on} disabled=${!!edit} onChange=${(e) => setRow(k, 'on')(e.target.checked)}><b>${LT_NAME[k]}</b><//>
       <${InputNumber} hideButtons value=${rows[k].count} onChange=${setRow(k, 'count')} min=${1} style=${{ width: 120 }} suffix="条" disabled=${!rows[k].on} />
       ${k === 'cs' ? html`<${Select} value=${rows.cs.mode} onChange=${setRow('cs', 'mode')} style=${{ width: 150 }} disabled=${!rows.cs.on}
           optionList=${Object.entries(LT_CS_MODE).map(([value, label]) => ({ value, label }))} />
@@ -1981,15 +2006,19 @@
       ${pv[k] && units(k, pv[k])}
     </div>`;
     const ipv = pv.img, spv = pv.sen;
-    return html`<${Modal} title=${`新建标注任务 · ${gen ? (tab === 'fill' ? LT_NAME[ds] : '生成训练数据 + 思维链') : LT_NAME[ds]}`} visible=${true} onCancel=${onClose} width=${820}
+    const kind = gen ? (tab === 'fill' ? LT_NAME[ds] : edit ? `${LT_NAME[ds]} · 生成 + 思维链` : '生成训练数据 + 思维链') : LT_NAME[ds];
+    return html`<${Modal} title=${edit ? `编辑任务 #${edit.id} · ${kind}` : `新建标注任务 · ${kind}`} visible=${true} onCancel=${onClose} width=${820}
       footer=${html`<div style=${{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <${Button} onClick=${preview} loading=${busy} icon=${html`<${Ic.IconSearch} />`} disabled=${tab === 'fill' && gen}>预估（不调模型）<//>
         <span style=${{ flex: 1 }}></span>
-        <${Button} onClick=${() => submit(false)} disabled=${busy}>只创建<//>
-        <${Button} theme="solid" onClick=${() => submit(true)} loading=${busy} icon=${html`<${Ic.IconPlay} />`}>创建并开始<//></div>`}>
+        ${edit ? html`<${Button} onClick=${() => save(false)} disabled=${busy}>保存<//>
+          ${edit.status !== 'queued' && html`<${Button} theme="solid" onClick=${() => save(true)} loading=${busy} icon=${html`<${Ic.IconPlay} />`}>保存并${edit.status === 'created' ? '开始' : '继续'}<//>`}`
+        : html`<${Button} onClick=${() => submit(false)} disabled=${busy}>只创建<//>
+        <${Button} theme="solid" onClick=${() => submit(true)} loading=${busy} icon=${html`<${Ic.IconPlay} />`}>创建并开始<//>`}</div>`}>
       <div className="form">
         ${meta && !meta.has_key && html`<${Notice} type="warning" title="还没有 AI 的 API Key" style=${{ gridColumn: '1 / -1' }}>任务可以先建，但跑不起来：先到 <a onClick=${() => go('settings')}>设置 → AI 判断</a> 填写<//>`}
-        ${gen && html`<${Field} label="任务类型"><${RadioGroup} type="button" value=${tab} onChange=${(e) => setTab(e.target.value)}>
+        ${edit && html`<${Notice} type="info" title="改完按新参数接着跑" style=${{ gridColumn: '1 / -1' }}>数据集和任务类型不能改；本任务已经标过的不会重标，「本次最多」按标注表里本任务已有的条数接着补<//>`}
+        ${gen && html`<${Field} label="任务类型"><${RadioGroup} type="button" value=${tab} disabled=${!!edit} onChange=${(e) => setTab(e.target.value)}>
           <${Radio} value="generate">生成 + 思维链<//><${Radio} value="fill">给已有数据补写 / 复查思维链<//><//><//>`}
         ${ds === 'sen' ? html`
           <${Field} label="评论表"><span className="num sm">${(meta && meta.sen_table) || ''}</span>
@@ -2014,12 +2043,20 @@
             <span className="muted sm">0 = 全部</span>
           <//>
           <${Field} label="调用模型"><${Input} value=${sn.ai_model} onChange=${setS('ai_model')} placeholder=${meta ? `评论带图时要看图；空 = ${meta.vision_model || ''}` : ''} style=${{ flex: 1 }} showClear /><//>
+          <${Field} label="已标过的">
+            ${sn.scope === 'discarded' ? html`<span className="muted sm">这个范围就是重标工作台按旧口径标过的，不看这个选项</span>`
+              : html`<${Checkbox} checked=${!!sn.relabel} onChange=${(e) => setS('relabel')(e.target.checked)}>也重标<//>
+              <span className="muted sm">${sn.relabel ? '工作台之前（任何任务）标过的也重新调模型，覆盖之前的结果' : '默认不勾：工作台之前（任何任务）标过的跳过、沿用已有结果，不重复调模型'}</span>
+              <${Help} text=${['「标过」= 工作台的思维链表里有这条评论（不管哪个任务标的、什么版本的提示词）', '客户自己的 AI 标的（flag 4 / 6、没有工作台思维链）不算标过，照常按范围重标',
+                '跳过的不占「本次最多」的名额；评论表里结果丢了（flag 回到 0）的，按已有结果直接写回，不调模型', '口径改了要重标：勾上「也重标」，或用「按旧口径剔除的重标」范围']} />`}
+          <//>
           <div className="form-note"><${Points} items=${[
             ['img', '每条评论看图（前 4 张）+ 文字，标实体、评价点（维度 + 极性 + 关键词 + 归因）和整体情感'],
             ['ok', '写多模态思维链，程序校验；没过带着问题重写'],
             ['db', html`通过写回 flag <b>4</b>，需复核写回 flag <b>6</b>；调用失败的不写回，下次再跑`]]} /></div>
           ${spv && (spv.error ? html`<${Notice} title="预估失败" err=${spv.error} style=${{ gridColumn: '1 / -1' }} />`
-            : html`<div className="cs-pv" style=${{ gridColumn: '1 / -1' }}><div className="hd2">预估：符合条件 <b>${fmt(spv.available)}</b> 条，本次标 <b>${fmt(spv.planned)}</b> 条</div></div>`)}`
+            : html`<div className="cs-pv" style=${{ gridColumn: '1 / -1' }}><div className="hd2">预估：符合条件 <b>${fmt(spv.available)}</b> 条${spv.labeled_before
+              ? html`，其中工作台之前已标过 <b>${fmt(spv.labeled_before)}</b> 条（${spv.skip_history ? '跳过、沿用' : '也重标'}）` : ''}，本次标 <b>${fmt(spv.planned)}</b> 条</div></div>`)}`
         : gen && tab === 'generate' ? html`
           <${Field} label="数据集 / 条数"><div style=${{ flex: 1 }}>${LT_GEN.map(genRow)}
             <${Points} style=${{ marginTop: 10, gap: 6 }} items=${[
@@ -2554,6 +2591,8 @@
     const tid = Number(query.task || 0);
     const [meta, refreshMeta] = usePoll(() => api('/api/lt/meta'), 0);
     const [creating, setCreating] = useState(false);
+    const [editing, setEditing] = useState(null);
+    ltEdit = (t) => { refreshMeta(); setEditing(t); };
     const [clr, setClr] = useState(null);
     const [tick, setTick] = useState(0);
     const info = meta && meta.datasets[ds];
@@ -2586,6 +2625,8 @@
             : html`<${LtTaskList} ds=${ds} tick=${tick} onOpen=${(id) => go('label', { ds, task: id })} />`}
       ${creating && meta && html`<${LtCreate} ds=${ds} meta=${meta} cities=${cities} onClose=${() => setCreating(false)}
         onDone=${(id) => { setCreating(false); setTick((x) => x + 1); refreshMeta(); go('label', id ? { ds, task: id } : { ds }); }} />`}
+      ${editing && meta && html`<${LtCreate} key=${editing.id} ds=${editing.dataset} edit=${editing} meta=${meta} cities=${cities} onClose=${() => setEditing(null)}
+        onDone=${() => { setEditing(null); setTick((x) => x + 1); }} />`}
       ${clr && html`<${LtClear} ds=${ds} scope=${clr} onClose=${() => setClr(null)} onDone=${() => { setClr(null); setTick((x) => x + 1); }} />`}
     </div>`;
   }

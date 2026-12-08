@@ -278,9 +278,12 @@ def register(app, svc, store=None):
             if ds == "sen":
                 from workbench.services.labeling import sen_label
                 a = sen_label.args(p)
-                n = await asyncio.to_thread(sen_label.count, a)
-                res = dict(available=n, planned=min(n, a.limit) if a.limit else n, table=settings.tables.sen_comment)
-                logs.append(f"评论表 {settings.tables.sen_comment}：「{sen_label.SCOPES[a.scope]}」符合条件 {n} 条，本次标 {res['planned']} 条")
+                n, h, planned = await asyncio.to_thread(sen_label.plan, a)
+                res = dict(available=n, labeled_before=h if a.scope != "discarded" else 0, planned=planned, relabel=a.relabel,
+                           skip_history=sen_label.skip_history(a), table=settings.tables.sen_comment)
+                logs.append(f"评论表 {settings.tables.sen_comment}：「{sen_label.SCOPES[a.scope]}」符合条件 {n:,} 条"
+                            + ((f"，其中工作台之前已标过 {h:,} 条（" + ("默认跳过、沿用" if sen_label.skip_history(a) else "勾了重标，也会重新标") + "）")
+                               if h and a.scope != "discarded" else "") + f"，本次标 {planned:,} 条")
             elif action == "label":
                 from workbench.services.labeling import img_label
                 res = await asyncio.to_thread(img_label.preview, lt.img_args(p), logs.append)
@@ -365,6 +368,36 @@ def register(app, svc, store=None):
             return dict(kind=it["kind"], error=it.get("error"), std=std, problems=res.get("problems"), elapsed=res.get("elapsed"),
                         attempts=res.get("attempts"), **sen_writeback(std))
         return it
+
+    @app.patch("/api/lt/tasks/{tid}")
+    async def lt_edit(tid: int, payload: dict = Body(...)):
+        """修改任务的名称 / 参数（数据集、任务类型不能改）。在跑的先停止再改；排队的、停了的、跑完的都能改，改完点「继续」按新参数接着跑
+        （本任务已经标过的照样跳过，不重复调模型）。"""
+        row = must(tid)
+        j = live.get(tid)
+        if (j and j.status in LIVE) or row["status"] == "running":
+            raise HTTPException(409, "任务在跑，先停止再改")
+        upd = {}
+        if "params" in payload:
+            try:
+                _, p = lt.normalize(row["dataset"], row["action"], payload.get("params") or {}, svc.prefs.get("cs_data_dir") or "")
+            except Exception as e:  # noqa: BLE001
+                raise err(e) from e
+            if row["action"] == "generate" and row["dataset"] == "cs" and p.get("mode") != (row.get("params") or {}).get("mode"):
+                raise HTTPException(400, "客服会话的生成方式（改写 / 扩展）不能改：断点水印、已生成的样本是按方式分开记的，换方式请新建任务")
+            upd["params"] = p
+        if "name" in payload:
+            upd["name"] = str(payload.get("name") or "").strip()[:200] or lt.default_name(row["dataset"], row["action"], upd.get("params") or row.get("params") or {})
+        if upd:
+            old = row.get("params") or {}
+            diff = [f"{k}: {old.get(k)!r} → {v!r}" for k, v in (upd.get("params") or {}).items() if old.get(k) != v]
+            if diff:  # 记一笔改了什么（日志里能看到）
+                line = f"{time.strftime('%H:%M:%S')} 修改了任务参数：{'；'.join(diff)}"
+                if j:  # 服务里还有这个任务上次跑的日志（详情页显示的是它）：也记一笔
+                    j.log.append(line)
+                upd["log"] = (list(j.log) if j else list(row.get("log") or []) + [line])[-300:]
+            await asyncio.to_thread(store.update, tid, **upd)
+        return counts([merge(store.get(tid))])[0]
 
     @app.post("/api/lt/tasks/{tid}/start")
     async def lt_start(tid: int):

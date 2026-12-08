@@ -26,7 +26,9 @@ DATASET = standard.DATASET["SEN"]
 PROMPT_VERSION = "sen_label_v6"  # v6：景区地名实体要原文点了名（名字或简称），没点名的不出、评价点 entity 写 null； v5：只有广告/推销/纯链接/引流剔除，纯情绪无实体等其余类别都不移除、照常判情感； v4：与景区无关不移除、整体情感默认中性； v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
 # v2：剔除口径写细：纯表情 / 符号归「纯情绪无实体」，只有链接 / 联系方式归「广告/竞品引流」（剔除取值以字段手册为准，不新增）
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
-DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
+DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="", relabel=False)
+# relabel：工作台之前（任何任务）标过的也重标。默认 False：有思维链的跳过、沿用已有结果，不重复调模型；
+# 「按旧口径剔除的重标」本身就是要重标工作台标过的，不看这个开关
 SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）",
           "discarded": "按旧口径剔除的重标（工作台标成剔除类别的，flag 4、6）"}
 # 口径改过（2026-12-08 只有广告引流才剔除）：工作台用旧版提示词标成剔除类别（纯情绪无实体等）的，按新口径重标；用当前版本标过的不再选
@@ -83,6 +85,7 @@ def args(p):
     a.update({k: v for k, v in (p or {}).items() if k in DEFAULTS and v is not None})
     a["scope"] = a["scope"] if a["scope"] in SCOPES else "todo"
     a["limit"], a["workers"], a["retry"] = max(0, int(a["limit"] or 0)), max(1, min(int(a["workers"] or 1), 32)), max(0, min(int(a["retry"] or 0), 3))
+    a["relabel"] = a["relabel"] in (True, 1, "1", "true", "True", "on")
     a["channel"] = ",".join(sen_codes.channel_list(a["channel"]))  # 渠道可多选：存成逗号分隔的代码（老任务的单个渠道照样认）
     for k in ("scenic", "date_from", "date_to", "ai_model"):
         a[k] = str(a[k] or "").strip()
@@ -143,6 +146,47 @@ def count(a, cur=None):
             return count(a, c)
     cur.execute(f"SELECT COUNT(*) AS n FROM {table()} WHERE {w}", ps)
     return int(cur.fetchone()["n"])
+
+
+def skip_history(a):
+    """这个任务要不要跳过工作台之前（任何任务）标过的行。"""
+    return not getattr(a, "relabel", False) and a.scope != "discarded"
+
+
+def count_labeled(a, cur=None):
+    """符合条件的行里，工作台之前已经标过（有思维链）的条数；查不了（思维链表还没建等）返回 0。"""
+    from workbench.core import db
+    from workbench.repositories import cot_store
+    if cur is None:
+        with db.cursor() as c:
+            return count_labeled(a, c)
+    w, ps = where(a)
+    try:
+        cur.execute(f"SELECT COUNT(*) AS n FROM {table()} t WHERE {w} AND EXISTS "
+                    f"(SELECT 1 FROM {cot_store.TABLE} c WHERE c.dataset = %s AND c.record_id = t.comment_uk)", ps + [DATASET])
+        return int(cur.fetchone()["n"])
+    except Exception as e:  # noqa: BLE001
+        if "doesn't exist" in str(e) or "1146" in str(e):
+            return 0
+        raise
+
+
+def history_ids(cur, uks):
+    """这几条里工作台之前（任何任务）标过的（有思维链）。"""
+    from workbench.repositories import cot_store
+    return cot_store.ids_in_runs(DATASET, uks, None, cur)
+
+
+def plan(a, cur=None):
+    """预估：(符合条件, 其中之前已标过, 这次要标)。"""
+    from workbench.core import db
+    if cur is None:
+        with db.cursor() as c:
+            return plan(a, c)
+    n = count(a, cur)
+    h = count_labeled(a, cur) if a.scope != "discarded" else n
+    fresh = n - h if skip_history(a) else n
+    return n, h, min(fresh, a.limit) if a.limit else fresh
 
 
 def fetch(cur, a, after_id=0, n=200):
@@ -610,12 +654,15 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
     done_ids(uks)：这几条里本任务（所有批次）已经标过的。续跑 / 服务重启后从表头重新取行，重标范围（flag 4 / 6）里本任务刚写回的
     还是 4 / 6，不跳过就会把标过的再调一遍模型（条数不涨）。"""
     from workbench.core import db
+    from workbench.repositories import cot_store
     label = label or label_one
+    hist_on = skip_history(a)
     with db.cursor() as cur:
-        avail = count(a, cur)
+        avail, before, _ = plan(a, cur)
+    fresh = avail - before if hist_on else avail
 
     def cap():  # 本次一共要处理几条（老规矩）
-        return min(avail, a.limit) if a.limit else avail
+        return min(fresh, a.limit) if a.limit else fresh
 
     def need():  # 还要再取几条
         if a.limit and labeled:
@@ -624,14 +671,18 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
             return max(0, a.limit - int(labeled() or 0))
         return cap() - done
     total = cap()
-    st = dict(total=total, ok=0, review=0, failed=0, written=0)
+    st = dict(total=total, ok=0, review=0, failed=0, written=0, reused=0, reused_written=0)
     log(f"SEN 评价情感：评论表 {settings.tables.sen_comment}，范围「{SCOPES[a.scope]}」"
         + (f"，景区 {a.scenic}" if a.scenic else "") + (f"，渠道 {sen_codes.channel_text(a.channel)}" if a.channel else "")
-        + (f"，发布 {a.date_from or '…'} ~ {a.date_to or '…'}" if a.date_from or a.date_to else "") + f"：共 {total} 条，并发 {a.workers}")
+        + (f"，发布 {a.date_from or '…'} ~ {a.date_to or '…'}" if a.date_from or a.date_to else "") + f"：符合条件 {avail:,} 条，并发 {a.workers}")
+    if a.scope != "discarded" and before:
+        log(f"其中工作台之前已经标过 {before:,} 条：" + ("默认跳过、沿用已有结果（不重复调模型）；要重新标，新建 / 编辑任务时勾选「已标过的也重标」"
+                                                    if hist_on else "勾选了「已标过的也重标」，会重新调用模型覆盖之前的结果"))
     if not total:
+        log("没有要标的（都标过了，或没有符合条件的）")
         return st
     progress(0, total)
-    done, after, seen, skipped = 0, 0, set(), 0
+    done, after, seen, skipped, hist = 0, 0, set(), 0, 0
     t0, last = None, [time.time(), 0, 0.0]  # t0：开始调模型的时间（续跑先扫过已标的那段不算）；上次报进度的时间、条数；上次报「跳过」的时间
     target = a.limit if (a.limit and labeled) else total
 
@@ -647,10 +698,10 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         left = max(0, target - overall())
         eta = f"，预计还要 {_dur(per * left)}" if done >= max(10, 2 * a.workers) and left else ""  # 头几条样本太少，不估
         log(f"进度 {overall():,} / {target:,}（本轮处理 {done}：通过 {st['ok']}、需复核 {st['review']}、失败 {st['failed']}"
-            f"{f'，跳过已标 {skipped:,}' if skipped else ''}）· 平均 {per:.1f} 秒 / 条{eta} · 评论表扫到 id {after}")
+            f"{f'，跳过已标 {skipped:,}' if skipped else ''}{f'，沿用之前已标 {hist:,}' if hist else ''}）· 平均 {per:.1f} 秒 / 条{eta} · 评论表扫到 id {after}")
     while not should_stop() and (want := need()) > 0:
         with db.cursor() as cur:
-            got = fetch(cur, a, after, min(200, want) if not done_ids else 200)
+            got = fetch(cur, a, after, min(200, want) if not (done_ids or hist_on) else 200)
             if not got:
                 break
             lo, after = min(int(r["id"]) for r in got), max(int(r["id"]) for r in got)
@@ -659,15 +710,28 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
             if mine:
                 skipped += len(mine)
                 seen.update(mine)
-                rows = [r for r in rows if r["comment_uk"] not in mine][:want]
+                rows = [r for r in rows if r["comment_uk"] not in mine]
+            old = history_ids(cur, [r["comment_uk"] for r in rows]) if hist_on and rows else set()
+            if old:  # 之前别的任务（或本任务老批次）标过的：沿用；评论表里结果丢了（flag 回到 0）的按思维链写回
+                hist += len(old)
+                seen.update(old)
+                lost = [r["comment_uk"] for r in rows if r["comment_uk"] in old and _int0(r.get("label_review_flag")) == sen_codes.FLAG_NONE]
+                for std in cot_store.load(DATASET, lost, cur).values():
+                    st["reused_written"] += writeback(cur, std)
+                st["reused"] += len(old)
+                rows = [r for r in rows if r["comment_uk"] not in old]
+            if len(rows) > want:  # 一页取了 200 条、只标得了 want 条：下次从最后标的那条往后取，没轮到的不丢
+                rows = rows[:want]
+                after = max(int(r["id"]) for r in rows)
             if not rows:
-                if time.time() - last[2] > 5:  # 续跑时一批批跳过本任务已标的：不调模型，扫得快，隔几秒报一次扫到哪了
+                if time.time() - last[2] > 5:  # 一批批跳过已标的：不调模型，扫得快，隔几秒报一次扫到哪了
                     last[2] = time.time()
-                    log(f"续跑：跳过本任务已经标过的 {skipped:,} 条，评论表扫到 id {after}，往后找没标过的…")
+                    log(f"{'续跑：' if skipped else ''}跳过已经标过的 {skipped + hist:,} 条" + (f"（本任务 {skipped:,}、之前标的 {hist:,}）" if skipped and hist else "")
+                        + f"，评论表扫到 id {after}，往后找没标过的…")
                 continue
             t0 = t0 or time.time()
             redo = sum(1 for r in rows if _int0(r.get("label_review_flag")) != sen_codes.FLAG_NONE)
-            log(f"取第 {lo}~{after} 号评论：{len(got)} 条" + (f"，跳过本任务已标 {len(mine)} 条" if mine else "")
+            log(f"取第 {lo}~{after} 号评论：{sum(1 for r in got if int(r['id']) <= after)} 条" + (f"，跳过本任务已标 {len(mine)} 条" if mine else "") + (f"，沿用之前已标 {len(old)} 条" if old else "")
                 + f"，本批标 {len(rows)} 条（" + "、".join(x for x in (f"重标已有标注 {redo}" if redo else "", f"新标 {len(rows) - redo}" if len(rows) - redo else "") if x)
                 + f"）· 任务进度 {overall():,} / {target:,}")
             th = threads(cur, rows) if rows else {}
@@ -706,6 +770,8 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         report(force=True)
     if skipped:
         log(f"跳过本任务已经标过的 {skipped} 条（续跑不重复调用模型）")
+    if hist:
+        log(f"沿用工作台之前已标的 {hist} 条（没调模型）" + (f"，其中评论表里结果丢了的 {st['reused_written']} 条按已有结果写回" if st["reused_written"] else ""))
     log(f"SEN 完成：通过 {st['ok']}，需复核 {st['review']}，失败 {st['failed']}（未写回，下次再跑），写回评论表 {st['written']} 行")
     return st
 

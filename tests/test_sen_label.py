@@ -6,6 +6,14 @@ import pytest
 
 from workbench.services.labeling import sen_codes, sen_label, standard
 
+
+@pytest.fixture(autouse=True)
+def _no_history(monkeypatch):
+    """默认没有工作台历史思维链（单测不连库）；测历史跳过的用例自己再改。"""
+    from workbench.services.labeling import sen_label as _sl
+    monkeypatch.setattr(_sl, "count_labeled", lambda a, cur=None: 0)
+    monkeypatch.setattr(_sl, "history_ids", lambda cur, uks: set())
+
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = json.loads((ROOT / "docs" / "样例" / "标准JSON_七个数据集.json").read_text(encoding="utf-8"))
 BY_ID = {x["sample_id"]: x for x in EXAMPLES}
@@ -553,5 +561,77 @@ def test_resume_skips_rows_this_task_already_labeled(monkeypatch):
     assert called == ["uk5", "uk6"] and len(labeled) == 6 and st["ok"] == 2
     assert any("跳过本任务已经标过的 4 条" in m for m in logs)
     assert any(m.startswith("取第 5~6 号评论") and "跳过本任务已标" not in m and "重标已有标注 2" in m for m in logs)  # 实时：标到哪、重标还是新标
-    assert any(m.startswith("续跑：跳过本任务已经标过的") for m in logs) or any("跳过本任务已标 2 条" in m for m in logs)
+    assert any(m.startswith("续跑：跳过已经标过的") for m in logs) or any("跳过本任务已标 2 条" in m for m in logs)
     assert any(m.startswith("进度 6 / 6（本轮处理 2：通过 2") and "评论表扫到 id 6" in m for m in logs)
+
+
+def _hist_env(monkeypatch, rows, hist):
+    import contextlib
+    from workbench.core import db
+    from workbench.repositories import cot_store
+
+    @contextlib.contextmanager
+    def cursor(*a, **k):
+        yield Cur()
+    monkeypatch.setattr(db, "cursor", cursor)
+    monkeypatch.setattr(sen_label, "count", lambda a, cur: len(rows))
+    monkeypatch.setattr(sen_label, "count_labeled", lambda a, cur=None: len(hist))
+    monkeypatch.setattr(sen_label, "history_ids", lambda cur, uks: {u for u in uks if u in hist})
+    monkeypatch.setattr(sen_label, "fetch", lambda cur, a, after, n: [r for r in rows if r["id"] > after][:n])
+    monkeypatch.setattr(sen_label, "threads", lambda cur, rs: {})
+    monkeypatch.setattr(sen_label, "original_labels", lambda cur, uks: {})
+    monkeypatch.setattr(cot_store, "load", lambda ds, uks, cur=None: {u: {"meta": {"source_record_id": u}} for u in uks if u in hist})
+    wrote = []
+    monkeypatch.setattr(sen_label, "writeback", lambda cur, std: wrote.append(std["meta"]["source_record_id"]) or 1)
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="", snap=None: 1)
+    return wrote
+
+
+def test_new_task_skips_rows_labeled_before_and_reuses_them(monkeypatch):
+    """新任务默认感知历史：工作台之前（任何任务）标过的跳过、不调模型、不占「本次最多」名额；评论表里结果丢了（flag 0）的按思维链写回。"""
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    rows = [dict(table_row(x), id=i, comment_uk=f"uk{i}", label_review_flag=4 if i != 2 else 0) for i in range(1, 7)]
+    wrote = _hist_env(monkeypatch, rows, {"uk1", "uk2", "uk3"})
+    called, logs = [], []
+    st = sen_label.run(sen_label.args({"scope": "redo", "limit": 2, "workers": 1}), {"ai_model": "m"}, log=logs.append,
+                       label=lambda r, *a: called.append(r["comment_uk"]) or dict(std={"x": 1}, status="ok", problems=[], elapsed=0, attempts=1))
+    assert called == ["uk4", "uk5"] and st["ok"] == 2 and st["reused"] == 3
+    assert wrote == ["uk2"] and st["reused_written"] == 1  # 只有结果丢了的那条写回
+    assert any("其中工作台之前已经标过 3 条：默认跳过、沿用已有结果" in m for m in logs)
+    assert any(m.startswith("取第 1~5 号评论") and "沿用之前已标 3 条" in m for m in logs)  # 只标到第 5 条，下次从 5 往后取
+    assert any("沿用工作台之前已标的 3 条" in m and "按已有结果写回" in m for m in logs)
+    assert sen_label.plan(sen_label.args({"scope": "redo", "limit": 0}), Cur()) == (6, 3, 3)
+
+
+def test_relabel_option_and_discarded_scope_ignore_history(monkeypatch):
+    """勾了「已标过的也重标」：之前标过的照样调模型；「按旧口径剔除的重标」本来就是重标工作台标过的，不看历史。"""
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    rows = [dict(table_row(x), id=i, comment_uk=f"uk{i}", label_review_flag=4) for i in range(1, 4)]
+    wrote = _hist_env(monkeypatch, rows, {"uk1", "uk2"})
+    for p in ({"scope": "redo", "relabel": True}, {"scope": "redo", "relabel": "true"}):
+        called, logs = [], []
+        sen_label.run(sen_label.args(dict(p, limit=0, workers=1)), {"ai_model": "m"}, log=logs.append,
+                      label=lambda r, *a: called.append(r["comment_uk"]) or dict(std={"x": 1}, status="ok", problems=[], elapsed=0, attempts=1))
+        assert called == ["uk1", "uk2", "uk3"] and not wrote
+        assert any("勾选了「已标过的也重标」" in m for m in logs)
+    a = sen_label.args({"scope": "discarded"})
+    assert not sen_label.skip_history(a) and sen_label.skip_history(sen_label.args({"scope": "todo"}))
+    assert sen_label.args({}).relabel is False
+
+
+def test_page_truncated_to_want_does_not_skip_rows(monkeypatch):
+    """一页取 200 条、只标得了几条：下一页从最后标的那条往后取，中间没轮到的不丢。"""
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    rows = [dict(table_row(x), id=i, comment_uk=f"uk{i}", label_review_flag=0) for i in range(1, 9)]
+    _hist_env(monkeypatch, rows, set())
+    done = set()
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="", snap=None: done.add(res["uk"]) or 1)
+    called = []
+
+    def label(r, *a):
+        called.append(r["comment_uk"])
+        if r["comment_uk"] == "uk2":
+            done.discard("uk1")  # 审核删了一条：要接着补
+        return dict(std={"x": 1}, uk=r["comment_uk"], status="ok", problems=[], elapsed=0, attempts=1)
+    sen_label.run(sen_label.args({"scope": "todo", "limit": 3, "workers": 1}), {"ai_model": "m"}, log=lambda m: None, labeled=lambda: len(done), label=label)
+    assert called == ["uk1", "uk2", "uk3", "uk4"] and len(done) == 3

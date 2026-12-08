@@ -9,6 +9,14 @@ from workbench.repositories import label_runs
 from workbench.services.labeling import cot_gen, label_tasks as lt
 
 
+@pytest.fixture(autouse=True)
+def _no_history(monkeypatch):
+    """默认没有工作台历史思维链（单测不连库）；测历史跳过的用例自己再改。"""
+    from workbench.services.labeling import sen_label as _sl
+    monkeypatch.setattr(_sl, "count_labeled", lambda a, cur=None: 0)
+    monkeypatch.setattr(_sl, "history_ids", lambda cur, uks: set())
+
+
 # ---------------------------------------------------------------- 自动配置几通 / 几版
 def test_auto_plan_rewrite_and_growth():
     p = lt.auto_plan("rewrite", units=500, done=0, need=120)
@@ -131,7 +139,7 @@ def test_generate_user_stop_skips_repair(fake_gen):
 # ---------------------------------------------------------------- 参数
 def test_normalize(monkeypatch):
     assert lt.normalize("sen", "label", dict(scope="redo", scenic=" 天山天池 ", limit="30", workers=99)) == ("label", dict(
-        scenic="天山天池", channel="", date_from="", date_to="", scope="redo", limit=30, workers=32, retry=1, ai_model=""))
+        scenic="天山天池", channel="", date_from="", date_to="", scope="redo", limit=30, workers=32, retry=1, ai_model="", relabel=False))
     with pytest.raises(ValueError, match="开始晚于结束"):
         lt.normalize("sen", "label", dict(date_from="2026-09-01", date_to="2026-08-01"))
     assert "AI 已标的全部重标（flag 4、6） · 30 条 · 天山天池" in lt.default_name("sen", "label", lt.normalize("sen", "label", dict(scope="redo", scenic="天山天池", limit=30))[1])
@@ -421,7 +429,7 @@ def test_sen_run_counts_from_table(monkeypatch):
         if r["id"] == 2:
             table.discard("c1")  # 标第 2 条时，审核删了第 1 条
         return dict(std=dict(id=r["comment_uk"]), status="ok", problems=[])
-    a = SimpleNamespace(limit=5, workers=1, retry=1, scope="todo", scenic="", channel="", date_from="", date_to="")
+    a = SimpleNamespace(limit=5, workers=1, retry=1, scope="todo", scenic="", channel="", date_from="", date_to="", relabel=True)
     st = sen_label.run(a, {}, log=lambda m: None, label=label, labeled=lambda: len(table))
     assert len(table) == 5 and st["ok"] == 6 and asked == [5, 1]  # 先取 5 条，删了 1 条再取 1 条补满
 
@@ -507,3 +515,27 @@ def test_adopt_runs_by_time(monkeypatch):
     assert sorted(added) == [(1, "adopt1"), (1, "old"), (2, "late")]
     assert sorted(r[0] for r in cur.many) == ["k_mid", "k_pre"] and all(r[2] == "adopt1" for r in cur.many)
     assert lt.adopt_runs("sen", tasks, lambda *a: None) == {}  # 这个数据集没有任务：不动
+
+
+def test_edit_task_params_and_name(client):
+    """任务能改：没在跑的改名称 / 参数（按 normalize 校验），日志记一笔改了什么；在跑的先停止；CS 改写 / 扩展不能互换。"""
+    st = client.store
+    tid = client.post("/api/lt/tasks", json=dict(ds="sen", params=dict(limit=10, scope="todo"), start=False)).json()["items"][0]["id"]
+    r = client.patch(f"/api/lt/tasks/{tid}", json=dict(name="改过的名字", params=dict(limit="20", scope="redo", channel="ctrip,douyin", relabel=True)))
+    assert r.status_code == 200
+    p = st.rows[tid]["params"]
+    assert st.rows[tid]["name"] == "改过的名字" and p["limit"] == 20 and p["scope"] == "redo" and p["channel"] == "ctrip,douyin" and p["relabel"] is True
+    assert any("修改了任务参数" in x and "limit: 10 → 20" in x for x in st.rows[tid]["log"])
+    assert st.rows[tid]["status"] == "created"  # 改参数不自动开始
+    r = client.patch(f"/api/lt/tasks/{tid}", json=dict(name="", params=dict(date_from="2026-09-01", date_to="2026-08-01")))
+    assert r.status_code == 400 and st.rows[tid]["name"] == "改过的名字"  # 校验不过不改
+    assert client.patch(f"/api/lt/tasks/{tid}", json=dict(name="")).json()["name"].startswith("SEN")  # 名字清空 = 自动起名
+    assert client.patch("/api/lt/tasks/999", json=dict(name="x")).status_code == 404
+    cs = client.post("/api/lt/tasks", json=dict(ds="cs", params=dict(count=60, mode="rewrite"))).json()["items"][0]["id"]
+    assert wait(client, lambda: st.rows[cs]["status"] == "running")
+    assert client.patch(f"/api/lt/tasks/{cs}", json=dict(name="x")).status_code == 409  # 在跑的不能改
+    client.post(f"/api/lt/tasks/{cs}/stop")
+    assert wait(client, lambda: st.rows[cs]["status"] == "cancelled")
+    assert client.patch(f"/api/lt/tasks/{cs}", json=dict(params=dict(count=80, mode="expand"))).status_code == 400
+    assert client.patch(f"/api/lt/tasks/{cs}", json=dict(params=dict(count=80, mode="rewrite"))).status_code == 200
+    assert st.rows[cs]["params"]["count"] == 80

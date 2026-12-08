@@ -116,15 +116,17 @@ def _rid(headers):
 
 
 # 网络抖动 / 被对方断开（如 Windows 的 WinError 10054）/ 超时 / 限流 429 / 服务端 5xx：自动重试。
-# 次数可在 config 的 llm.retries 配（没配默认 3），单次调用也可以用 cfg["ai_retries"] 覆盖；间隔 2、4、8… 秒，限流翻倍，最长 30 秒。
+# 次数：设置页「AI 判断 → 失败重试」（存数据库）> config 的 llm.retries > 默认 5；单次调用也可以用 cfg["ai_retries"] 覆盖。
+# 间隔 2、4、8、16、30… 秒（最长 30 秒），限流翻倍。连接被断开（10054）多是网络 / 代理抖动，多等几轮通常就好了，调大超时没用。
 _r = getattr(_L, "retries", None)
-RETRIES = 3 if _r in (None, "") else max(0, int(_r))
+RETRIES = 5 if _r in (None, "") else max(0, int(_r))
+DEFAULTS["ai_retries"] = RETRIES
 RETRY_HTTP = {429, 500, 502, 503, 504}
 NET_ERRORS = (ConnectionError, http.client.HTTPException, ssl.SSLError, socket.timeout, TimeoutError, urllib.error.URLError)
 
 
 def budget(cfg):
-    """外层要给一次调用留多少秒（含重试）：超时 + 10 秒，再加重试的等待（2 + 4 + 8 秒）。连接被断开这种很快就报错的，能在这个时间里重试完。"""
+    """外层要给一次调用留多少秒（含重试）：超时 + 10 秒，再加重试的等待（2 + 4 + 8 + 16 + 30 秒）。连接被断开这种很快就报错的，能在这个时间里重试完。"""
     n = RETRIES if cfg.get("ai_retries") is None else max(0, int(cfg["ai_retries"]))
     return float(cfg.get("ai_timeout_s") or 60) + 10 + sum(min(30.0, 2.0 * 2 ** k) for k in range(n))
 
