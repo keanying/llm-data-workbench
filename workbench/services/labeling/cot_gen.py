@@ -27,7 +27,7 @@ from workbench.config import ROOT
 from workbench.services.labeling import standard
 from workbench.services.synth import cs_intents
 
-PROMPT_VERSION = "cot_gen_v1"
+PROMPT_VERSION = "cot_gen_v2"  # v2：CS 推理里说「第 N 轮」一律用 turn 值（程序核对原话 / 角色）；确认式追问客服答「是的」算有答复；intent 按问法判
 KIND_TASK = {"cs": "CS", "eval": "GE", "narr": "NAR"}
 L1_KEYS = {  # 与 cs_synth.L1_KEYS 一致（这里不 import cs_synth，免得标注层依赖生成层的重模块）
     "CS": ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns", "session_duration_sec"],
@@ -99,6 +99,8 @@ TASK_GOAL = {
 # 模型要填的 output 字段（其余由程序按生成时的答案填）
 MODEL_FIELDS = {
     "CS": """"intents"：诉求列表（最多 3 个，按原文语序），每个 {"no":1,"category":"一级","subcategory":"二级","intent":"政策/状态/收费/导览/办理/未覆盖","item":"事项名称（通用名）","need":"问题需求","turn":诉求所在轮次（turns[].turn 的值，从 1 起）,"slots":{英文 key 槽位，取不到的不写},"answer":"回复，只用对话里客服给出的、有依据的内容；客服没给确切答复或缺关键槽位时写 null（不写「以公告为准」）"}
+intent 按游客的问法判，不跟着一级分类走：问某种票 / 某项规定能不能、要不要（能不能进、要不要补票、能不能带）→ 政策；问时间、人流、开没开等事实 → 状态
+游客用「…对吧 / 是吗 / 不用…吧」确认时，客服答「是的 / 对 / 可以」就算对这句确认给了答复，answer 里把确认的内容写出来；need 里写到的每一项，answer 要么答到，要么在第 4 步写明客服没给依据所以不答
 "no_business_intent"：没有业务诉求时 true（intents 为 []），否则 false
 "over_limit"：诉求超过 3 个时 true（只保留前 3 个），否则省略
 槽位 key 只能用：facility（设施 / 项目）、transport（园内交通）、ticket_type（票种数组）、need_type（诉求类型）、order_no（订单号原样）、visit_date（YYYY/M/D）、people_count（整数）、location（位置）、policy（政策）
@@ -277,6 +279,8 @@ def build_prompt(task, std, problems=None, rec=None):
     if task == "CS":
         taxonomy = "\n【意图分类表（一级：二级…）】\n" + "\n".join(f"{a}：{'、'.join(b)}" for a, b in cs_intents.LEVEL2.items())
     ex = example(task)
+    turn_rule = ("   说轮次一律用 turns[].turn 的值（「第 6 轮」= turns[5]），content、summary 里不写数组下标当轮次；写「第 N 轮是游客 / 客服」前先核对该轮 role。\n"
+                 if task == "CS" else "")
     fix = ("\n【上一次输出没通过校验，请逐条改正后重新输出完整 JSON】\n" + "\n".join(f"- {p}" for p in problems[:20])) if problems else ""
     return f"""你是文旅多模态数据标注员。任务：{standard.TASK_NAME[task]}（{TASK_GOAL[task]}）。
 这条数据的标注答案已经确定。请按标注规则写出得到这个答案的「感知 + 五步推理」，作为思维链训练数据；答案里还空着的字段一并填写。
@@ -301,7 +305,7 @@ def build_prompt(task, std, problems=None, rec=None):
 2. reasoning.steps：固定 5 步，stage 依次为 观察、提取、对照、排除、结论（本任务含义：{hint}），每步 {{"no":1,"stage":"观察","title":"这一步做什么","content":"这一步的推理，具体点名对象和数值","evidence":[…]}}。
    evidence 写法：{{"type":"perception","ref":"p1"}}；{{"type":"raw","ref":"turns[2].text","quote":"原文片段"}}；{{"type":"knowledge","ref":"kb_entry.facts[3].value","quote":"原文片段"}}；{{"type":"rule","ref":"T2-多意图拆分(2)","quote":"规则要点"}}。
    raw / knowledge 的 quote 必须逐字取自该路径的值（数字字段写数字本身）；第 2~4 步必须有证据；有媒体时第 1、2 步必须引用感知；每条感知至少被一步引用。
-3. reasoning.summary：80~200 字，概括整条推理。
+{turn_rule}3. reasoning.summary：80~200 字，概括整条推理。
 4. 只用 raw 和规则里的信息，不用常识补充；不写「显然」「一看就是」「毫无疑问」。
 {('【示例】（另一条数据，只示范格式和详略）' + chr(10) + ex) if ex else ''}{fix}
 
@@ -391,6 +395,45 @@ def assemble(task, base, js):
     return std, problems
 
 
+_NUMS = r"(\d+(?:\s*[、，,和与及]\s*\d+)*)"
+_TURN_QUOTE = re.compile(r"第\s*" + _NUMS + r"\s*轮[^「」。；第\n]{0,20}?「([^」]{2,})」")
+_TURN_ROLE = [re.compile(r"第\s*" + _NUMS + r"\s*轮(?:都|均)?(?:是|为)?(游客|用户|客服)"),
+              re.compile(r"(游客|用户|客服)(?:在)?第\s*" + _NUMS + r"\s*轮")]
+_ROLE = {"游客": "user", "用户": "user", "客服": "agent"}
+_WS = re.compile(r"\s+")
+
+
+def turn_problems(std):
+    """CS 推理 / 总结里说的「第 N 轮」要和 turns[].turn 对得上：引的原话在那一轮、说的角色是那一轮的 role；诉求轮次是游客发言。
+    （模型常把数组下标当轮次，turns[5] 说成第 5 轮。）"""
+    turns = {t.get("turn"): t for t in (std.get("raw") or {}).get("turns") or [] if isinstance(t.get("turn"), int)}
+    if not turns:
+        return []
+    norm = lambda v: _WS.sub("", str(v or ""))
+    texts = [(f"第 {x.get('no')} 步", x.get("content") or "") for x in std["reasoning"]["steps"]] + [("总结", std["reasoning"].get("summary") or "")]
+    out = []
+    for where, txt in texts:
+        for m in _TURN_QUOTE.finditer(txt):
+            ns, q = [int(n) for n in re.findall(r"\d+", m.group(1))], norm(m.group(2))
+            if any(q in norm((turns.get(n) or {}).get("text")) for n in ns):
+                continue
+            real = [k for k, t in turns.items() if q in norm(t.get("text"))]
+            if real:
+                out.append(f"{where}说「第 {m.group(1)} 轮」的原话「{m.group(2)}」实际在第 {real[0]} 轮（turn 值）；说轮次要用 turns[].turn，不用数组下标")
+        for i, rx in enumerate(_TURN_ROLE):
+            for m in rx.finditer(txt):
+                nums, who = (m.group(1), m.group(2)) if i == 0 else (m.group(2), m.group(1))
+                bad = [int(n) for n in re.findall(r"\d+", nums) if int(n) in turns and turns[int(n)].get("role") != _ROLE[who]]
+                bad += [int(n) for n in re.findall(r"\d+", nums) if int(n) not in turns]
+                if bad:
+                    out.append(f"{where}说第 {'、'.join(map(str, bad))} 轮是{who}，和对话对不上（核对 turns[].turn 和 role；最多 {max(turns)} 轮）")
+    for x in std["output"].get("intents") or []:
+        t = turns.get(x.get("turn"))
+        if x.get("turn") is not None and (t is None or t.get("role") != "user"):
+            out.append(f"意图 {x.get('no')} 的 turn = {x.get('turn')} 不是游客发言的轮次（写诉求所在轮次的 turn 值）")
+    return list(dict.fromkeys(out))
+
+
 def check(task, std, rec=None):
     """标准 JSON 校验 + 和生成时答案的一致性。"""
     problems = standard.validate(std)
@@ -403,6 +446,8 @@ def check(task, std, rec=None):
         mine = [(x.get("category"), x.get("subcategory")) for x in std["output"].get("intents") or []]
         if items and want and want["level2"] != "多意图超限" and sorted(mine) != sorted(items):
             problems.append(f"CS 各诉求分类应为 {'；'.join(f'{a} / {b}' for a, b in items)}（生成计划），现在是 {'；'.join(f'{a} / {b}' for a, b in mine) or '无'}")
+    if task == "CS":
+        problems += turn_problems(std)
     if task == "NAR":
         attrs = {f.get("attr") for f in (std["raw"].get("sub_poi_knowledge") or {}).get("facts") or []}
         bad = [x["attr"] for x in std["output"]["dropped_facts"] if x["attr"] not in attrs]
@@ -571,11 +616,11 @@ def _records(kind, filters):
 
 def outdated(task, rec, std):
     """已存的思维链是否不符合当前口径（客户《标注规则 T1-T4》适配后）：返回原因，符合返回 None。
-    - 校验不过（如 CS 回复写「以公告为准」没置空、GE 评分 / 未收录说法判错、SEN 照抄率超标）；
+    - 校验不过（如 CS 回复写「以公告为准」没置空、CS 推理把数组下标当轮次、GE 评分 / 未收录说法判错、SEN 照抄率超标）；
     - GE：按当前口径从生成答案重算的结果（严重度、未收录不判错、5 档评分、合规命中即违规）和已存的不一致。"""
     if not std:
         return "没有思维链"
-    probs = standard.validate(std)
+    probs = standard.validate(std) + (turn_problems(std) if task == "CS" else [])
     if probs:
         return probs[0]
     if task == "GE":
