@@ -51,7 +51,7 @@ def test_read_broken_and_timeout_and_5xx_are_retried(seq):
 
 
 def test_gives_up_after_retries_with_clear_message(seq):
-    st = seq(*[ConnectionResetError(10054, "远程主机强迫关闭了一个现有的连接。")] * 4)
+    st = seq(*[ConnectionResetError(10054, "远程主机强迫关闭了一个现有的连接。")] * (llm.RETRIES + 1))
     with pytest.raises(llm.AIError) as ei:
         llm.call(CFG, "hi")
     assert st["calls"] == llm.RETRIES + 1
@@ -87,5 +87,12 @@ def test_deadline_stops_retrying(seq):
 
 
 def test_budget_leaves_room_for_retries():
-    assert llm.budget(dict(CFG, ai_timeout_s=60)) == 60 + 10 + (2 + 4 + 8 if llm.RETRIES == 3 else llm.budget(CFG) - 15)
+    assert llm.budget(dict(CFG, ai_timeout_s=60, ai_retries=3)) == 60 + 10 + 2 + 4 + 8
+    assert llm.budget(dict(CFG, ai_timeout_s=60, ai_retries=5)) == 60 + 10 + 2 + 4 + 8 + 16 + 30
     assert llm.budget(dict(CFG, ai_timeout_s=60, ai_retries=0)) == 70
+
+
+def test_retries_default_and_settable():
+    assert llm.DEFAULTS["ai_retries"] == llm.RETRIES
+    assert llm.config({"ai_retries": 8})["ai_retries"] == 8
+    assert llm.config({"ai_retries": 0})["ai_retries"] == 0

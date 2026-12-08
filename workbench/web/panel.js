@@ -17,6 +17,8 @@
     return r;
   };
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // 说明收进 ⓘ：鼠标停上去看（页面只留名字）
+  const TIP = (t) => `<span class="q-tip" title="${esc(t)}">${IC('tips', 'ⓘ')}</span>`;
   const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
   function haversine(lat1, lng1, lat2, lng2) {
     if ([lat1, lng1, lat2, lng2].some((v) => v == null)) return null;
@@ -295,6 +297,9 @@
   .idle-banner b { font-size: 13px; }
   .judge-note { font-size: 12px; color: #57606a; margin: 2px 0 6px; }
   .help { font-size: 11px; color: #57606a; margin-top: 6px; line-height: 1.6; }
+  .q-tip { color: #b4b4bf; cursor: help; margin-left: 3px; font-size: 12px; font-style: normal; display: inline-flex; vertical-align: -1px; }
+  .q-tip:hover { color: #6c4dff; }
+  .q-tip .layui-icon { font-size: 13px; }
   header button.run-btn, :host(.embed) header button.run-btn { width: auto; padding: 0 14px; font-size: 13px; font-weight: 600; color: #fff; background: #6c4dff; border: 0; display: inline-flex; align-items: center; gap: 4px; }
   header button.run-btn:hover, :host(.embed) header button.run-btn:hover { background: #5b3deb; }
   header button.run-btn.on, :host(.embed) header button.run-btn.on { background: #fff4e5; color: #9a5b00; border: 1px solid #f5c26b; }
@@ -314,21 +319,21 @@
   </header>
   <div class="prog" title="当前城市范围内 approval=1 的景区数"><div class="bar"><i id="prog-bar" style="width:0"></i></div><span id="prog-text"></span></div>
   <div class="settings" id="settings">
-    <label>核对人</label><input type="text" id="s-reviewer" style="width:100%" placeholder="写入 reviewer 字段">
-    <label>两次搜索最小间隔（毫秒，实际会随机加 0–40%）</label><input type="number" id="s-throttle" min="500" step="100">
-    <label><input type="checkbox" id="s-auto"> 打开景区时自动搜索景区名</label>
-    <label class="push-opt"><input type="checkbox" id="s-push"> 打开面板时把携程页面往左挤（页面较窄时可能出现横向滚动条）</label>
-    <label><input type="checkbox" id="s-autoapprove"> 名称一致且（地址相近或同省市区）时自动审核通过（倒计时可按 Esc 取消）</label>
-    <label><input type="checkbox" id="s-more"> 景区名没搜到「名称一致且地址相近」时，自动接着搜别名 / 城市+名称</label>
-    <label style="padding-left:18px"><input type="checkbox" id="s-spots"> 还不行再搜核心景点（默认不搜，只用来比对；跳过大雄宝殿等通用名；每个景区最多再搜 8 个词）</label>
-    <label><input type="checkbox" id="s-idle"> 需要人工审核时，<input type="number" id="s-idle-sec" min="3" step="1" style="width:56px"> 秒内无人操作就跳过并进入下一个</label>
-    <label><input type="checkbox" id="s-autokeep"> 「地址相近」或「名称一致 / 景区名-xx 子景点且同省市区」的结果自动保留（未审核的景区；手动取消过的不再自动选）</label>
-    <label><input type="checkbox" id="s-autoaddr"> 搜索后自动补全缺失地址（会逐个打开详情页，较慢）</label>
+    <label>核对人 ${TIP('写入审核记录的 reviewer 字段')}</label><input type="text" id="s-reviewer" style="width:100%">
+    <label>搜索间隔（毫秒） ${TIP('两次搜索的最小间隔，实际会随机加 0–40%')}</label><input type="number" id="s-throttle" min="500" step="100">
+    <label><input type="checkbox" id="s-auto"> 自动搜景区名 ${TIP('打开景区时自动搜索景区名')}</label>
+    <label class="push-opt"><input type="checkbox" id="s-push"> 携程页面往左挤 ${TIP('打开面板时把携程页面往左挤；页面较窄时可能出现横向滚动条')}</label>
+    <label><input type="checkbox" id="s-autoapprove"> 自动审核通过 ${TIP('名称一致且（地址相近或同省市区）时自动审核通过；倒计时可按 Esc 取消')}</label>
+    <label><input type="checkbox" id="s-more"> 接着搜别名 ${TIP('景区名没搜到「名称一致且地址相近」时，自动接着搜别名 / 城市+名称')}</label>
+    <label style="padding-left:18px"><input type="checkbox" id="s-spots"> 再搜核心景点 ${TIP('默认不搜，只用来比对；跳过大雄宝殿等通用名；每个景区最多再搜 8 个词')}</label>
+    <label><input type="checkbox" id="s-idle"> 无人操作 <input type="number" id="s-idle-sec" min="3" step="1" style="width:56px"> 秒跳过 ${TIP('需要人工审核时，这么久没人操作就跳过并进入下一个')}</label>
+    <label><input type="checkbox" id="s-autokeep"> 相近结果自动保留 ${TIP('「地址相近」或「名称一致 / 景区名-xx 子景点且同省市区」的结果自动保留；只对未审核的景区，手动取消过的不再自动选')}</label>
+    <label><input type="checkbox" id="s-autoaddr"> 补全缺失地址 ${TIP('搜索后逐个打开详情页补地址，较慢')}</label>
     <label>携程搜索框</label>
     <div style="display:flex;gap:6px;align-items:center"><button id="s-locate">定位搜索框</button><span class="muted" id="s-sel"></span></div>
     <div style="margin-top:8px;display:flex;gap:6px;align-items:center"><button class="primary" id="s-save">保存</button><span class="muted" id="s-state"></span></div>
-    <div class="help">搜索方式：程序点击携程页面的搜索框并逐字输入，读取下拉框结果（页面自己发出的请求），不直接调接口。<br>
-      快捷键：<span class="kbd">1</span>–<span class="kbd">9</span> 保留第 n 条（再按取消），<span class="kbd">Shift</span>+数字 取消保留，<span class="kbd">Enter</span> 审核完成并下一个，<span class="kbd">S</span> 跳过，<span class="kbd">←</span>/<span class="kbd">→</span> 翻景区，<span class="kbd">R</span> 重新搜索，<span class="kbd">/</span> 自定义关键词，<span class="kbd">Esc</span> 收起。</div>
+    <div class="help">搜索方式 ${TIP('程序点击携程页面的搜索框并逐字输入，读取下拉框结果（页面自己发出的请求），不直接调接口')}
+      · 快捷键 ${TIP('1–9 保留第 n 条（再按取消）；Shift+数字 取消保留；Enter 审核完成并下一个；S 跳过；←/→ 翻景区；R 重新搜索；/ 自定义关键词；Esc 收起')}</div>
   </div>
   <div class="filters">
     <select id="f-city"></select>
@@ -803,7 +808,7 @@
     function aiBanner() {
       if (!S.ai) return '';
       if (S.ai.loading) return `<div class="ai-banner loading">${IC('loading', '')} AI 判断中… 已等 <b id="ai-el">${Math.round((Date.now() - S.ai.t0) / 1000)}</b> 秒
-        <span class="muted">（${esc(prefs.ai_model || '')}${prefs.ai_web_search ? '，联网搜索' : ''}；超过 ${Number(prefs.ai_timeout_s) || 60} 秒会放弃）</span></div>`;
+        ${TIP(`${prefs.ai_model || ''}${prefs.ai_web_search ? '，联网搜索' : ''}；超时 ${Number(prefs.ai_timeout_s) || 60} 秒，网络断开会自动重试`)}</div>`;
       if (S.ai.error) return `<div class="ai-banner err"><b>AI 判断失败</b>（用时 ${S.ai.secs || 0} 秒）：${esc(S.ai.error)}
         <div class="ai-acts"><button id="ai-run">${IC('refresh', '')} 重试</button>
         ${EMBED ? '<a href="#/settings" class="ai-log-link">查看 AI 调用记录</a>' : '<span class="muted">详细记录在工具目录 logs/ai_calls.jsonl</span>'}</div></div>`;
@@ -992,7 +997,7 @@
               <span>${esc(c.match_evidence || '')}</span>${c.also_in_scenic_ids ? `<span class="tag warn">也挂在 ${esc(c.also_in_scenic_ids)}</span>` : ''}</div>
           </div>
           <div class="acts"><span class="pick-box ${dec(key) === 'keep' ? 'on' : ''}"></span></div></div>`;
-      }).join('') : '<div class="muted">无离线候选（未导入候选表，或规则没匹配到）</div>';
+      }).join('') : `<div class="muted">无离线候选 ${TIP('未导入候选表，或规则没匹配到')}</div>`;
 
       const shownKeys = new Set([...((S.merged && S.merged.items) || []).map((r) => r.key), ...S.detail.candidates.map((c) => 'poi:' + c.ctrip_poi_id)]);
       const other = (S.detail.kept || []).filter((k) => !shownKeys.has('poi:' + k.poiId));
@@ -1023,11 +1028,11 @@
             <span>已保留</span><div>${(S.detail.kept || []).length ? (S.detail.kept || []).map((k) => `<span class="tag good">${esc(k.poiName || k.poiId)}</span>`).join(' ') : '<span class="muted">（无）</span>'}</div>
           </div>
         </div>
-        <div class="sec side-sec"><b>搜索词</b><span class="muted">点一下在携程里搜</span></div>
+        <div class="sec side-sec"><b>搜索词</b>${TIP('点一下在携程里搜')}</div>
         <div class="tools">${chips}</div>${spotRow}
         </aside><section class="maincol">
-        ${!S.running && Number(s.approval) !== 1 ? `<div class="paused-note">${IC('pause', '❚❚')} 自动核对已暂停：点右上角「开始」后才会自动搜索、AI 判断、自动通过和无人跳过。现在可以手动点搜索词、「AI 判断」、保留和「审核完成」。</div>` : ''}
-        ${Number(s.approval) === 1 && !S.searches.length && !S.loading ? `<div class="approved-note">${IC('ok-circle', '✓')} 这个景区已审核（approval=1），不再自动搜索和审核。需要复核时点左侧的搜索词，或在下面输入关键词搜索；改了保留之后点「审核完成」保存。</div>` : ''}
+        ${!S.running && Number(s.approval) !== 1 ? `<div class="paused-note">${IC('pause', '❚❚')} 自动核对已暂停 ${TIP('点右上角「开始」后才会自动搜索、AI 判断、自动通过和无人跳过；现在可以手动点搜索词、「AI 判断」、保留和「审核完成」')}</div>` : ''}
+        ${Number(s.approval) === 1 && !S.searches.length && !S.loading ? `<div class="approved-note">${IC('ok-circle', '✓')} 已审核 ${TIP('approval=1，不再自动搜索和审核；需要复核时点左侧的搜索词，或在下面输入关键词搜索；改了保留之后点「审核完成」保存')}</div>` : ''}
         <div class="tools">
           <input type="text" id="kw" placeholder="自定义关键词（按 / 聚焦）" style="flex:1;min-width:140px">
           <button id="kw-go">${IC('search', '')} 搜索</button>
