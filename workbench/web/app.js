@@ -1769,13 +1769,25 @@
       <span className="num sm nw">${fmt(t.done)} / ${fmt(t.total)}${left ? html` <span style=${{ color: '#9a5b00' }}>待 ${fmt(left)}</span>` : ''}</span></div>`;
   }
 
-  let ltEdit = null;  // 打开「编辑任务」弹窗（LabelPage 挂上来；任务列表和详情页的「编辑」按钮用）
+  let ltEdit = null;  // 打开「编辑任务」弹窗（全局的 LtEditHost 挂上来：AI 标注页、任务中心、任务详情的「编辑」都用它）
+
+  /** 编辑任务弹窗：挂在页面最外层，哪个页面点「编辑」都能打开；表单和新建共用 */
+  function LtEditHost({ cities }) {
+    const [t, setT] = useState(null);
+    const [meta, setMeta] = useState(null);
+    ltEdit = (row) => {
+      setMeta(null); setT(row);
+      api('/api/lt/meta').then(setMeta).catch((e) => { say.err(e, '打不开编辑'); setT(null); });
+    };
+    if (!t || !meta) return null;
+    return html`<${LtCreate} key=${t.id} ds=${t.dataset} edit=${t} meta=${meta} cities=${cities} onClose=${() => setT(null)} onDone=${() => setT(null)} />`;
+  }
 
   /** 任务上的操作：开始 / 继续 / 停止 / 移出队列 / 编辑 / 删除记录 */
   function LtOps({ t, onChanged, size = 'small' }) {
     const act = async (fn, ok) => { try { const r = await fn(); if (r && r.message) say.info(r.message); else if (ok) say.ok(ok); onChanged && onChanged(r); } catch (e) { say.err(e, '操作没成功'); } };
     const live = ['running', 'queued'].includes(t.status);
-    return html`<span className="toolbar" onClick=${(e) => e.stopPropagation()}>
+    return html`<span className="toolbar lt-ops" onClick=${(e) => e.stopPropagation()}>
       ${live ? html`<${Button} size=${size} type="danger" disabled=${t.cancel} icon=${html`<${Ic.IconStop} />`}
           onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/stop`), t.status === 'queued' ? '已移出队列' : '正在停止…')}>${t.status === 'queued' ? '移出队列' : t.cancel ? '停止中' : '停止'}<//>`
         : t.status !== 'done' ? html`<${Tooltip} content="按同样的参数排队再跑：有断点水印，已完成的不重复调用模型；标到标注表里本任务够目标条数为止（已标的算在里面）"><${Button} size=${size} icon=${html`<${Ic.IconPlay} />`}
@@ -1805,7 +1817,7 @@
         ${r.error ? html`<div className="d ell" style=${{ color: '#c62828' }} title=${r.error}>${r.error}</div>` : ''}</div>` },
       { title: '时间', dataIndex: 'created_at', width: 140, render: (v, r) => html`<div className="cell-2"><div className="num sm nw">${(r.started_at || v || '').slice(5, 16)}</div>
         <div className="d num nw">${r.finished_at ? '→ ' + r.finished_at.slice(5, 16) : ''}</div></div>` },
-      { title: '', dataIndex: 'op', width: 170, render: (v, r) => html`<${LtOps} t=${r} onChanged=${refresh} />` },
+      { title: '', dataIndex: 'op', width: 196, align: 'right', render: (v, r) => html`<${LtOps} t=${r} onChanged=${refresh} />` },
     ];
     const box = useRef(null); const h = useHeight(box);
     return html`<${Card} title=${ds ? '标注任务' : 'AI 标注任务（全部数据集）'} className="fill" bodyClass="flush"
@@ -1984,7 +1996,7 @@
       try {
         await patch(`/api/lt/tasks/${edit.id}`, { name, params: x.params });
         if (start) await post(`/api/lt/tasks/${edit.id}/start`);
-        say.ok(`任务 #${edit.id} 已修改`, start ? '已按新参数排队接着跑（本任务标过的不重标）' : edit.status === 'queued' ? '还在排队，轮到时按新参数跑' : '点「继续」按新参数接着跑');
+        say.ok(`任务 #${edit.id} 已修改`, start ? '已按新参数排队接着跑（本任务标过的不重标）' : edit.status === 'queued' ? '还在排队，轮到时按新参数跑' : `点「${edit.status === 'created' ? '开始' : '继续'}」按新参数跑`);
         onDone(edit.id);
       } catch (e) { say.err(e, '修改没成功'); }
       setBusy(false);
@@ -2589,9 +2601,7 @@
     const tid = Number(query.task || 0);
     const [meta, refreshMeta] = usePoll(() => api('/api/lt/meta'), 0);
     const [creating, setCreating] = useState(false);
-    const [editing, setEditing] = useState(null);
-    ltEdit = (t) => { refreshMeta(); setEditing(t); };
-    useEffect(() => { setEditing(null); setCreating(false); }, [ds]);  // 换数据集：关掉没提交的新建 / 编辑弹窗
+    useEffect(() => { setCreating(false); }, [ds]);  // 换数据集：关掉没提交的新建弹窗
     const [clr, setClr] = useState(null);
     const [tick, setTick] = useState(0);
     const info = meta && meta.datasets[ds];
@@ -2624,8 +2634,6 @@
             : html`<${LtTaskList} ds=${ds} tick=${tick} onOpen=${(id) => go('label', { ds, task: id })} />`}
       ${creating && meta && html`<${LtCreate} ds=${ds} meta=${meta} cities=${cities} onClose=${() => setCreating(false)}
         onDone=${(id) => { setCreating(false); setTick((x) => x + 1); refreshMeta(); go('label', id ? { ds, task: id } : { ds }); }} />`}
-      ${editing && meta && html`<${LtCreate} key=${editing.id} ds=${editing.dataset} edit=${editing} meta=${meta} cities=${cities} onClose=${() => setEditing(null)}
-        onDone=${() => { setEditing(null); setTick((x) => x + 1); }} />`}
       ${clr && html`<${LtClear} ds=${ds} scope=${clr} onClose=${() => setClr(null)} onDone=${() => { setClr(null); setTick((x) => x + 1); }} />`}
     </div>`;
   }
@@ -3440,6 +3448,7 @@
           ${page}
         </div>
       </div>
+      <${LtEditHost} cities=${cities} />
       <${ReviewerModal} visible=${rv} current=${health && health.reviewer} onClose=${() => setRv(false)} onSaved=${refreshHealth} />
     </div>`;
   }

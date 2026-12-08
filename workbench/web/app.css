@@ -728,3 +728,6 @@ details.raw summary { cursor: pointer; color: var(--ink-3); font-size: 12.5px; u
 .opt2 .t { display: flex; gap: 12px; align-items: baseline; font-weight: 500; }
 .opt2 .t .n { margin-left: auto; color: var(--ink-3); font-size: 12px; font-weight: 400; white-space: nowrap; }
 .opt2 .d { color: var(--ink-3); font-size: 12px; white-space: normal; }
+
+/* 任务操作：一行排开，不换行（主按钮 + 编辑 / 删除图标） */
+.lt-ops { flex-wrap: nowrap; justify-content: flex-end; gap: 4px; white-space: nowrap; }
