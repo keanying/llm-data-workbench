@@ -24,7 +24,9 @@
 景区：原始数据的 attraction_id = ctrip_<携程景点ID>，经携程主档（景点ID → poiId）对到客户景区表里
       已审核（approval=1）且 ctrip_poi_info 含这个 poiId 的景区，得到 scenic_id / scenic_name。对不上的默认跳过（--allow-unmapped 保留）。
 
-防止编造：提示词要求客服只能说原始回答里有的事实（价格、时间、政策、交通…），原文没有的就说以官方为准或转人工；
+防止编造：提示词要求客服只能说原始回答里有的事实（价格、时间、政策、交通…），原文答到的要明确答；
+防止推诿：游客只问原文答得了的（拆开问、追问细节、确认），不为凑条数加原文答不了的问题；条数按原文信息量封顶；
+      推诿话术（以公告为准、转人工、暂时提供不了…）已解决的会话不许有，没解决的最多 1 条，超了交回模型重写一次，仍超标需复核；
 生成后再做一遍质检：客服说的金额 / 时间点如果原文里没有，会标 needs_review，mapping.csv 和 dialogs.jsonl 里都能看到。
 
 AI 配置和工作台「设置 → AI 判断」共用（浏览器目录里的 hq_prefs.json；或环境变量 ARK_API_KEY）。非流式、关闭深度思考。
@@ -51,7 +53,7 @@ from workbench.services.synth import cs_intents
 from workbench.config import settings
 
 DATA_DIR = settings.path("data_dir")  # 仓库里带的数据（客服对话包、景区表、讲解包、RedAttractionQA、对话数据集提取）；不填资料目录时用它
-PROMPT_VERSION = "cs_rewrite_v3"
+PROMPT_VERSION = "cs_rewrite_v4"  # v4：原文答到的要明确答、不为凑条数编原文答不了的追问、推诿按设定限次（超了重写一次）
 CHANNELS = ["小程序-在线客服", "APP-在线客服", "公众号-在线客服", "H5-在线客服", "PC官网-在线客服"]
 PERSONAS = ["第一次来的外地游客，说话简短", "带小孩的家长，比较细心", "带老人出行的年轻人", "学生，预算有限", "着急的游客，会催促客服",
             "说话很口语化、喜欢用表情的年轻人", "常来的本地人", "公司团建的组织者"]
@@ -175,8 +177,10 @@ def build_prompt(src, scenic_name, persona, channel, plan=None):
 {chr(10).join(lines)}
 
 改写要求：
-1. 客服只能使用原始回答里出现过的事实（价格、开放时间、预约 / 退改政策、交通线路、设施等）；原文没有的信息不要编，客服可以说「以景区官方公告为准」或「帮您转人工确认」。不要出现与这个景区不符的设施。
+1. 客服只能使用原始回答里出现过的事实（价格、开放时间、预约 / 退改政策、交通线路、设施、适合人群、体感等），而且要用足：原文答到的就明确、具体地答，不要说「没有详细信息」「以公告为准」「需要进一步确认」。原文没有的信息不要编。不要出现与这个景区不符的设施。
 2. 游客的提问要口语化、贴合人设，可以拆成多条消息、追问、催促（如「在吗」「快点回」）、发表情；不要照抄原问题。
+   游客只问原始回答答得了的：可以把原问题拆开问、换说法、追问原文答到的细节、复述确认；不要为了凑条数加原文答不了的新问题。条数不够就用寒暄、催促、确认、致谢、客服问「还有其他问题吗」补。
+   推诿话术（「以景区官方公告为准」「帮您转人工」「暂时提供不了」「需要进一步确认」「到现场咨询」）：{deflect_rule(plan)}
 3. 客服用官方客服口吻（「您好」「亲」等），把原始回答改写成客服回复，可以分几条说；游客第一条之后可以先由机器人（robot）接待，再由人工（human）回复，也可以全程机器人。
 4. 如果原文里有明确的票种 / 价格，可以用一条 msg_type 为 card 的卡片消息表达，例如「[门票卡片] 成人票 ¥60」，内容必须是原文里的。
 0. 你是「{scenic_name}」的客服，只回答和本景区有关的内容（门票、开放时间、预约、交通到本景区、园内设施和游玩、本景区周边吃住）。
@@ -191,6 +195,60 @@ def build_prompt(src, scenic_name, persona, channel, plan=None):
 {{"relevant":true,{SESSION_JSON[1:]}"""
 
 
+DEFLECT_RE = re.compile(r"以[^，。！？,.!?]{0,10}(?:公告|官方|官网|现场|实际|页面|说明|通知)[^，。！？,.!?]{0,4}为准|转(?:接)?人工"
+                        r"|没有(?:详细|具体|相关|确切|准确)?的?(?:信息|资料|数据)|暂(?:时)?(?:提供|回答|查询|答复)不了|(?:无法|没法)(?:为您)?(?:提供|回答|确认|查询|答复)"
+                        r"|不能(?:为您)?(?:回答|答复|确认)|进一步(?:确认|核实|了解)|确认后(?:再)?(?:回复|答复|告知|通知)|不太?清楚"
+                        r"|(?:到|在)(?:馆|园|景区|现场)[^，。！？]{0,6}(?:咨询|询问|问问)|(?:咨询|询问|问问)(?:一下)?现场")
+
+
+def deflect_quota(plan, guided=False):
+    """这通会话允许几条客服消息推诿：已解决的 0；转人工后结束的 2（机器人说处理不了 + 转人工）；其余没解决的 1。
+    guided：资料里本来就没有这块（扩写的政策 / 园内无资料主题），按规定引导算 1 条，额外多给 1。"""
+    q = 0 if plan and plan.get("resolved") else 2 if plan and plan.get("end_type") == "转人工后结束" else 1
+    return q + (1 if guided else 0)
+
+
+def deflect_rule(plan, guided=False):
+    q = deflect_quota(plan, guided)
+    if guided:
+        return (f"资料里有的要明确答；只有资料里没有的那一块按专门要求引导，整通最多 {q} 条客服消息带这类话术，"
+                "不要每个追问都推诿。")
+    if plan and plan["end_type"] == "转人工后结束":
+        return "只在机器人转人工那一处用（说处理不了、转人工，最多 2 条）；人工接手后要用原文的事实明确答复，不再推诿。"
+    if q == 0:
+        return "不要出现（这通会话问题已解决，客服都要用原文的事实明确答复）。"
+    return "整通最多 1 条，只用在游客问到原文确实没有的一个点上。"
+
+
+def deflections(rec):
+    """推诿的客服消息：[(轮次, 命中的话)]。"""
+    out = []
+    for t in rec.get("turns") or []:
+        m = DEFLECT_RE.search(t.get("text") or "") if t.get("role") == "agent" else None
+        if m:
+            out.append((t["turn"], m.group(0)))
+    return out
+
+
+def deflect_flag(rec, plan, guided=False):
+    d, q = deflections(rec), deflect_quota(plan, guided)
+    if len(d) <= q:
+        return None
+    return f"客服推诿 {len(d)} 条（允许 {q}）：" + "；".join(f"第 {n} 条「{w}」" for n, w in d)
+
+
+def facts_cap(k):
+    """资料条数 → 会话最多几条消息（资料少还硬凑十几条，只能编问题再推诿）。"""
+    return max(5, 4 + 2 * k)
+
+
+def source_cap(src):
+    """原文信息量决定会话最多几条消息：一问一短答的原文撑不起十几条，硬凑只能编问题再推诿。"""
+    ans = " ".join(t["text"] or "" for t in src.get("turns") or [] if t.get("role") != "游客") or (src.get("full") or "")
+    units = len([x for x in re.split(r"[，。！？；,.!?;\n]+", ans) if len(x.strip()) >= 2])
+    return facts_cap(units)
+
+
 def _seeded(*parts):
     return random.Random(int(hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:12], 16))
 
@@ -203,6 +261,9 @@ def assemble(src, scenic, variant, js, cfg, rnd, plan=None):
     rec = build_session(js, rnd, "%s|%s" % (src["id"], variant), need_order, scenic["scenic_id"] if scenic else None,
                         scenic["scenic_name"] if scenic else src["attraction_name"], plan=plan)
     flags = quality_flags(src, rec) + (session_checks(plan, rec, js.get("coref")) if plan else [])
+    df = deflect_flag(rec, plan)
+    if df:
+        flags.append(df)
     # 输出 = 目标格式的字段 + 一个 source：指回原始对话，以及改写方式 / 质检结果
     rec["source"] = dict(dialogue_id=src["id"], data_type=src["data_type"], dataset_split_type=src["split"], attraction_id=src["attraction_id"],
                          attraction_name=src["attraction_name"], city=src["city"], intent_type=src["intent"], scene_type=src["scene"],
@@ -249,8 +310,9 @@ def _parse_day(v):
     return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
 
 
-def plan_session(rnd, need_order=False, facts_after=None, tickets=None, coref_rate=0.21):
-    """一通会话的设定：开始时间、条数、结束方式、满意度、是否解决、指代、订单、语音 / 错别字 / 无标点。"""
+def plan_session(rnd, need_order=False, facts_after=None, tickets=None, coref_rate=0.21, max_n=None):
+    """一通会话的设定：开始时间、条数、结束方式、满意度、是否解决、指代、订单、语音 / 错别字 / 无标点。
+    max_n：条数上限（改写时按原文信息量定；转人工 / 指代需要的最少条数仍保证）。"""
     lo = _parse_day(facts_after) + timedelta(days=1) if _parse_day(facts_after) else None
     a, b = date_window(lo)
     day = a + timedelta(days=rnd.randint(0, max(0, (b - a).days)))
@@ -264,6 +326,8 @@ def plan_session(rnd, need_order=False, facts_after=None, tickets=None, coref_ra
         score = None
     resolved = {"用户不满中断": False, "转人工后结束": False}.get(end_type, rnd.random() < (0.5 if end_type in ("超时自动结束", "静默离开") else 0.92))
     n = max(3, pick(LEN_PLAN))
+    if max_n:
+        n = min(n, max_n)
     if end_type == "转人工后结束":
         n = max(n, 5)
     r = rnd.random()
@@ -1016,9 +1080,10 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             return ("cancelled", s, v, dict(error="已停止"), None)
         rnd = _seeded(args.seed, s["id"], v)
         channel, persona = rnd.choice(CHANNELS), rnd.choice(PERSONAS)
+        rnd_state = rnd.getstate()  # 推诿超标重写时用同一状态组装（session_id 等不变）
         name = sc["scenic_name"] if sc else s["attraction_name"]
         need_order = (s["scene"] in ("预订购票", "订单售后")) or (s["action"] not in (None, "", "none"))
-        plan = plan_session(_seeded(args.seed, "plan", s["id"], v), need_order)
+        plan = plan_session(_seeded(args.seed, "plan", s["id"], v), need_order, max_n=source_cap(s))
         prompt = build_prompt(s, name, persona, channel, plan)
         ex_ = dict(prompt=prompt, persona=persona, channel=channel, started=time.strftime("%H:%M:%S"))
         t0 = time.time()
@@ -1032,6 +1097,18 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         ex_.update(response=text, elapsed=elapsed, request_id=meta.get("request_id"))
         try:
             rec = assemble(s, sc, v, js, cfg, rnd, plan)
+            df = deflect_flag(rec, plan)
+            if df and not should_stop():  # 推诿超标：把问题交回模型重写一次，取推诿少的那版
+                fix = (f"\n\n【上一版没通过：{df}】\n原文答到的要用原文的事实明确答；游客不要问原文答不了的；推诿话术{deflect_rule(plan)}请按改写要求重写，输出完整 JSON。")
+                try:
+                    text2, el2, meta2, js2 = llm.call_json(cfg, prompt + fix)
+                    rnd.setstate(rnd_state)
+                    rec2 = assemble(s, sc, v, js2, cfg, rnd, plan)
+                    ex_.update(retry_response=text2, retry_elapsed=el2)
+                    if len(deflections(rec2)) < len(deflections(rec)):
+                        rec, text, meta = rec2, text2, meta2
+                except (llm.AIError, llm.JSONParseError, ValueError, NotRelevant) as e:
+                    ex_.update(retry_error=f"{type(e).__name__}: {e}")
             watermark.stamp(rec["source"], "cs_rewrite", f"{s['id']}|{v}", run_id)
             rec["channel"] = channel
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",

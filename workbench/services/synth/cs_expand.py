@@ -41,7 +41,7 @@ from workbench.services.synth import cs_intents, cs_sources
 from workbench.services.synth import cs_synth
 from workbench.services.synth.cs_synth import CHANNELS, MONEY_RE, PERSONAS, TIME_RE, _seeded
 
-PROMPT_VERSION = "cs_expand_v3"
+PROMPT_VERSION = "cs_expand_v4"  # v4：资料有的要明确答、游客只问资料答得了的、条数按资料量封顶、推诿按设定限次（超了重写一次）
 OUT_ROOT = cs_synth.OUT_ROOT
 
 # 主题：用到景区表哪些字段、至少要有哪个字段才生成、参考真实对话的哪些意图、游客情境（让同一景区同一主题的几版不重样）
@@ -438,7 +438,7 @@ def plan_job(row, topic, variant, ctx, seed):
         out = dict(rnd=rnd, topic=topic, parts=["culture"], meta=meta, facts=facts, unit=u, persona=rnd.choice(PERSONAS), channel=rnd.choice(CHANNELS),
                    situation=rnd.choice(CULTURE["situations"]), refs=pick_refs(pool, CULTURE["refs"], rnd, 2), red_q=qs)
         snap = max(filter(None, [_snap(row), cs_synth._parse_day(u.get("version"))]), default=None)
-        out["session"] = cs_synth.plan_session(_seeded(seed, "plan", row["_id"], topic, variant), False, snap)
+        out["session"] = cs_synth.plan_session(_seeded(seed, "plan", row["_id"], topic, variant), False, snap, max_n=cs_synth.facts_cap(len(facts)))
         return out  # 讲解类不用 RiSAWOZ / CrossWOZ（那些是推荐 / 查询类对话）
     if topic in ("mixed", "mixed_over"):
         have = [t for t in MIX_TOPICS if topic_facts(row, t)]
@@ -465,7 +465,7 @@ def plan_job(row, topic, variant, ctx, seed):
     tickets = [n for c, n in (("ticket_adult_weekday_amt", "成人票"), ("ticket_adult_peak_amt", "成人票"), ("ticket_preferential_amt", "优惠票"),
                               ("ticket_combo_amt", "联票 / 套票")) if c in facts] or ["门票"]
     tickets = [t for i, t in enumerate(tickets) if t not in tickets[:i]]
-    session = cs_synth.plan_session(_seeded(seed, "plan", row["_id"], topic, variant), order, _snap(row), tickets)
+    session = cs_synth.plan_session(_seeded(seed, "plan", row["_id"], topic, variant), order, _snap(row), tickets, max_n=cs_synth.facts_cap(len(facts)))
     return dict(rnd=rnd, topic=topic, parts=parts, meta=meta, facts=facts, persona=rnd.choice(PERSONAS), channel=rnd.choice(CHANNELS),
                 situation=sit, refs=pick_refs(pool, refs_intents, rnd, 2, woz, parts), session=session)
 
@@ -511,8 +511,9 @@ def build_prompt(row, plan):
 {refs}
 
 要求：
-1. 客服说的每个事实（价格、时间、电话、地址、政策、设施、景点名、年代、尺寸…）都必须来自上面的资料，数字原样使用；资料里没有的，客服说「这个以景区官方公告为准」或「帮您转人工确认」，不要编。
-2. 游客的问题围绕本次主题，主要问资料能回答的；最多有 1 个追问是资料里没有的。不要问别的景区。
+1. 客服说的每个事实（价格、时间、电话、地址、政策、设施、景点名、年代、尺寸…）都必须来自上面的资料，数字原样使用，不要编；资料里有的要明确、具体地答，不要说「没有详细信息」「以公告为准」「需要进一步确认」。
+2. 游客的问题围绕本次主题，只问资料答得了的：可以拆开问、换说法、追问资料里的细节、复述确认；不要为了凑条数加资料答不了的问题，条数不够就用寒暄、催促、确认、致谢、客服问「还有其他问题吗」补。不要问别的景区。
+   推诿话术（「以景区官方公告为准」「帮您转人工」「暂时提供不了」「需要进一步确认」「到现场咨询」）：{cs_synth.deflect_rule(plan["session"], guided(plan))}
 3. 游客口语化、贴合人设和情境，可以拆成多条消息、追问、催促（如「在吗」）、发表情；不要照抄参考对话的原句。
 4. 客服用官方客服口吻（「您好」「亲」等），可以分几条说；游客第一条之后可以先由机器人（robot）接待，再由人工（human）回复，也可以全程机器人。
 5. 资料里有票价时可以用一条 msg_type 为 card 的卡片消息，如「[门票卡片] 成人票 ¥60」，内容必须是资料里的。
@@ -568,11 +569,23 @@ def quality_flags(row, plan, rec):
     return sorted(set(flags))
 
 
+def guided(plan):
+    """这个主题资料里本来就没有（政策、园内交通 / 设施 / 导览、投诉…，meta 带 note）：按规定引导算正常答复。"""
+    return any(bool((TOPICS.get(p) or {}).get("note")) for p in plan.get("parts") or []) or bool(plan["meta"].get("note"))
+
+
+def deflect_flag(plan, rec):
+    return cs_synth.deflect_flag(rec, plan["session"], guided(plan))
+
+
 def assemble(row, plan, variant, js, cfg, table):
     meta, sp = plan["meta"], plan["session"]
     rec = cs_synth.build_session(js, plan["rnd"], f"expand|{row['_id']}|{plan['topic']}|{variant}", bool(sp["order"]), row["_id"], row["_name"],
                                  id_digits=10, plan=sp)
     flags = cs_synth.session_checks(sp, rec, js.get("coref")) + quality_flags(row, plan, rec)
+    df = deflect_flag(plan, rec)
+    if df:
+        flags.append(df)
     rec["source"] = dict(generate_method="llm_expand", scenic_table=table, scenic_id=row["_id"], scenic_name=row["_name"], scenic_city=row["_city"],
                          scenic_update_time=str(row.get("update_time") or "") or None, topic=plan["topic"], topic_name=meta["name"],
                          intent_type=meta["intent"], scene_type=meta["scene"], fact_fields=list(plan["facts"]),
@@ -753,7 +766,24 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             return ("failed", row, topic, v, plan, dict(error=str(e), http_status=e.http_status, request_id=e.request_id), dict(ex_, elapsed=round(time.time() - t0, 1)))
         ex_.update(response=text, elapsed=elapsed, request_id=meta.get("request_id"))
         try:
+            rnd_state = plan["rnd"].getstate()
             rec = assemble(row, plan, v, js, cfg, table)
+            df = deflect_flag(plan, rec)
+            if df and not should_stop():  # 推诿超标：把问题交回模型重写一次，取推诿少的那版
+                fix = (f"\n\n【上一版没通过：{df}】\n资料里有的要明确答；游客不要问资料答不了的；推诿话术{cs_synth.deflect_rule(plan['session'], guided(plan))}"
+                       "请按要求重写，输出完整 JSON。")
+                try:
+                    text2, el2, meta2, js2 = llm.call_json(cfg, prompt + fix)
+                    st2 = plan["rnd"].getstate()
+                    plan["rnd"].setstate(rnd_state)
+                    rec2 = assemble(row, plan, v, js2, cfg, table)
+                    ex_.update(retry_response=text2, retry_elapsed=el2)
+                    if len(cs_synth.deflections(rec2)) < len(cs_synth.deflections(rec)):
+                        rec, text, meta = rec2, text2, meta2
+                    else:
+                        plan["rnd"].setstate(st2)
+                except (llm.AIError, ValueError) as e:
+                    ex_.update(retry_error=f"{type(e).__name__}: {e}")
             watermark.stamp(rec["source"], "cs_expand", f"{row['_id']}|{topic}|{v}", run_id)
             rec["channel"] = plan["channel"]
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",
