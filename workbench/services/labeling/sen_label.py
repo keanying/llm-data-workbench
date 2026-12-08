@@ -78,7 +78,8 @@ def args(p):
     a.update({k: v for k, v in (p or {}).items() if k in DEFAULTS and v is not None})
     a["scope"] = a["scope"] if a["scope"] in SCOPES else "todo"
     a["limit"], a["workers"], a["retry"] = max(0, int(a["limit"] or 0)), max(1, min(int(a["workers"] or 1), 32)), max(0, min(int(a["retry"] or 0), 3))
-    for k in ("scenic", "channel", "date_from", "date_to", "ai_model"):
+    a["channel"] = ",".join(sen_codes.channel_list(a["channel"]))  # 渠道可多选：存成逗号分隔的代码（老任务的单个渠道照样认）
+    for k in ("scenic", "date_from", "date_to", "ai_model"):
         a[k] = str(a[k] or "").strip()
     for k in ("date_from", "date_to"):  # 20260801 / 2026-08-01 / 2026/8/1 → 2026-08-01
         m = re.match(r"^(\d{4})[-/]?(\d{1,2})[-/]?(\d{1,2})", a[k])
@@ -100,9 +101,10 @@ def where(a, flags=None):
     if a.scenic:
         sql.append("(scenic_id = %s OR scenic_name = %s)")
         ps += [a.scenic, a.scenic]
-    if a.channel:
-        sql.append("channel = %s")
-        ps.append(a.channel)
+    chs = sen_codes.channel_list(a.channel)
+    if chs:
+        sql.append(f"channel IN ({','.join(['%s'] * len(chs))})")
+        ps += chs
     if a.date_from:
         sql.append("publish_time >= %s")
         ps.append(a.date_from[:10] + " 00:00:00")
@@ -599,7 +601,7 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
     total = cap()
     st = dict(total=total, ok=0, review=0, failed=0, written=0)
     log(f"SEN 评价情感：评论表 {settings.tables.sen_comment}，范围「{SCOPES[a.scope]}」"
-        + (f"，景区 {a.scenic}" if a.scenic else "") + (f"，渠道 {a.channel}" if a.channel else "")
+        + (f"，景区 {a.scenic}" if a.scenic else "") + (f"，渠道 {sen_codes.channel_text(a.channel)}" if a.channel else "")
         + (f"，发布 {a.date_from or '…'} ~ {a.date_to or '…'}" if a.date_from or a.date_to else "") + f"：共 {total} 条，并发 {a.workers}")
     if not total:
         return st

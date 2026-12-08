@@ -428,3 +428,19 @@ def test_parse_error_shows_where():
     from workbench.core import llm
     with pytest.raises(llm.AIError, match="⟪此处⟫yy"):
         llm.parse('{"a": "x" yy}')
+
+
+def test_channel_multi_select():
+    """渠道可多选：列表 / 逗号分隔 / 中文名都认，存成逗号分隔的代码，查询用 IN；老任务的单个渠道照样能用。"""
+    from workbench.services.labeling import label_tasks as lt, sen_codes
+    assert sen_codes.CHANNELS == {"weibo": "微博", "douyin": "抖音", "kuaishou": "快手", "xiaohongshu": "小红书", "ctrip": "携程", "tongcheng": "同程"}
+    a = sen_label.args({"channel": ["ctrip", "抖音", "ctrip", " Tongcheng "]})
+    assert a.channel == "ctrip,douyin,tongcheng"
+    w, ps = sen_label.where(a)
+    assert "channel IN (%s,%s,%s)" in w and ps[-3:] == ["ctrip", "douyin", "tongcheng"]
+    w, ps = sen_label.where(sen_label.args({"channel": "ctrip"}))  # 老任务
+    assert "channel IN (%s)" in w and ps[-1] == "ctrip"
+    assert "channel" not in sen_label.where(sen_label.args({"channel": ""}))[0]
+    assert sen_codes.channel_text("ctrip,douyin,meituan") == "携程、抖音、meituan"
+    action, p = lt.normalize("sen", "label", {"channel": "xiaohongshu,weibo", "limit": 10})
+    assert p["channel"] == "xiaohongshu,weibo" and "小红书、微博" in lt.default_name("sen", action, p)

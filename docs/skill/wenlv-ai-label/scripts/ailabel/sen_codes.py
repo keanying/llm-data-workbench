@@ -155,6 +155,28 @@ INVALID_LABEL = "无效"  # 剔除（广告、外语等）的评论：sentiment_
 # label_review_flag（客户表）：0 未标注 1 人工复核正确 2 人工复核错误 3 复核成功（人工复核） 4 AI 标注成功 5 AI 标注错误 6 需人工标注复核
 FLAG_NONE, FLAG_AI_OK, FLAG_AI_REVIEW = 0, 4, 6
 FLAG_HUMAN = (1, 2, 3, 5)  # 人工动过的：AI 不再改写、不清理
+# 评论表 channel 列（varchar(20) NOT NULL）：weibo / douyin / kuaishou / xiaohongshu / ctrip / tongcheng → 页面上显示的中文名
+CHANNELS = {"weibo": "微博", "douyin": "抖音", "kuaishou": "快手", "xiaohongshu": "小红书", "ctrip": "携程", "tongcheng": "同程"}
+
+
+def channel_list(v):
+    """渠道筛选：列表或逗号分隔的字符串（老任务存的是单个渠道）→ 去重的渠道代码列表；中文名也认。"""
+    items = v if isinstance(v, (list, tuple)) else str(v or "").replace("，", ",").split(",")
+    by_name = {n: k for k, n in CHANNELS.items()}
+    out = []
+    for x in items:
+        x = str(x or "").strip()
+        x = by_name.get(x, x.lower())
+        if x and x not in out:
+            out.append(x)
+    return out
+
+
+def channel_text(v):
+    """渠道代码 → 中文名（「携程、抖音」）；码表外的照原样。"""
+    return "、".join(CHANNELS.get(c, c) for c in channel_list(v))
+
+
 FLAG_NAME = {0: "未标注", 1: "人工复核正确", 2: "人工复核错误", 3: "复核成功（人工复核）", 4: "AI标注成功", 5: "AI标注错误", 6: "需人工标注复核"}
 
 

@@ -247,9 +247,9 @@ def register(app, svc, store=None):
         files = sorted(x.name for x in q.glob("*") if x.suffix.lower() in (".zip", ".csv") and "图片" in x.name) if q.exists() else []
         from workbench.services.labeling import img_label
         from workbench.services.synth import cs_synth
-        from workbench.services.labeling import sen_label
+        from workbench.services.labeling import sen_codes, sen_label
         return dict(datasets=lt.DATASETS, actions=lt.ACTIONS, stages=lt.STAGES, ds_stages=lt.DS_STAGES, cs_modes=lt.CS_MODES,
-                    sen_scopes=sen_label.SCOPES, sen_defaults=sen_label.DEFAULTS, sen_table=settings.tables.sen_comment, params=svc.prefs.get("lt_params") or {},
+                    sen_scopes=sen_label.SCOPES, sen_defaults=sen_label.DEFAULTS, sen_channels=sen_codes.CHANNELS, sen_table=settings.tables.sen_comment, params=svc.prefs.get("lt_params") or {},
                     data_dir=svc.prefs.get("cs_data_dir") or "", data_dir_default=str(cs_synth.DATA_DIR) if cs_synth.DATA_DIR.exists() else "",
                     has_key=bool(cfg.get("ai_api_key")), default_model=cfg.get("ai_model"), vision_model=llm.vision_model(cfg), files=files,
                     img_formats=img_label.EXPORT_FMTS, cot_formats=cot_gen.EXPORT_FORMATS,
