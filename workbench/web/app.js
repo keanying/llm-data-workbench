@@ -1839,7 +1839,7 @@
           ...(s.repair && s.repair.total ? [chip('补写', `${fmt(s.repair.ok + s.repair.review)} / ${fmt(s.repair.total)}`)] : [])])];
     const params = Object.entries(p).filter(([k, v]) => LT_PARAM[k] && v !== '' && v != null && v !== false && !(Array.isArray(v) && !v.length) && !(k === 'mode' && t.dataset !== 'cs'));
     const cols = sen ? [
-      { title: '#', dataIndex: 'n', width: 50, render: (v) => html`<span className="num muted">${v}</span>` },
+      { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
       { title: '评论', dataIndex: 'content', render: (v, r) => html`<div className="cell-2"><div className="ell sm" title=${v}>${v || html`<span className="muted">（正文为空）</span>`}</div>
         <div className="d ell">${[r.scenic_name, senCh(r.channel), r.images ? `${r.images} 张图` : ''].filter(Boolean).join(' · ')}</div></div>` },
       { title: '结果', dataIndex: 'sentiment', width: 170, render: (v, r) => (r.kind === 'failed' ? html`<${Tag} size="small" color="red">失败<//>`
@@ -1849,7 +1849,7 @@
       { title: '说明', dataIndex: 'flags', render: (v, r) => html`<div className="ell sm" style=${{ color: r.error ? '#c62828' : r.needs_review ? '#9a5b00' : undefined }} title=${r.error || (v || []).join('；')}>${r.error || (v || []).join('；') || '—'}</div>` },
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ] : img ? [
-      { title: '#', dataIndex: 'n', width: 50, render: (v) => html`<span className="num muted">${v}</span>` },
+      { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
       { title: '图片', dataIndex: 'image_url', width: 74, render: (v) => html`<img className="lb-thumb" src=${v} referrerpolicy="no-referrer" loading="lazy" alt="" />` },
       { title: '来源景区', dataIndex: 'scenic_name', render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div><div className="d ell">${r.poi_name || ''}</div></div>` },
       { title: '结果', dataIndex: 'result', width: 200, render: (v, r) => (r.kind === 'fail' ? html`<${Tag} size="small" color="red">失败<//>`
@@ -1857,7 +1857,7 @@
       { title: '说明', dataIndex: 'flags', render: (v, r) => html`<div className="ell sm" style=${{ color: r.error ? '#c62828' : r.needs_review ? '#9a5b00' : undefined }} title=${r.error || v.join('；')}>${r.error || v.join('；') || (r.calls > 1 ? `重写 ${r.calls - 1} 次后通过` : '—')}</div>` },
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ] : [
-      { title: '#', dataIndex: 'n', width: 56, render: (v) => html`<span className="num muted">${v}</span>` },
+      { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
       { title: '样本', dataIndex: 'kind', width: 110, render: (v, r) => { const [c, tx] = CS_KIND[v] || ['grey', v]; return html`<${Tag} color=${r.needs_review ? 'amber' : c} size="small">${r.needs_review ? '需复核' : tx}<//>`; } },
       { title: '思维链', dataIndex: 'cot', width: 84, render: (v, r) => (!v ? html`<span className="muted sm">—</span>` : html`<${Tag} size="small" color=${{ ok: 'green', review: 'amber', failed: 'red' }[v] || 'grey'}>${{ ok: '通过', review: '需复核', failed: '失败' }[v] || v}<//>`) },
       { title: '景区 / 资料', dataIndex: 'scenic_name', render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div>
@@ -1870,13 +1870,17 @@
     const toResults = () => go('label', { ds: t.dataset, view: 'results', ...(img || sen ? {} : { run_id: s.run_id || '' }) });
     const running = t.status === 'running';
     const last = (t.log || []).length ? t.log[t.log.length - 1].replace(/^\d\d:\d\d:\d\d /, '') : '';
-    const [showP, setShowP] = useState(false);
     return html`<div className="page">
       <div className="card lt-hero" style=${{ flex: 'none' }}>
         <div className="lt-top">
           <a className="lt-back" onClick=${onBack}><${Ic.IconArrowLeft} /> 标注任务</a>
           <h3><span className="muted num">#${t.id}</span> ${t.name}</h3>${ltTag(t.status)}
           <span className="muted sm ell">${LT_NAME[t.dataset]} · ${LT_ACT[t.action]}</span>
+          <${Help} title="任务参数" text=${[
+            ...params.map(([k, v]) => `${LT_PARAM[k]}：${ltVal(k, v)}`),
+            ...(s.plan ? [`自动配置：每版 ${fmt(s.plan.units)} 个生成单元，开始前已生成 ${fmt(s.plan.done_before)}；${(s.plan.passes || []).map((x, i) =>
+              `第 ${i + 1} 轮 ${p.mode === 'rewrite' && t.dataset === 'cs' ? `取 ${fmt(x.limit)} 通 × ${x.variants} 版` : `最多 ${x.variants} 版、${fmt(x.limit)} 条`}`).join('；') || '—'}`] : []),
+            `创建 ${(t.created_at || '').slice(5, 16) || '—'}${t.created_by ? ' · ' + t.created_by : ''}${t.started_at ? ' · 开始 ' + t.started_at.slice(5, 16) : ''}${t.finished_at ? ' → 结束 ' + t.finished_at.slice(5, 16) : ''}`]} />
           <span className="grow"></span>
           <${Button} icon=${html`<${Ic.IconArticle} />`} onClick=${toResults}>${img || sen ? '看标注结果' : '看本任务的标注结果'}<//>
           <${LtOps} t=${t} size="default" onChanged=${(r) => { if (r && r.deleted != null) onBack(); else refresh(); }} />
@@ -1897,17 +1901,6 @@
         <div className="lt-tiles">${chips}</div>
         ${t.action !== 'fill' && !sen && html`<${WatermarkLine} ds=${img ? 'img_label' : t.dataset === 'cs' ? (p.mode === 'expand' ? 'cs_expand' : 'cs_rewrite') : t.dataset === 'ge' ? 'guide_eval' : 'guide_narr'} tick=${t.status} />`}
         ${t.error && html`<${Notice} title=${t.status === 'failed' ? '任务失败' : '出过错'} err=${t.error} style=${{ marginTop: 10 }} />`}
-        <div className="lt-params">
-          <a className="sm" onClick=${() => setShowP((x) => !x)}><${showP ? Ic.IconChevronDown : Ic.IconChevronRight} size="small" /> 参数</a>
-          ${!showP && html`<span className="muted sm ell">${params.slice(0, 6).map(([k, v]) => `${LT_PARAM[k]} ${ltVal(k, v)}`).join(' · ')}</span>`}
-          <span className="grow"></span>
-          <span className="muted sm num nw">创建 ${(t.created_at || '—').slice(5, 16)}${t.created_by ? ' · ' + t.created_by : ''} · 开始 ${(t.started_at || '—').slice(5, 16)}${t.finished_at ? ' → 结束 ' + t.finished_at.slice(5, 16) : ''}</span>
-        </div>
-        ${showP && html`<div className="lt-pgrid">
-          ${params.map(([k, v]) => html`<div key=${k}><span>${LT_PARAM[k]}</span><b className="ell" title=${ltVal(k, v)}>${ltVal(k, v)}</b></div>`)}
-          ${s.plan && html`<div className="wide"><span>自动配置</span><b>每版 ${fmt(s.plan.units)} 个生成单元，开始前已生成 ${fmt(s.plan.done_before)}；${(s.plan.passes || []).map((x, i) =>
-            `第 ${i + 1} 轮 ${p.mode === 'rewrite' && t.dataset === 'cs' ? `取 ${fmt(x.limit)} 通 × ${x.variants} 版` : `最多 ${x.variants} 版、${fmt(x.limit)} 条`}`).join('；') || '—'}</b></div>`}
-        </div>`}
       </div>
       <div className="row2 lt-row fill">
         <${Card} title="处理记录" sub=${`最近 ${fmt(d.total_items)} 条`} note=${(d.items_note ? d.items_note + '；' : '') + '点一行看提示词和模型返回'} bodyClass="flush">

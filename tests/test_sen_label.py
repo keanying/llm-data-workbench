@@ -552,3 +552,6 @@ def test_resume_skips_rows_this_task_already_labeled(monkeypatch):
                        label=lambda r, *a: called.append(r["comment_uk"]) or dict(std={"x": 1}, uk=r["comment_uk"], status="ok", problems=[], elapsed=0, attempts=1))
     assert called == ["uk5", "uk6"] and len(labeled) == 6 and st["ok"] == 2
     assert any("跳过本任务已经标过的 4 条" in m for m in logs)
+    assert any(m.startswith("取第 5~6 号评论") and "跳过本任务已标" not in m and "重标已有标注 2" in m for m in logs)  # 实时：标到哪、重标还是新标
+    assert any(m.startswith("续跑：跳过本任务已经标过的") for m in logs) or any("跳过本任务已标 2 条" in m for m in logs)
+    assert any(m.startswith("进度 6 / 6（本轮处理 2：通过 2") and "评论表扫到 id 6" in m for m in logs)

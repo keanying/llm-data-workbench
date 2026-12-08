@@ -632,12 +632,28 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         return st
     progress(0, total)
     done, after, seen, skipped = 0, 0, set(), 0
+    t0, last = time.time(), [time.time(), 0, 0.0]  # 上次报进度的时间、条数；上次报「跳过」的时间
+    target = a.limit if (a.limit and labeled) else total
+
+    def overall():  # 整个任务的进度（续跑时含之前标的）
+        return min(int(labeled() or 0), target) if (a.limit and labeled) else done
+
+    def report(force=False):  # 每 10 条或 20 秒报一次进度
+        now = time.time()
+        if not force and done - last[1] < 10 and now - last[0] < 20:
+            return
+        last[0], last[1] = now, done
+        per = (now - t0) / done if done else 0  # 实际耗时 / 条（并发跑，比单条用时短）
+        left = max(0, target - overall())
+        eta = f"，预计还要 {_dur(per * left)}" if done and left else ""  # per 是墙钟时间 / 条，已含并发
+        log(f"进度 {overall():,} / {target:,}（本轮处理 {done}：通过 {st['ok']}、需复核 {st['review']}、失败 {st['failed']}"
+            f"{f'，跳过已标 {skipped:,}' if skipped else ''}）· 平均 {per:.1f} 秒 / 条{eta} · 评论表扫到 id {after}")
     while not should_stop() and (want := need()) > 0:
         with db.cursor() as cur:
             got = fetch(cur, a, after, min(200, want) if not done_ids else 200)
             if not got:
                 break
-            after = max(int(r["id"]) for r in got)
+            lo, after = min(int(r["id"]) for r in got), max(int(r["id"]) for r in got)
             rows = [r for r in got if r["comment_uk"] not in seen]
             mine = done_ids([r["comment_uk"] for r in rows]) if done_ids and rows else set()
             if mine:
@@ -645,7 +661,14 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
                 seen.update(mine)
                 rows = [r for r in rows if r["comment_uk"] not in mine][:want]
             if not rows:
+                if time.time() - last[2] > 5:  # 续跑时一批批跳过本任务已标的：不调模型，扫得快，隔几秒报一次扫到哪了
+                    last[2] = time.time()
+                    log(f"续跑：跳过本任务已经标过的 {skipped:,} 条，评论表扫到 id {after}，往后找没标过的…")
                 continue
+            redo = sum(1 for r in rows if _int0(r.get("label_review_flag")) != sen_codes.FLAG_NONE)
+            log(f"取第 {lo}~{after} 号评论：{len(got)} 条" + (f"，跳过本任务已标 {len(mine)} 条" if mine else "")
+                + f"，本批标 {len(rows)} 条（" + "、".join(x for x in (f"重标已有标注 {redo}" if redo else "", f"新标 {len(rows) - redo}" if len(rows) - redo else "") if x)
+                + f"）· 任务进度 {overall():,} / {target:,}")
             th = threads(cur, rows) if rows else {}
             orig = original_labels(cur, [r["comment_uk"] for r in rows]) if rows else {}
         snaps = {r["comment_uk"]: snapshot(r) for r in rows}  # 写回前表里的原值（覆盖前），第一次写思维链时存
@@ -677,10 +700,18 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
                     log(f"  {r.get('channel')}/{r.get('comment_id')} 失败：{'；'.join(res['problems'][:2])[:200]}")
                 on_item(dict(kind=res["status"], row=r, result=res, error=None if res["status"] != "failed" else res["problems"][0]))
                 progress(done, total)
+                report()
+    if done:
+        report(force=True)
     if skipped:
         log(f"跳过本任务已经标过的 {skipped} 条（续跑不重复调用模型）")
     log(f"SEN 完成：通过 {st['ok']}，需复核 {st['review']}，失败 {st['failed']}（未写回，下次再跑），写回评论表 {st['written']} 行")
     return st
+
+
+def _dur(sec):
+    sec = int(sec)
+    return f"{sec // 3600} 小时 {sec % 3600 // 60} 分" if sec >= 3600 else f"{sec // 60} 分 {sec % 60} 秒" if sec >= 60 else f"{sec} 秒"
 
 
 def light(it):
