@@ -389,3 +389,42 @@ def test_quote_of_empty_field():
     """引用空的已有标注列：quote 写 []、null、「[]（没有）」都算原文；有值的字段照旧逐字比对。"""
     assert standard._quote_ok([], "[]（没有）") and standard._quote_ok([], "[]") and standard._quote_ok(None, "null")
     assert not standard._quote_ok([], "天池") and not standard._quote_ok("好好好", "[]")
+
+
+def test_bad_json_retried_not_failed():
+    """模型返回的 JSON 坏了（修不好）：有重试机会就让模型重新输出，提示里说明上次 JSON 不合法；没有重试机会才算失败。"""
+    from workbench.core import llm
+    x = BY_ID["senl_ctrip_805192382_v1"]
+    prompts, answers = [], iter([None, model_answer(x)])
+
+    def call(text):
+        prompts.append(text)
+        a = next(answers)
+        if a is None:
+            return "", {}, llm.parse('{"perception": [], "reasoning": {"steps": [ ] } xx}')
+        return "", {}, a
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, retry=1, call=call)
+    assert res["status"] == "ok" and res["attempts"] == 2 and "上一次输出的不是合法 JSON" in prompts[1]
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, retry=0, call=lambda t: (_ for _ in ()).throw(llm.AIError("模型返回的 JSON 解析失败：x")))
+    assert res["status"] == "failed"
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, retry=1, call=lambda t: (_ for _ in ()).throw(RuntimeError("401 鉴权失败")))
+    assert res["status"] == "failed" and res["attempts"] == 1  # 网络 / 鉴权错误不白白重试
+
+
+@pytest.mark.parametrize("text,want", [
+    ('{"a": 1 "b": [1 2], "c": {"x": "y"} }', {"a": 1, "b": [1, 2], "c": {"x": "y"}}),
+    ('{"steps": [{"no": 1} {"no": 2}], "s": "他说 "好" 吧"}', {"steps": [{"no": 1}, {"no": 2}], "s": "他说 「好」 吧"}),
+    ('{"a": "x"\n "b": true}', {"a": "x", "b": True}),
+    ('{"a": "他说"好"", "b": "c" "d": null}', {"a": "他说「好」", "b": "c", "d": None}),
+    ('{"a": "引用 "七绝" 和 "x" 两首"}', {"a": "引用 「七绝」 和 「x」 两首"}),
+])
+def test_parse_repairs_missing_commas(text, want):
+    """模型 JSON 常见毛病：值之间漏逗号、字符串里夹英文双引号，两种一起出现也修得好。"""
+    from workbench.core import llm
+    assert llm.parse(text) == want
+
+
+def test_parse_error_shows_where():
+    from workbench.core import llm
+    with pytest.raises(llm.AIError, match="⟪此处⟫yy"):
+        llm.parse('{"a": "x" yy}')

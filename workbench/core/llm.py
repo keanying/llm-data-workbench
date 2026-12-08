@@ -259,14 +259,52 @@ def parse(text):
     a, b = t.find("{"), t.rfind("}")
     if a < 0 or b <= a:
         raise AIError("模型返回的不是 JSON：" + text[:200])
+    body = t[a:b + 1]
     try:
-        js = json.loads(t[a:b + 1])
+        js = json.loads(body)
     except json.JSONDecodeError as e:
-        try:  # 常见情况：字符串里夹了没转义的英文双引号（如 "七绝"）或换行，修一下再解析
-            js = json.loads(repair_json(t[a:b + 1]))
-        except json.JSONDecodeError:
-            raise AIError(f"模型返回的 JSON 解析失败：{e}；{text[:200]}") from e
+        # 常见情况：字符串里夹了没转义的英文双引号（如 "七绝"）或换行、两个值之间漏了逗号，修一下再解析。
+        # 先补逗号再修引号：漏逗号后面的 "键" 会被修引号的当成正文里的引号
+        js = None
+        for fix in (lambda x: repair_json(add_missing_commas(x)), lambda x: add_missing_commas(repair_json(add_missing_commas(x)))):
+            try:
+                js = json.loads(fix(body))
+                break
+            except json.JSONDecodeError:
+                continue
+        if js is None:
+            near = body[max(0, e.pos - 80):e.pos].replace("\n", " ")
+            raise AIError(f"模型返回的 JSON 解析失败：{e}；出错位置前：…{near}⟪此处⟫{body[e.pos:e.pos + 30]}…") from e
     return js
+
+
+_VALUE_END = set('"}]0123456789el')  # 一个值的最后一个字符（字符串 / 对象 / 数组 / 数字 / true false null）
+_VALUE_START = set('"{[-0123456789tfn')
+
+
+def add_missing_commas(s, limit=50):
+    """两个值 / 键值对之间漏了逗号（模型常见错误：`"a": 1 "b": 2`、`} {`）：只在前一个字符是值的结尾、
+    出错位置是值的开头时补一个逗号，字符串里面的内容不动；补不了就原样返回，由调用方报错。"""
+    for _ in range(limit):
+        try:
+            json.loads(s)
+            return s
+        except json.JSONDecodeError as e:
+            if not e.msg.startswith("Expecting ',' delimiter") or e.pos >= len(s) or s[e.pos] not in _VALUE_START:
+                return s
+            j = e.pos - 1
+            while j >= 0 and s[j] in " \t\r\n":
+                j -= 1
+            if j < 0 or s[j] not in _VALUE_END:
+                return s
+            s = s[:j + 1] + "," + s[j + 1:]
+    return s
+
+
+def _looks_key(s, i, nxt):
+    """位置 i 的引号开始的是不是一个「"短键名":」。"""
+    k = s.find('"', i + 1)
+    return 0 < k - i <= 40 and "\n" not in s[i:k] and nxt(k + 1) < len(s) and s[nxt(k + 1)] == ":"
 
 
 QUOTE_NOTE = "（字符串里需要引号时用「」，不要用英文双引号）"
@@ -292,6 +330,10 @@ def repair_json(s):
             return ch == ":"
         if ch in ("", "}", "]"):
             return True
+        if ch == '"' and stack and stack[-1] == "{":  # 漏了逗号、直接接下一个 "键": —— 前面那个引号是字符串结束（逗号由 add_missing_commas 补）
+            k = s.find('"', j + 1)
+            if 0 < k - j <= 40 and "\n" not in s[j:k]:
+                return nxt(k + 1) < n and s[nxt(k + 1)] == ":"
         if ch == ",":
             k = nxt(j + 1)
             return k >= n or s[k] in '"{[-0123456789tfn}]' or s[k:k + 2] == '\\"'
@@ -330,7 +372,7 @@ def repair_json(s):
         else:
             if c == '"':
                 in_str, open_q = True, True
-                is_key = bool(stack) and stack[-1] == "{" and expect_key
+                is_key = bool(stack) and stack[-1] == "{" and (expect_key or _looks_key(s, i, nxt))  # 漏逗号时下一个键前面没有 ,
             elif c in "{[":
                 stack.append(c)
                 expect_key = c == "{"

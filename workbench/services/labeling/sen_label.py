@@ -379,14 +379,18 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
         return out, meta, llm.parse(out)
     call = call or default_call
     best, prev, attempts = None, None, 0
-    for _ in range(retry + 1):
+    for i in range(retry + 1):
         attempts += 1
         try:
             _, _, js = call(build_prompt(base, note, prev, thread))
         except Exception as e:  # noqa: BLE001  调用失败 / JSON 修不好
-            if best is None:
-                return dict(std=None, status="failed", problems=[f"{type(e).__name__}: {e}"], elapsed=round(time.time() - t0, 1), attempts=attempts)
-            break
+            if best is not None:
+                break
+            if i < retry and _bad_json(e):  # 输出的 JSON 格式坏了（漏逗号、截断…）：用重试机会让模型重新输出，不直接算失败
+                prev = [f"上一次输出的不是合法 JSON（{str(e)[:160]}）。请重新输出完整、合法的 JSON：键值对、数组元素之间用英文逗号，"
+                        "字符串里需要引号时用「」，不要截断"]
+                continue
+            return dict(std=None, status="failed", problems=[f"{type(e).__name__}: {e}"], elapsed=round(time.time() - t0, 1), attempts=attempts)
         std, extra = assemble(base, js)
         probs = extra + standard.validate(std)
         why = _null((js or {}).get("review_reason")) if isinstance(js, dict) else None
@@ -397,6 +401,12 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
         prev = probs
     std, probs, why = best
     return _finish(std, probs, cfg, t0, attempts, review_reason=why)
+
+
+def _bad_json(e):
+    """模型调通了、但返回的 JSON 解析不了（可以让模型重来）；网络 / 鉴权之类的错误不算。"""
+    m = str(e)
+    return "JSON 解析失败" in m or "不是 JSON" in m
 
 
 def _thread_text(thread):
