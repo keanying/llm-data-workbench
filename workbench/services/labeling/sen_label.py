@@ -603,10 +603,12 @@ def delete_ids(uks, cur=None):
 
 # ---------------------------------------------------------------- 跑一批
 def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda d, t: None, on_item=lambda it: None, label=None,
-        labeled=None):
+        labeled=None, done_ids=None):
     """按条件取行、并发标注、逐条存思维链并写回。返回统计 {total, ok, review, failed, written}。
     labeled()：标注表（思维链表）里本任务现在有几条（标注任务传进来）。传了就按它标到「本次最多」：边标边审、删掉的会接着补；
-    不传就是老规矩，本次最多处理 limit 条。"""
+    不传就是老规矩，本次最多处理 limit 条。
+    done_ids(uks)：这几条里本任务（所有批次）已经标过的。续跑 / 服务重启后从表头重新取行，重标范围（flag 4 / 6）里本任务刚写回的
+    还是 4 / 6，不跳过就会把标过的再调一遍模型（条数不涨）。"""
     from workbench.core import db
     label = label or label_one
     with db.cursor() as cur:
@@ -629,10 +631,21 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
     if not total:
         return st
     progress(0, total)
-    done, after, seen = 0, 0, set()
+    done, after, seen, skipped = 0, 0, set(), 0
     while not should_stop() and (want := need()) > 0:
         with db.cursor() as cur:
-            rows = [r for r in fetch(cur, a, after, min(200, want)) if r["comment_uk"] not in seen]
+            got = fetch(cur, a, after, min(200, want) if not done_ids else 200)
+            if not got:
+                break
+            after = max(int(r["id"]) for r in got)
+            rows = [r for r in got if r["comment_uk"] not in seen]
+            mine = done_ids([r["comment_uk"] for r in rows]) if done_ids and rows else set()
+            if mine:
+                skipped += len(mine)
+                seen.update(mine)
+                rows = [r for r in rows if r["comment_uk"] not in mine][:want]
+            if not rows:
+                continue
             th = threads(cur, rows) if rows else {}
             orig = original_labels(cur, [r["comment_uk"] for r in rows]) if rows else {}
         snaps = {r["comment_uk"]: snapshot(r) for r in rows}  # 写回前表里的原值（覆盖前），第一次写思维链时存
@@ -640,9 +653,6 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         # 没被 AI 写过的行（flag 0）表里就是原值，照表取，不拿残留的思维链覆盖
         ai = (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW)
         rows = [dict(r, **orig[r["comment_uk"]]) if r["comment_uk"] in orig and _int0(r.get("label_review_flag")) in ai else r for r in rows]
-        if not rows:
-            break
-        after = max(int(r["id"]) for r in rows)
         seen.update(r["comment_uk"] for r in rows)
 
         def one(r):
@@ -667,6 +677,8 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
                     log(f"  {r.get('channel')}/{r.get('comment_id')} 失败：{'；'.join(res['problems'][:2])[:200]}")
                 on_item(dict(kind=res["status"], row=r, result=res, error=None if res["status"] != "failed" else res["problems"][0]))
                 progress(done, total)
+    if skipped:
+        log(f"跳过本任务已经标过的 {skipped} 条（续跑不重复调用模型）")
     log(f"SEN 完成：通过 {st['ok']}，需复核 {st['review']}，失败 {st['failed']}（未写回，下次再跑），写回评论表 {st['written']} 行")
     return st
 

@@ -527,3 +527,28 @@ def test_place_entity_must_be_named():
     assert not any("原文没提到" in p for p in standard._sen_problems({"content": "天池很美", "image_list": []},
                    {**bad, "entities": [dict(bad["entities"][0], quote="天池很美")]}))
     assert "T4-实体识别(6)" in sen_label.RULES
+
+
+def test_resume_skips_rows_this_task_already_labeled(monkeypatch):
+    """续跑 / 服务重启：重标范围里本任务刚写回的行还是 flag 4 / 6，从表头重新取时要跳过，不重复调模型；接着往后取没标过的。"""
+    import contextlib
+    from workbench.core import db
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    rows = [dict(table_row(x), id=i, comment_uk=f"uk{i}", label_review_flag=4) for i in range(1, 8)]
+
+    @contextlib.contextmanager
+    def cursor(*a, **k):
+        yield Cur()
+    monkeypatch.setattr(db, "cursor", cursor)
+    monkeypatch.setattr(sen_label, "count", lambda a, cur: len(rows))
+    monkeypatch.setattr(sen_label, "fetch", lambda cur, a, after, n: [r for r in rows if r["id"] > after][:2])  # 一页 2 条
+    monkeypatch.setattr(sen_label, "threads", lambda cur, rs: {})
+    monkeypatch.setattr(sen_label, "original_labels", lambda cur, uks: {})
+    labeled = {"uk1", "uk2", "uk3", "uk4"}  # 重启前本任务已经标了 4 条
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="", snap=None: labeled.add(res["uk"]) or 1)
+    called, logs = [], []
+    st = sen_label.run(sen_label.args({"scope": "redo", "limit": 6}), {"ai_model": "m"}, log=logs.append, labeled=lambda: len(labeled),
+                       done_ids=lambda uks: {u for u in uks if u in labeled},
+                       label=lambda r, *a: called.append(r["comment_uk"]) or dict(std={"x": 1}, uk=r["comment_uk"], status="ok", problems=[], elapsed=0, attempts=1))
+    assert called == ["uk5", "uk6"] and len(labeled) == 6 and st["ok"] == 2
+    assert any("跳过本任务已经标过的 4 条" in m for m in logs)

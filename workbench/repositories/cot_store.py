@@ -145,6 +145,31 @@ def all_ids(dataset, cur=None):
         raise
 
 
+def ids_in_runs(dataset, ids, run_ids, cur=None):
+    """这些 ID 里，思维链是这几个批次（run_id）写的：续跑时跳过本任务已经标过的。表还没建返回空集。"""
+    ids, runs = [str(x) for x in ids if x], [str(x) for x in run_ids if x]
+    if not ids or not runs:
+        return set()
+
+    def go(c):
+        out = set()
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            c.execute(f"SELECT record_id FROM {TABLE} WHERE dataset = %s AND record_id IN ({','.join(['%s'] * len(chunk))})"
+                      f" AND run_id IN ({','.join(['%s'] * len(runs))})", [dataset, *chunk, *runs])
+            out |= {r["record_id"] if isinstance(r, dict) else r[0] for r in c.fetchall()}
+        return out
+    try:
+        if cur is not None:
+            return go(cur)
+        with cursor() as c:
+            return go(c)
+    except Exception as e:  # noqa: BLE001
+        if "doesn't exist" in str(e) or "1146" in str(e):
+            return set()
+        raise
+
+
 def have(dataset, ids):
     """这些 ID 里已经有思维链的（补写时跳过）。"""
     return set(load(dataset, ids))
