@@ -97,6 +97,9 @@ a:hover { color: var(--semi-color-link-hover); }
 /* 表单：左边标签，右边一行控件 */
 .form { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px 12px; align-items: center; padding-top: 4px; }
 .form .f-l { color: var(--ink-2); font-size: 13px; font-weight: 500; }
+.form .f-l { white-space: nowrap; }
+.f-l .help, h4 .help, .cell-2 .d .help, .ttl .help, .exp-opt b .help, .set-store .help, .dm-t .help { margin-left: 3px; display: inline-flex; vertical-align: -2px; font-weight: 400; }
+.ttl { display: inline-flex; align-items: center; gap: 2px; }
 .form .f-c { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .num { font-variant-numeric: tabular-nums; }
