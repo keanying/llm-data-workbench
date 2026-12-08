@@ -568,3 +568,32 @@ def test_edit_task_params_and_name(client):
     assert client.patch(f"/api/lt/tasks/{cs}", json=dict(params=dict(count=80, mode="expand"))).status_code == 400
     assert client.patch(f"/api/lt/tasks/{cs}", json=dict(params=dict(count=80, mode="rewrite"))).status_code == 200
     assert st.rows[cs]["params"]["count"] == 80
+
+
+def test_same_as_aligns_collation():
+    """跨表比较把一侧转成另一列的排序规则（客户表 0900_ai_ci、工作台表 general_ci 直接比会报 1267）。"""
+    from workbench.core import db
+
+    class Cur:
+        def __init__(self, row):
+            self.row, self.n = row, 0
+
+        def execute(self, sql, args):
+            self.n += 1
+            self.args = args
+
+        def fetchone(self):
+            return self.row
+    db._COLL.clear()
+    cur = Cur(dict(cs="utf8mb4", co="utf8mb4_0900_ai_ci"))
+    assert db.same_as(cur, "w.record_id", "`crm`.`sess`", "session_id") == "CONVERT(w.record_id USING utf8mb4) COLLATE utf8mb4_0900_ai_ci"
+    assert cur.args == ("crm", "sess", "session_id")
+    db.same_as(cur, "x", "`crm`.`sess`", "session_id")
+    assert cur.n == 1  # 有缓存
+    bad = Cur(dict(cs="utf8mb4", co="x; DROP"))
+    assert db.same_as(bad, "w.k", "t2", "c") == "w.k"  # 名字不合法 / 查不到就原样
+    assert db.same_as(Cur(None), "w.k", "t3", "c") == "w.k"
+    db._COLL.clear()
+    from workbench.services.fix import data_clean
+    sql, _ = data_clean._cs_where(data_clean.DATASETS["cs_rewrite"], "review", cur)
+    assert "COLLATE utf8mb4_0900_ai_ci" in sql

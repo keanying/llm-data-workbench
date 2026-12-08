@@ -170,7 +170,7 @@ def count_labeled(a, cur=None):
     w, ps = where(a)
     try:
         cur.execute(f"SELECT COUNT(*) AS n FROM {table()} t WHERE {w} AND EXISTS "
-                    f"(SELECT 1 FROM {cot_store.TABLE} c WHERE c.dataset = %s AND c.record_id = t.comment_uk)", ps + [DATASET])
+                    f"(SELECT 1 FROM {cot_store.TABLE} c WHERE c.dataset = %s AND c.record_id = {db.same_as(cur, 't.comment_uk', cot_store.TABLE, 'record_id')})", ps + [DATASET])
         return int(cur.fetchone()["n"])
     except Exception as e:  # noqa: BLE001
         if "doesn't exist" in str(e) or "1146" in str(e):

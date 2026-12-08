@@ -704,6 +704,12 @@ def _t(name):
     return db.ident(name)
 
 
+def _same(cur, expr, name):
+    """跨表比较 label_task_id：把 expr 转成表 name 的 label_task_id 的排序规则（两张表规则不同也不报 1267）。"""
+    from workbench.core import db
+    return db.same_as(cur, expr, _t(name), "label_task_id")
+
+
 def ddl():
     from workbench.repositories.table_docs import commented
     return [commented(d) for d in [
@@ -818,7 +824,7 @@ def done_count():
         ensure_tables(cur)
         watermark.ensure(cur)
         cur.execute(f"""SELECT COUNT(*) n FROM (SELECT label_task_id k FROM {_t(TASK_TABLE)}
-                        UNION SELECT gen_key FROM {watermark.TABLE} WHERE dataset='img_label' AND status IN ('done','skipped')) u""")
+                        UNION SELECT {_same(cur, 'gen_key', TASK_TABLE)} FROM {watermark.TABLE} WHERE dataset='img_label' AND status IN ('done','skipped')) u""")
         return int(cur.fetchone()["n"] or 0)
 
 
@@ -974,7 +980,7 @@ def export_iter(f, fmt="full_jsonl"):
                 else:
                     sub = f"SELECT t.label_task_id FROM {_t(TASK_TABLE)} t{sql}" + (f" ORDER BY t.travel_date, t.label_task_id LIMIT {lim}" if lim else "")
                     order = {"candidates": "candidate_no", "features": "feature_seq", "steps": "step_no"}[k]
-                    cur.execute(f"SELECT c.* FROM {_t(TABLE_OF[k])} c JOIN ({sub}) s ON s.label_task_id = c.label_task_id "
+                    cur.execute(f"SELECT c.* FROM {_t(TABLE_OF[k])} c JOIN ({sub}) s ON c.label_task_id = {_same(cur, 's.label_task_id', TABLE_OF[k])} "
                                 f"ORDER BY c.label_task_id, c.{order}", p)
                 buf = io.StringIO()
                 w = None
@@ -1044,7 +1050,7 @@ def clear(scope="all"):
         cur.execute(f"SELECT COUNT(*) n FROM {_t(TASK_TABLE)}{cond}")
         n = int(cur.fetchone()["n"])
         for k in ("candidates", "features", "steps"):
-            cur.execute(f"DELETE FROM {_t(TABLE_OF[k])} WHERE label_task_id IN (SELECT label_task_id FROM (SELECT label_task_id FROM {_t(TASK_TABLE)}{cond}) x)")
+            cur.execute(f"DELETE FROM {_t(TABLE_OF[k])} WHERE label_task_id IN (SELECT {_same(cur, 'label_task_id', TABLE_OF[k])} FROM (SELECT label_task_id FROM {_t(TASK_TABLE)}{cond}) x)")
         cur.execute(f"SELECT label_task_id FROM {_t(TASK_TABLE)}{cond}")
         ids = [r["label_task_id"] for r in cur.fetchall()]
         cur.execute(f"DELETE FROM {_t(TASK_TABLE)}{cond}")
