@@ -165,6 +165,7 @@ DOCS = {
         "dataset": "数据集：cs_label / ge_label / nar_label / sen_label / rec_label", "record_id": "样本ID（session_id / eval_task_id / request_id / comment_uk）",
         "status": "校验状态：ok-通过 review-需复核", "needs_review": "是否需复核：0-否 1-是", "model": "标注用的模型", "prompt_version": "提示词版本",
         "run_id": "产出它的标注任务", "problems": "校验问题（JSON 数组）", "std_json": "标准 JSON：感知 + 五步推理 + 结果",
+        "src_snapshot": "第一次写回前源表这一行的原值（SEN：AI 结果列 + label_review_flag），清理 / 删除时原样还原；只在第一次写入时存",
         "created_at": "首次写入时间", "updated_at": "最后更新时间",
     }),
     "label_run": ("AI 标注任务（一个任务一行：参数、状态、进度、统计、日志）", {

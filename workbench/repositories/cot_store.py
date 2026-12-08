@@ -19,6 +19,7 @@ DDL = commented(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   model VARCHAR(128) NULL, prompt_version VARCHAR(32) NULL, run_id VARCHAR(40) NULL,
   problems TEXT NULL COMMENT '校验问题（JSON 数组）',
   std_json LONGTEXT NOT NULL COMMENT 'ai-label/2.0 标准 JSON（感知 + 五步推理 + 结果）',
+  src_snapshot LONGTEXT NULL COMMENT '第一次写回前源表这一行的原值（SEN：AI 结果列 + label_review_flag），清理 / 删除时原样还原；只在第一次写入时存',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (dataset, record_id), KEY idx_status (dataset, status), KEY idx_updated (dataset, updated_at), KEY idx_run (dataset, run_id)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='生成数据的多模态思维链（ai-label/2.0 标准 JSON）'""")
@@ -40,20 +41,30 @@ def ensure_run_index(cur):
         cur.execute(f"ALTER TABLE {TABLE} ADD KEY idx_run (dataset, run_id)")
 
 
-def save(cur, std, status, problems=(), run_id=""):
-    """存一条（同一条记录再来一次就覆盖）。cur 用写生成记录的同一个连接。"""
+def ensure_snapshot_col(cur):
+    """老库补 src_snapshot 列（SEN 写回前源表原值的备份）。"""
+    cur.execute(f"SHOW COLUMNS FROM {TABLE} LIKE 'src_snapshot'")
+    if not cur.fetchall():
+        cur.execute(f"ALTER TABLE {TABLE} ADD COLUMN src_snapshot LONGTEXT NULL COMMENT '第一次写回前源表这一行的原值，清理 / 删除时原样还原' AFTER std_json")
+
+
+def save(cur, std, status, problems=(), run_id="", snapshot=None):
+    """存一条（同一条记录再来一次就覆盖）。cur 用写生成记录的同一个连接。
+    snapshot：写回会覆盖源表的列时，第一次写回前这一行的原值（dict）；只在第一次插入时存，重标不覆盖（否则存进去的就是上次 AI 的结果）。"""
     key = id(cur.connection) if hasattr(cur, "connection") else None
     if key not in _READY:
         cur.execute(DDL)
+        ensure_snapshot_col(cur)
         _READY.add(key)
     m = std.get("meta") or {}
-    cur.execute(f"""INSERT INTO {TABLE} (dataset, record_id, status, needs_review, model, prompt_version, run_id, problems, std_json)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+    snap = None if snapshot is None else json.dumps(snapshot, ensure_ascii=False, default=str)
+    cur.execute(f"""INSERT INTO {TABLE} (dataset, record_id, status, needs_review, model, prompt_version, run_id, problems, std_json, src_snapshot)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                     ON DUPLICATE KEY UPDATE status=VALUES(status), needs_review=VALUES(needs_review), model=VALUES(model),
                     prompt_version=VALUES(prompt_version), run_id=VALUES(run_id), problems=VALUES(problems), std_json=VALUES(std_json)""",
                 (m.get("dataset"), str(m.get("source_record_id"))[:96], status, int(bool((std.get("quality") or {}).get("needs_review"))),
                  (m.get("model") or None) and str(m["model"])[:128], m.get("prompt_version"), (run_id or None) and str(run_id)[:40],
-                 json.dumps(list(problems), ensure_ascii=False), json.dumps(std, ensure_ascii=False)))
+                 json.dumps(list(problems), ensure_ascii=False), json.dumps(std, ensure_ascii=False), snap))
 
 
 def load(dataset, ids, cur=None):
@@ -80,6 +91,57 @@ def load(dataset, ids, cur=None):
     except Exception as e:  # noqa: BLE001
         if "doesn't exist" in str(e) or "1146" in str(e):
             return {}
+        raise
+
+
+def snapshots(dataset, ids, cur=None):
+    """有思维链的记录 → 第一次写回前的源表原值：{record_id: dict 或 None（老数据没存）}。没有思维链的不在结果里。不取 std_json。"""
+    ids = [str(x) for x in ids if x is not None]
+    if not ids:
+        return {}
+
+    def run(c, col):
+        out = {}
+        for i in range(0, len(ids), 1000):
+            chunk = ids[i:i + 1000]
+            c.execute(f"SELECT record_id, {col} AS snap FROM {TABLE} WHERE dataset = %s AND record_id IN ({','.join(['%s'] * len(chunk))})",
+                      [dataset, *chunk])
+            for r in c.fetchall():
+                rid, js = (r["record_id"], r["snap"]) if isinstance(r, dict) else r
+                out[rid] = json.loads(js) if js else None
+        return out
+
+    def go(c):
+        try:
+            return run(c, "src_snapshot")
+        except Exception as e:  # noqa: BLE001
+            if "1054" in str(e) or "Unknown column" in str(e):  # 老表还没这一列
+                return run(c, "NULL")
+            raise
+    try:
+        if cur is not None:
+            return go(cur)
+        with cursor() as c:
+            return go(c)
+    except Exception as e:  # noqa: BLE001
+        if "doesn't exist" in str(e) or "1146" in str(e):
+            return {}
+        raise
+
+
+def all_ids(dataset, cur=None):
+    """这个数据集所有有思维链的记录 ID（表还没建返回 []）。"""
+    def go(c):
+        c.execute(f"SELECT record_id FROM {TABLE} WHERE dataset = %s", (dataset,))
+        return [r["record_id"] if isinstance(r, dict) else r[0] for r in c.fetchall()]
+    try:
+        if cur is not None:
+            return go(cur)
+        with cursor() as c:
+            return go(c)
+    except Exception as e:  # noqa: BLE001
+        if "doesn't exist" in str(e) or "1146" in str(e):
+            return []
         raise
 
 

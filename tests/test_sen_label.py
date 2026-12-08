@@ -217,7 +217,7 @@ def test_run_fetches_paging_columns(monkeypatch):
         yield curs[-1]
     monkeypatch.setattr(db, "cursor", cursor)
     monkeypatch.setattr(sen_label, "count", lambda a, cur: 1)
-    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="": 1)
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="", snap=None: 1)
     st = sen_label.run(sen_label.args({"scope": "todo", "channel": "ctrip"}), {"ai_model": "m"},
                        label=lambda r, cfg, run_id, retry, th: sen_label.label_one(r, cfg, run_id, retry, th, call=fake_call([model_answer(x)])))
     assert st["ok"] == 1 and st["failed"] == 0 and st["written"] == 1
@@ -268,16 +268,97 @@ def test_original_labels_kept_on_redo_and_restored_on_clear(monkeypatch):
     from workbench.repositories import cot_store
     x = BY_ID["senl_ctrip_805192382_v1"]  # raw 里有原标注：正向 / 1 / 天池很美、清晰可见
     stored = {x["meta"]["source_record_id"]: x}
+    stored["other"] = dict(x, raw={})  # 有思维链但 raw 里没原值
     monkeypatch.setattr(cot_store, "load", lambda ds, uks, cur=None: {u: stored[u] for u in uks if u in stored})
+    monkeypatch.setattr(cot_store, "snapshots", lambda ds, uks, cur=None: {u: None for u in uks if u in stored})  # 老思维链：没存备份
     monkeypatch.setattr(cot_store, "delete", lambda ds, uks: None)
     uk = x["meta"]["source_record_id"]
     assert sen_label.original_labels(None, [uk, "nope"]) == {uk: {k: x["raw"][k] for k in standard.SEN_TABLE_LABEL_COLS}}
     cur = Cur()
-    n = sen_label._restore(cur, [uk, "other"])
+    n, chained = sen_label._restore(cur, [uk, "other", "client"])
     (sql1, ps1), (sql2, ps2) = cur.sql
     assert "`sentiment_label` = %s" in sql1 and ps1[:2] == ["正向", 1] and json.loads(ps1[4]) == ["天池很美", "清晰可见"] and ps1[-1] == uk
     assert "`attribution_details` = NULL" in sql1 and "label_review_flag IN (4,6)" in sql1  # 人工复核过的不动
     assert "`sentiment_label` = NULL" in sql2 and ps2 == ["other"] and n == 0  # 替身游标不回行数
+    assert sorted(chained) == sorted([uk, "other"]) and not any("client" in ps for _, ps in cur.sql)  # 没思维链的不动
+
+
+def _client_row(flag):
+    return {"comment_uk": f"uk{flag}", "sentiment_label": "正向", "sentiment_score": 1, "dimension_tags": '[{"dim1": "景观"}]',
+            "entity_tags": "[]", "keyword_tags": '["好看"]', "aggregation_keyword_tags": '["景色好"]',
+            "attribution_details": '[{"word": "好看"}]', "label_review_flag": flag}
+
+
+def test_restore_from_snapshot_puts_client_labels_and_flag_back(monkeypatch):
+    """客户自己的 AI 标过的行（flag 6）被工作台重标后清掉：7 个 AI 结果列和 flag 原样回去，聚合关键词 / 归因也不丢。"""
+    from workbench.repositories import cot_store
+    row = _client_row(6)
+    snap = json.loads(json.dumps(sen_label.snapshot(row)))  # 存进库再读出来
+    assert snap["label_review_flag"] == 6 and snap["aggregation_keyword_tags"] == '["景色好"]'
+    monkeypatch.setattr(cot_store, "snapshots", lambda ds, uks, cur=None: {"uk6": snap} if "uk6" in uks else {})
+    cur = Cur()
+    n, chained = sen_label._restore(cur, ["uk6", "client"])
+    (sql, ps), = cur.sql
+    assert chained == ["uk6"] and ps == ["正向", 1, '[{"dim1": "景观"}]', "[]", '["好看"]', '["景色好"]', '[{"word": "好看"}]', 6, "uk6"]
+    assert "label_review_flag = %s" in sql and "label_review_flag IN (4,6)" in sql
+
+
+def test_clear_and_delete_skip_client_rows_without_chain(monkeypatch):
+    """flag 4 / 6 里没有工作台思维链的（客户自己的 AI 标的）：清理 / 删除都不动、不算数。"""
+    from workbench.repositories import cot_store
+    deleted = []
+
+    class C(Cur):
+        def fetchall(self):
+            return [{"comment_uk": u} for u in ("mine", "client1", "client2")] if self.sql and self.sql[-1][0].startswith("SELECT comment_uk") else []
+    monkeypatch.setattr(cot_store, "snapshots", lambda ds, uks, cur=None: {"mine": sen_label.snapshot(_client_row(4))} if "mine" in uks else {})
+    monkeypatch.setattr(cot_store, "delete", lambda ds, uks: deleted.append(list(uks)))
+    monkeypatch.setattr(cot_store, "run_ids", lambda ds, uks: {"r1": 1} if "mine" in uks else {})
+    monkeypatch.setattr(cot_store, "all_ids", lambda ds, cur=None: ["mine"])
+    cur = C()
+    assert sen_label.clear(sen_label.args({}), cur) == 1 and deleted == [["mine"]]
+    sel = [(q, ps) for q, ps in cur.sql if q.startswith("SELECT comment_uk")]
+    assert sel and sel[0][1][-1] == "mine" and "label_review_flag IN (%s,%s)" in sel[0][0]  # 从思维链出发，不扫客户的 4 / 6
+    cur = C()
+    sen_label.clear(sen_label.args({"scope": "review"}), cur)
+    assert "label_review_flag IN (%s)" in cur.sql[0][0] and cur.sql[0][1][0] == 6  # 清理需复核的只动 flag 6
+    assert all("client" not in str(ps) for _, ps in cur.sql[1:])
+    deleted.clear()
+    assert sen_label.delete_ids(["client1"], C()) == (0, {}) and deleted == []
+    assert sen_label.delete_ids(["mine", "client1"], C())[1] == {"r1": 1} and deleted == [["mine"]]
+
+
+def test_run_saves_snapshot_of_table_values(monkeypatch):
+    """重标客户已有标注（flag 4）：写回前表里的 7 列和 flag 作为备份交给 save。"""
+    import contextlib
+    from workbench.core import db
+    row = dict(table_row(BY_ID["senl_ctrip_804326447_v1"]), **{k: v for k, v in _client_row(4).items() if k != "comment_uk"}, id=1)
+
+    @contextlib.contextmanager
+    def cursor(*a, **k):
+        yield Cur()
+    monkeypatch.setattr(db, "cursor", cursor)
+    monkeypatch.setattr(sen_label, "count", lambda a, cur: 1)
+    monkeypatch.setattr(sen_label, "fetch", lambda cur, a, after, n: [dict(row)] if not after else [])
+    monkeypatch.setattr(sen_label, "threads", lambda cur, rs: {})
+    monkeypatch.setattr(sen_label, "original_labels", lambda cur, uks: {})
+    got = []
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="", snap=None: got.append(snap) or 1)
+    seen = []
+    sen_label.run(sen_label.args({"scope": "redo"}), {"ai_model": "m"},
+                  label=lambda r, *a: seen.append(standard.sen_raw(r)) or dict(std={"x": 1}, status="ok", problems=[], elapsed=0, attempts=0))
+    assert seen[0]["sentiment_label"] == "正向" and seen[0]["keyword_tags"] == ["好看"]  # 已有标注照表取
+    assert got == [sen_label.snapshot(row)] and got[0]["label_review_flag"] == 4 and got[0]["attribution_details"] == '[{"word": "好看"}]'
+
+
+def test_cot_save_keeps_first_snapshot():
+    """备份只在第一次插入时存：重标（ON DUPLICATE KEY UPDATE）不改 src_snapshot，不然存进去的就是上次 AI 的结果。"""
+    from workbench.repositories import cot_store
+    cur = Cur()
+    cot_store.save(cur, {"meta": {"dataset": "sen_label", "source_record_id": "u"}}, "ok", [], "r", snapshot={"label_review_flag": 4})
+    sql, ps = cur.sql[-1]
+    assert "src_snapshot" in sql.split("ON DUPLICATE")[0] and "src_snapshot" not in sql.split("ON DUPLICATE")[1]
+    assert json.loads(ps[-1]) == {"label_review_flag": 4}
 
 
 @pytest.mark.parametrize("flag,want", [(0, "正向"), (4, None), (6, None)])
@@ -297,7 +378,7 @@ def test_existing_labels_from_table_unless_ai_wrote_them(monkeypatch, flag, want
     monkeypatch.setattr(sen_label, "fetch", lambda cur, a, after, n: [dict(row)] if not after else [])
     monkeypatch.setattr(sen_label, "threads", lambda cur, rs: {})
     monkeypatch.setattr(sen_label, "original_labels", lambda cur, uks: {uk: {k: (None if k.startswith("sentiment_") else []) for k in standard.SEN_TABLE_LABEL_COLS}})
-    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="": 1)
+    monkeypatch.setattr(sen_label, "save", lambda cur, res, run_id="", snap=None: 1)
     seen = []
     sen_label.run(sen_label.args({"scope": "redo"}), {"ai_model": "m"},
                   label=lambda r, *a: seen.append(standard.sen_raw(r)["sentiment_label"]) or dict(std=None, status="ok", problems=[], elapsed=0, attempts=0))
@@ -308,3 +389,42 @@ def test_quote_of_empty_field():
     """引用空的已有标注列：quote 写 []、null、「[]（没有）」都算原文；有值的字段照旧逐字比对。"""
     assert standard._quote_ok([], "[]（没有）") and standard._quote_ok([], "[]") and standard._quote_ok(None, "null")
     assert not standard._quote_ok([], "天池") and not standard._quote_ok("好好好", "[]")
+
+
+def test_bad_json_retried_not_failed():
+    """模型返回的 JSON 坏了（修不好）：有重试机会就让模型重新输出，提示里说明上次 JSON 不合法；没有重试机会才算失败。"""
+    from workbench.core import llm
+    x = BY_ID["senl_ctrip_805192382_v1"]
+    prompts, answers = [], iter([None, model_answer(x)])
+
+    def call(text):
+        prompts.append(text)
+        a = next(answers)
+        if a is None:
+            return "", {}, llm.parse('{"perception": [], "reasoning": {"steps": [ ] } xx}')
+        return "", {}, a
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, retry=1, call=call)
+    assert res["status"] == "ok" and res["attempts"] == 2 and "上一次输出的不是合法 JSON" in prompts[1]
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, retry=0, call=lambda t: (_ for _ in ()).throw(llm.AIError("模型返回的 JSON 解析失败：x")))
+    assert res["status"] == "failed"
+    res = sen_label.label_one(table_row(x), {"ai_model": "m"}, retry=1, call=lambda t: (_ for _ in ()).throw(RuntimeError("401 鉴权失败")))
+    assert res["status"] == "failed" and res["attempts"] == 1  # 网络 / 鉴权错误不白白重试
+
+
+@pytest.mark.parametrize("text,want", [
+    ('{"a": 1 "b": [1 2], "c": {"x": "y"} }', {"a": 1, "b": [1, 2], "c": {"x": "y"}}),
+    ('{"steps": [{"no": 1} {"no": 2}], "s": "他说 "好" 吧"}', {"steps": [{"no": 1}, {"no": 2}], "s": "他说 「好」 吧"}),
+    ('{"a": "x"\n "b": true}', {"a": "x", "b": True}),
+    ('{"a": "他说"好"", "b": "c" "d": null}', {"a": "他说「好」", "b": "c", "d": None}),
+    ('{"a": "引用 "七绝" 和 "x" 两首"}', {"a": "引用 「七绝」 和 「x」 两首"}),
+])
+def test_parse_repairs_missing_commas(text, want):
+    """模型 JSON 常见毛病：值之间漏逗号、字符串里夹英文双引号，两种一起出现也修得好。"""
+    from workbench.core import llm
+    assert llm.parse(text) == want
+
+
+def test_parse_error_shows_where():
+    from workbench.core import llm
+    with pytest.raises(llm.AIError, match="⟪此处⟫yy"):
+        llm.parse('{"a": "x" yy}')

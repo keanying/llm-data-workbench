@@ -28,6 +28,7 @@ PROMPT_VERSION = "sen_label_v4"  # v4：与景区无关不移除、整体情感�
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
 SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）"}
+# flag 4 / 6 也包括客户自己的 AI 已经标过的行：重标时已有标注照表取，写回前的原值备份在思维链表里，清理时原样还原
 SCOPE_FLAGS = {"todo": (sen_codes.FLAG_NONE,), "review": (sen_codes.FLAG_AI_REVIEW,), "redo": (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW)}
 AI_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags", "aggregation_keyword_tags", "attribution_details"]
 EXAMPLE_ID = "senl_ctrip_684170023_v1"  # 提示词里的示例：图文评论，感知 + 推理 + 结果都有
@@ -378,14 +379,18 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
         return out, meta, llm.parse(out)
     call = call or default_call
     best, prev, attempts = None, None, 0
-    for _ in range(retry + 1):
+    for i in range(retry + 1):
         attempts += 1
         try:
             _, _, js = call(build_prompt(base, note, prev, thread))
         except Exception as e:  # noqa: BLE001  调用失败 / JSON 修不好
-            if best is None:
-                return dict(std=None, status="failed", problems=[f"{type(e).__name__}: {e}"], elapsed=round(time.time() - t0, 1), attempts=attempts)
-            break
+            if best is not None:
+                break
+            if i < retry and _bad_json(e):  # 输出的 JSON 格式坏了（漏逗号、截断…）：用重试机会让模型重新输出，不直接算失败
+                prev = [f"上一次输出的不是合法 JSON（{str(e)[:160]}）。请重新输出完整、合法的 JSON：键值对、数组元素之间用英文逗号，"
+                        "字符串里需要引号时用「」，不要截断"]
+                continue
+            return dict(std=None, status="failed", problems=[f"{type(e).__name__}: {e}"], elapsed=round(time.time() - t0, 1), attempts=attempts)
         std, extra = assemble(base, js)
         probs = extra + standard.validate(std)
         why = _null((js or {}).get("review_reason")) if isinstance(js, dict) else None
@@ -396,6 +401,12 @@ def label_one(row, cfg, run_id="", retry=1, thread=None, call=None, fetch=None):
         prev = probs
     std, probs, why = best
     return _finish(std, probs, cfg, t0, attempts, review_reason=why)
+
+
+def _bad_json(e):
+    """模型调通了、但返回的 JSON 解析不了（可以让模型重来）；网络 / 鉴权之类的错误不算。"""
+    m = str(e)
+    return "JSON 解析失败" in m or "不是 JSON" in m
 
 
 def _thread_text(thread):
@@ -426,9 +437,15 @@ def writeback(cur, std):
     return cur.rowcount
 
 
-def save(cur, res, run_id=""):
+def snapshot(row):
+    """写回前表里这一行的原值（AI 结果列 + flag）：存进思维链表（只存第一次），清理 / 删除时原样还原。
+    客户自己的 AI 已经标过的行（flag 4 / 6）重标后清掉，回到客户原来的标注和 flag。"""
+    return {**{c: row.get(c) for c in AI_COLS}, "label_review_flag": _int0(row.get("label_review_flag"))}
+
+
+def save(cur, res, run_id="", snap=None):
     from workbench.repositories import cot_store
-    cot_store.save(cur, res["std"], res["status"], res["problems"], run_id)
+    cot_store.save(cur, res["std"], res["status"], res["problems"], run_id, snapshot=snap)
     return writeback(cur, res["std"])
 
 
@@ -461,46 +478,89 @@ def original_labels(cur, uks):
     return out
 
 
+def _db_val(v):
+    return json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else v
+
+
 def _restore(cur, uks):
-    """AI 结果列还原：有原值的（思维链 raw 里存着）写回原值，聚合关键词 / 归因没有原值置空；没有思维链的整列置空。flag 回 0。人工复核过的不动。"""
-    orig = original_labels(cur, uks)
+    """只还原工作台标过（有思维链）的行，返回 (还原的行数, 有思维链的 comment_uk)：
+    存了写回前原值备份的 → AI 结果列和 flag 原样写回（客户原来的标注和 4 / 6 都回来）；
+    老思维链没备份的 → 5 个标注列取 raw 里的原值，聚合关键词 / 归因置空，flag 回 0；raw 也没有的整列置空。
+    没有思维链的行（客户自己的 AI 标的 flag 4 / 6）一律不动；人工复核过的不动。"""
+    from workbench.repositories import cot_store
+    snaps = cot_store.snapshots(DATASET, uks, cur)
+    if not snaps:
+        return 0, []
     human_ok = f"AND label_review_flag IN ({sen_codes.FLAG_AI_OK},{sen_codes.FLAG_AI_REVIEW})"
     n = 0
+    for uk, sn in snaps.items():
+        if not sn:
+            continue
+        v = {c: _db_val(sn.get(c)) for c in AI_COLS}
+        flag = sn.get("label_review_flag")
+        flag = flag if flag in (sen_codes.FLAG_NONE, sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW) else sen_codes.FLAG_NONE
+        n += cur.execute(f"UPDATE {table()} SET {', '.join(f'`{c}` = %s' for c in v)}, label_review_flag = %s WHERE comment_uk = %s {human_ok}",
+                         [*v.values(), flag, uk]) or 0
+    old = [u for u, sn in snaps.items() if not sn]
+    orig = original_labels(cur, old) if old else {}
     for uk, o in orig.items():
         v = {"sentiment_label": o["sentiment_label"] or None, "sentiment_score": o["sentiment_score"] if isinstance(o["sentiment_score"], int) else None,
              **{k: json.dumps(o[k], ensure_ascii=False) if o[k] else None for k in ("dimension_tags", "entity_tags", "keyword_tags")}}
         sets = ", ".join(f"`{c}` = %s" for c in v) + ", " + ", ".join(f"`{c}` = NULL" for c in AI_COLS if c not in v)
         n += cur.execute(f"UPDATE {table()} SET {sets}, label_review_flag = {sen_codes.FLAG_NONE} WHERE comment_uk = %s {human_ok}",
                          [*v.values(), uk]) or 0
-    rest = [u for u in uks if u not in orig]
+    rest = [u for u in old if u not in orig]
     sets = ", ".join(f"`{c}` = NULL" for c in AI_COLS)
     for i in range(0, len(rest), 500):
         part = rest[i:i + 500]
         n += cur.execute(f"UPDATE {table()} SET {sets}, label_review_flag = {sen_codes.FLAG_NONE} WHERE comment_uk IN ({','.join(['%s'] * len(part))}) "
                          f"{human_ok}", part) or 0
-    return n
+    return n, list(snaps)
+
+
+def chained_uks(cur, a):
+    """符合条件（flag 4 / 6）且工作台标过（有思维链）的 comment_uk。从思维链表出发再回评论表筛：
+    客户自己的 AI 标的几十万行 flag 4 / 6 不用扫，也不用跨表 JOIN（两张表字符集排序规则可能不一样）。"""
+    from workbench.repositories import cot_store
+    ids = cot_store.all_ids(DATASET, cur)
+    w, ps = where(a, SCOPE_FLAGS["review" if a.scope == "review" else "redo"])  # 清理需复核的只动 flag 6
+    out = []
+    for i in range(0, len(ids), 1000):
+        part = ids[i:i + 1000]
+        cur.execute(f"SELECT comment_uk FROM {table()} WHERE {w} AND comment_uk IN ({','.join(['%s'] * len(part))})", ps + part)
+        out += [r["comment_uk"] for r in cur.fetchall()]
+    return out
+
+
+def clear_count(a, cur=None):
+    """清理会动几条（只算工作台标过的）。"""
+    from workbench.core import db
+    if cur is None:
+        with db.cursor() as c:
+            return clear_count(a, c)
+    return len(chained_uks(cur, a))
 
 
 def clear(a, cur=None):
-    """清理 AI 标注：符合条件、flag 为 4 / 6 的行 AI 结果列还原成标注前的原值（文本已有的标注，存在思维链 raw 里；没有的置空）、flag 回 0，
-    思维链表里对应的删掉。人工复核过的不动。返回清掉的行数。"""
+    """清理工作台的 AI 标注：符合条件、flag 为 4 / 6、且工作台标过（有思维链）的行，AI 结果列和 flag 还原成写回前的原值，思维链删掉。
+    flag 4 / 6 里没有思维链的是客户自己的 AI 标的，不动；人工复核过的不动。返回清掉的条数（有思维链的）。"""
     from workbench.core import db
     from workbench.repositories import cot_store
     if cur is None:
         with db.cursor() as c:
             return clear(a, c)
-    w, ps = where(a, SCOPE_FLAGS["redo"])
-    cur.execute(f"SELECT comment_uk FROM {table()} WHERE {w}", ps)
-    uks = [r["comment_uk"] for r in cur.fetchall()]
+    uks = chained_uks(cur, a)
     if not uks:
         return 0
-    _restore(cur, uks)
-    cot_store.delete(DATASET, uks)
-    return len(uks)
+    _, chained = _restore(cur, uks)
+    if chained:
+        cot_store.delete(DATASET, chained)
+    return len(chained)
 
 
 def delete_ids(uks, cur=None):
-    """删掉选中的 AI 标注（按 comment_uk）：AI 结果列还原成标注前的原值（没有的置空）、flag 回 0，思维链删掉；人工复核过的不动。返回 (清掉的行数, {run_id: 条数})。"""
+    """删掉选中的 AI 标注（按 comment_uk）：工作台标过的行 AI 结果列和 flag 还原成写回前的原值，思维链删掉；
+    没有思维链的（客户自己的标注）、人工复核过的不动。返回 (清掉的行数, {run_id: 条数})。"""
     from workbench.core import db
     from workbench.repositories import cot_store
     uks = [str(x) for x in uks or [] if x]
@@ -510,8 +570,9 @@ def delete_ids(uks, cur=None):
         with db.cursor() as c:
             return delete_ids(uks, c)
     runs = cot_store.run_ids(DATASET, uks)
-    n = _restore(cur, uks)
-    cot_store.delete(DATASET, uks)
+    n, chained = _restore(cur, uks)
+    if chained:
+        cot_store.delete(DATASET, chained)
     return max(n, sum(runs.values())), runs
 
 
@@ -549,6 +610,7 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
             rows = [r for r in fetch(cur, a, after, min(200, want)) if r["comment_uk"] not in seen]
             th = threads(cur, rows) if rows else {}
             orig = original_labels(cur, [r["comment_uk"] for r in rows]) if rows else {}
+        snaps = {r["comment_uk"]: snapshot(r) for r in rows}  # 写回前表里的原值（覆盖前），第一次写思维链时存
         # 重标（flag 4 / 6）的行，表里这几列已经是上次 AI 的结果：已有标注取第一次写回前的原值（存在思维链 raw 里）。
         # 没被 AI 写过的行（flag 0）表里就是原值，照表取，不拿残留的思维链覆盖
         ai = (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW)
@@ -572,7 +634,7 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
                 done += 1
                 if res.get("std"):
                     try:
-                        st["written"] += save(cur, res, run_id)
+                        st["written"] += save(cur, res, run_id, snaps.get(r["comment_uk"]))
                     except Exception as e:  # noqa: BLE001
                         res = dict(res, status="failed", problems=[f"写库失败 {type(e).__name__}: {e}"])
                 st[res["status"]] = st.get(res["status"], 0) + 1

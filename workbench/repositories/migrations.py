@@ -231,6 +231,7 @@ def ensure_cot_index():
     with cursor() as cur:
         if table_exists(cur, cot_store.TABLE):
             cot_store.ensure_run_index(cur)
+            cot_store.ensure_snapshot_col(cur)
 
 
 def ensure_image_columns():

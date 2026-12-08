@@ -363,6 +363,9 @@ class FakeCursor:
         s = " ".join(sql.split())
         if s.startswith("CREATE TABLE"):
             return 0
+        if s.startswith("SHOW COLUMNS"):  # 老库补列：这里当作已经有了
+            self._out = [{"Field": "src_snapshot"}]
+            return 1
         if self.missing:
             raise RuntimeError("(1146, \"Table 'x.dwd_ai_cot_label_di' doesn't exist\")")
         if s.startswith("INSERT"):
