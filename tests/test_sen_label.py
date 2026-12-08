@@ -484,7 +484,7 @@ def test_discarded_scope_relabels_old_discards(monkeypatch):
     w, ps = sen_label.where(a)
     assert "label_review_flag IN (%s,%s)" in w and "comment_uk IN (%s,%s)" in w and ps[:4] == [4, 6, "u1", "u2"] and ps[-1] == "ctrip"
     sen_label.where(a)
-    assert calls == [sen_label.PROMPT_VERSION]  # 一个任务里只查一次
+    assert calls == [sen_label.OLD_DISCARD_VERSIONS] and "sen_label_v5" not in calls[0]  # 一个任务里只查一次；v5 起是新口径，不再选
     monkeypatch.setattr(cot_store, "discarded_ids", lambda ds, v: [])
     assert "1 = 0" in sen_label.where(sen_label.args({"scope": "discarded"}))[0]
     assert "comment_uk" not in sen_label.where(sen_label.args({"scope": "redo"}))[0]
@@ -512,3 +512,18 @@ def test_result_light_old_discard_marked():
     x["meta"]["prompt_version"] = sen_label.PROMPT_VERSION
     r = lt.result_light("sen", dict(record_id="u", std=x))
     assert r["lead"] == "正面" and r["discard"] == "纯情绪无实体" and r["dims"] == "纯情绪无实体"
+
+
+def test_place_entity_must_be_named():
+    """「值得去，景色很美」没点景区名：不能按 scenic_name 补「天山天池」实体（quote 拿整句凑）；「天池很美」点了简称可以。"""
+    raw = {"content": "值得去，景色很美", "image_list": []}
+    fb = {"dim1": "游玩体验", "dim2": "景色观赏", "dim3": "自然风光", "polarity": "正面", "keyword": "景色很美", "keyword_norm": "景色很美",
+          "reason": "「景色很美」赞许自然风光", "opinion": "景区自然风光秀美值得前往", "quote": "景色很美", "image_support": "无图"}
+    bad = {"discard": "正常标注", "sentiment": "正面", "entities": [{"type": "景区地名", "subtype": None, "value": "天山天池", "quote": "值得去，景色很美"}],
+           "feedbacks": [dict(fb, entity="天山天池")]}
+    assert any("原文没提到" in p for p in standard._sen_problems(raw, bad))
+    ok = {"discard": "正常标注", "sentiment": "正面", "entities": [], "feedbacks": [dict(fb, entity=None)]}
+    assert not any("原文没提到" in p for p in standard._sen_problems(raw, ok))
+    assert not any("原文没提到" in p for p in standard._sen_problems({"content": "天池很美", "image_list": []},
+                   {**bad, "entities": [dict(bad["entities"][0], quote="天池很美")]}))
+    assert "T4-实体识别(6)" in sen_label.RULES

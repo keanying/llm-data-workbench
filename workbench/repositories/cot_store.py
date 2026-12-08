@@ -205,11 +205,13 @@ def _where(dataset, f):
 DISCARD = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.discard')), '正常标注')"
 
 
-def discarded_ids(dataset, not_version, cur=None):
-    """标成剔除类别（不是正常标注）、且不是用 not_version 这版提示词标的记录 ID：口径改了要重标的。表还没建返回 []。"""
+def discarded_ids(dataset, old_versions, cur=None):
+    """标成剔除类别（不是正常标注）、且是用 old_versions 这几版（口径改之前的）提示词标的记录 ID：要按新口径重标的。表还没建返回 []。"""
+    vs = list(old_versions)
+
     def go(c):
         c.execute(f"SELECT record_id FROM {TABLE} WHERE dataset = %s AND {DISCARD} NOT IN ('正常标注', 'null')"
-                  " AND (prompt_version IS NULL OR prompt_version <> %s)", (dataset, not_version))
+                  f" AND (prompt_version IS NULL OR prompt_version IN ({','.join(['%s'] * len(vs))}))", (dataset, *vs))
         return [r["record_id"] if isinstance(r, dict) else r[0] for r in c.fetchall()]
     try:
         if cur is not None:

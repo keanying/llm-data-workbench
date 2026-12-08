@@ -428,6 +428,11 @@ SEN_NEUTRAL = (SEN_UNRELATED, "只有评分无文字", "评论已删除")  # 不
 SEN_NO_POINTS = (*SEN_NEUTRAL, "纯情绪无实体", *SEN_REMOVE)  # 没有评价对象：不出实体和评价点
 
 
+def _names_it(quote, value):
+    """quote 里提到了这个地名：和 value 有连续两个字相同（天池很美 ↔ 天山天池、博格达雪山顶 ↔ 博格达雪山）。"""
+    return any(value[i:i + 2] in quote for i in range(len(value) - 1)) if len(value) > 1 else value in quote
+
+
 def _sen_problems(raw, out):
     """SEN 任务约束：码表（实体表 / 维度表）、剔除、关键词与归因、T4 情感与核心观点、图文一致。"""
     P = []
@@ -453,6 +458,9 @@ def _sen_problems(raw, out):
                      + ("（景区地名 subtype 写 null）" if e.get("type") == sen_codes.PLACE else "（子类要属于该大类，具体人员 / 餐厅名称本期不标）"))
         if e.get("quote") and not _in_text(e["quote"], content):
             P.append(f"SEN entities[{i}].quote 不是评论原文片段")
+        elif e.get("type") == sen_codes.PLACE and not _names_it(str(e.get("quote") or ""), str(e.get("value") or "")):
+            P.append(f"SEN entities[{i}] 景区地名「{e.get('value')}」原文没提到（quote「{e.get('quote')}」里没有它的名字或简称）："
+                     "只说「景色很美」「值得去」没点名的不出景区地名实体，评价点 entity 写 null")
         values.add(e.get("value"))
     seen = set()
     for i, f in enumerate(fbs):
