@@ -501,14 +501,14 @@ def test_cot_where_discard_filter():
 
 
 def test_result_light_old_discard_marked():
-    """结果列表：旧口径剔除（sentiment null）显示「剔除」+ 旧口径；新口径不移除的显示情感 + 类别。"""
+    """结果列表：写回无效的（sentiment null）显示「剔除」；不移除的显示情感 + 类别；不加多余标记。"""
     from workbench.services.labeling import label_tasks as lt
     x = copy.deepcopy(BY_ID["senl_ctrip_804326447_v1"])
     x["output"] = {"discard": "纯情绪无实体", "sentiment": None, "entities": [], "feedbacks": []}
     x["meta"]["prompt_version"] = "sen_label_v4"
     r = lt.result_light("sen", dict(record_id="u", std=x))
-    assert r["lead"] == "剔除" and r["old"] and "剔除，写回无效" in r["dims"] and "携程" in r["where"]
+    assert r["lead"] == "剔除" and r["dims"] == "纯情绪无实体" and "old" not in r and "携程" in r["where"]
     x["output"]["sentiment"] = "正面"
     x["meta"]["prompt_version"] = sen_label.PROMPT_VERSION
     r = lt.result_light("sen", dict(record_id="u", std=x))
-    assert r["lead"] == "正面" and not r["old"] and r["discard"] == "纯情绪无实体" and "不移除" in r["dims"]
+    assert r["lead"] == "正面" and r["discard"] == "纯情绪无实体" and r["dims"] == "纯情绪无实体"

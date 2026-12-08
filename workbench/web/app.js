@@ -2297,7 +2297,7 @@
             <div className="d ell" title=${v}>${r.where}${r.where ? ' · ' : ''}<span className="num">${v}</span></div></div>` }
         : { title: '记录 ID', dataIndex: 'record_id', width: 230, render: (v) => html`<div className="num sm ell" title=${v}>${v}</div>` },
       { title: '标注结果', dataIndex: 'summary', render: (v, r) => html`<div className="cell-2 clip">
-        ${ds === 'sen' ? html`<div className="ell sm" title=${r.dims}><${Tag} size="small" color=${r.lead === '剔除' ? 'grey' : SEN_POL[r.lead] || 'grey'} style=${{ marginRight: 6 }}>${r.lead}<//>${r.old ? html`<${Tag} size="small" color="orange" style=${{ marginRight: 6 }} title="用旧版提示词标的剔除类别：新口径只有广告引流才剔除，建「按旧口径剔除的重标」任务重标">旧口径<//>` : ''}${r.dims}</div>`
+        ${ds === 'sen' ? html`<div className="ell sm" title=${r.dims}><${Tag} size="small" color=${r.lead === '剔除' ? 'grey' : SEN_POL[r.lead] || 'grey'} style=${{ marginRight: 6 }}>${r.lead}<//>${r.dims}</div>`
           : html`<div className="ell sm" title=${v}>${v || '—'}</div>`}
         <div className="d ell" title=${r.conclusion}>${r.conclusion}</div></div>` },
       { title: '感知 / 推理', dataIndex: 'steps', width: 96, render: (v, r) => html`<span className="num sm" style=${{ whiteSpace: 'nowrap' }}>${r.perception} / ${v} 步</span>` },
