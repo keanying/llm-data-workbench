@@ -326,7 +326,13 @@
   const LOG_WARN = /需复核|暂停|限流|冷却|跳过|重试|停止|中断|警告|注意|不合格|不一致|没时间/;
   const LOG_OK = /完成|成功|通过|已保存|已写入|已就绪|全部完成|接着跑/;
   const LOG_DBG = /MySQL|^(候选|读取|查询|配置|参数|SQL|请求|响应)|：模型 /;
-  const logLevel = (m) => (/^[-—=]{2,}|^[①②③④⑤]/.test(m) ? 'sec' : LOG_ERR.test(m) ? 'err' : LOG_WARN.test(m) ? 'warn' : LOG_OK.test(m) ? 'ok' : LOG_DBG.test(m) ? 'dbg' : '');
+  const LOG_PROG = /^(进度 [\d,]+ \/|取第 \d|续跑：)/;  // 进度、取批、续跑扫描：普通信息（里面的「失败 0」不算出错）
+  const logLevel = (m0) => {
+    if (/^[-—=]{2,}|^[①②③④⑤]/.test(m0)) return 'sec';
+    if (LOG_PROG.test(m0)) return '';
+    const m = m0.replace(/(失败|需复核|跳过[^\d，,；）)]*)\s*0(?![\d,.])/g, '');  // 「失败 0」「需复核 0」这类计数为 0 不算
+    return LOG_ERR.test(m) ? 'err' : LOG_WARN.test(m) ? 'warn' : LOG_OK.test(m) ? 'ok' : LOG_DBG.test(m) ? 'dbg' : '';
+  };
   const LOG_TAG = { err: 'ERROR', warn: 'WARN', dbg: 'DEBUG' };
   /** 一行消息：数字、引号里的名字、路径 / 表名 高亮 */
   function logMsg(m) {

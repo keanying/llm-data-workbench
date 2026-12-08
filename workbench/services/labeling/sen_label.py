@@ -632,7 +632,7 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         return st
     progress(0, total)
     done, after, seen, skipped = 0, 0, set(), 0
-    t0, last = time.time(), [time.time(), 0, 0.0]  # 上次报进度的时间、条数；上次报「跳过」的时间
+    t0, last = None, [time.time(), 0, 0.0]  # t0：开始调模型的时间（续跑先扫过已标的那段不算）；上次报进度的时间、条数；上次报「跳过」的时间
     target = a.limit if (a.limit and labeled) else total
 
     def overall():  # 整个任务的进度（续跑时含之前标的）
@@ -643,9 +643,9 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
         if not force and done - last[1] < 10 and now - last[0] < 20:
             return
         last[0], last[1] = now, done
-        per = (now - t0) / done if done else 0  # 实际耗时 / 条（并发跑，比单条用时短）
+        per = (now - t0) / done if done and t0 else 0  # 实际耗时 / 条（并发跑，比单条用时短）
         left = max(0, target - overall())
-        eta = f"，预计还要 {_dur(per * left)}" if done and left else ""  # per 是墙钟时间 / 条，已含并发
+        eta = f"，预计还要 {_dur(per * left)}" if done >= max(10, 2 * a.workers) and left else ""  # 头几条样本太少，不估
         log(f"进度 {overall():,} / {target:,}（本轮处理 {done}：通过 {st['ok']}、需复核 {st['review']}、失败 {st['failed']}"
             f"{f'，跳过已标 {skipped:,}' if skipped else ''}）· 平均 {per:.1f} 秒 / 条{eta} · 评论表扫到 id {after}")
     while not should_stop() and (want := need()) > 0:
@@ -665,6 +665,7 @@ def run(a, cfg, run_id="", log=print, should_stop=lambda: False, progress=lambda
                     last[2] = time.time()
                     log(f"续跑：跳过本任务已经标过的 {skipped:,} 条，评论表扫到 id {after}，往后找没标过的…")
                 continue
+            t0 = t0 or time.time()
             redo = sum(1 for r in rows if _int0(r.get("label_review_flag")) != sen_codes.FLAG_NONE)
             log(f"取第 {lo}~{after} 号评论：{len(got)} 条" + (f"，跳过本任务已标 {len(mine)} 条" if mine else "")
                 + f"，本批标 {len(rows)} 条（" + "、".join(x for x in (f"重标已有标注 {redo}" if redo else "", f"新标 {len(rows) - redo}" if len(rows) - redo else "") if x)
