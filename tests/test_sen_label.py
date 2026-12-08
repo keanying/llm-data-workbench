@@ -475,8 +475,40 @@ def test_no_image_perception_dropped():
     assert std["perception"] == [] and std["reasoning"]["steps"][0]["evidence"] == [{"type": "raw", "ref": "content", "quote": "x"}]
 
 
-def test_invalid_scope_relabels_removed_rows():
-    """口径改了：「标成无效的重标」选 flag 4 / 6 且情感为「无效」的行。"""
-    w, ps = sen_label.where(sen_label.args({"scope": "invalid"}))
-    assert "label_review_flag IN (%s,%s)" in w and "sentiment_label = %s" in w and ps[:3] == [4, 6, "无效"]
-    assert "sentiment_label" not in sen_label.where(sen_label.args({"scope": "redo"}))[0]
+def test_discarded_scope_relabels_old_discards(monkeypatch):
+    """口径改了：「按旧口径剔除的重标」选工作台用旧版提示词标成剔除类别的行（flag 4 / 6）；当前版本标过的不再选，查一次就缓存。"""
+    from workbench.repositories import cot_store
+    calls = []
+    monkeypatch.setattr(cot_store, "discarded_ids", lambda ds, v: calls.append(v) or ["u1", "u2"])
+    a = sen_label.args({"scope": "discarded", "channel": "ctrip"})
+    w, ps = sen_label.where(a)
+    assert "label_review_flag IN (%s,%s)" in w and "comment_uk IN (%s,%s)" in w and ps[:4] == [4, 6, "u1", "u2"] and ps[-1] == "ctrip"
+    sen_label.where(a)
+    assert calls == [sen_label.PROMPT_VERSION]  # 一个任务里只查一次
+    monkeypatch.setattr(cot_store, "discarded_ids", lambda ds, v: [])
+    assert "1 = 0" in sen_label.where(sen_label.args({"scope": "discarded"}))[0]
+    assert "comment_uk" not in sen_label.where(sen_label.args({"scope": "redo"}))[0]
+    from workbench.services.labeling import label_tasks as lt
+    assert set(lt.normalize("sen", "label", {"scope": "discarded"})[1]) == set(sen_label.DEFAULTS)  # 缓存不进任务参数
+
+
+def test_cot_where_discard_filter():
+    from workbench.repositories import cot_store
+    w, ps = cot_store._where("sen_label", {"discard": "any"})
+    assert "NOT IN ('正常标注', 'null')" in w and ps == ["sen_label"]
+    w, ps = cot_store._where("sen_label", {"discard": "纯情绪无实体"})
+    assert "$.output.discard" in w and ps == ["sen_label", "纯情绪无实体"]
+
+
+def test_result_light_old_discard_marked():
+    """结果列表：旧口径剔除（sentiment null）显示「剔除」+ 旧口径；新口径不移除的显示情感 + 类别。"""
+    from workbench.services.labeling import label_tasks as lt
+    x = copy.deepcopy(BY_ID["senl_ctrip_804326447_v1"])
+    x["output"] = {"discard": "纯情绪无实体", "sentiment": None, "entities": [], "feedbacks": []}
+    x["meta"]["prompt_version"] = "sen_label_v4"
+    r = lt.result_light("sen", dict(record_id="u", std=x))
+    assert r["lead"] == "剔除" and r["old"] and "剔除，写回无效" in r["dims"] and "携程" in r["where"]
+    x["output"]["sentiment"] = "正面"
+    x["meta"]["prompt_version"] = sen_label.PROMPT_VERSION
+    r = lt.result_light("sen", dict(record_id="u", std=x))
+    assert r["lead"] == "正面" and not r["old"] and r["discard"] == "纯情绪无实体" and "不移除" in r["dims"]
