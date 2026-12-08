@@ -23,7 +23,7 @@ from workbench.config import settings
 from workbench.services.labeling import cot_gen, sen_codes, standard
 
 DATASET = standard.DATASET["SEN"]
-PROMPT_VERSION = "sen_label_v5"  # v5：只有广告/推销/纯链接/引流剔除，纯情绪无实体等其余类别都不移除、照常判情感； v4：与景区无关不移除、整体情感默认中性； v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
+PROMPT_VERSION = "sen_label_v6"  # v6：景区地名实体要原文点了名（名字或简称），没点名的不出、评价点 entity 写 null； v5：只有广告/推销/纯链接/引流剔除，纯情绪无实体等其余类别都不移除、照常判情感； v4：与景区无关不移除、整体情感默认中性； v3：文本已有 AI 标注给模型作起点核对修正；补齐 T4 文档的拆分、指代、期望式、条件句、推荐劝阻、限定词等条款
 # v2：剔除口径写细：纯表情 / 符号归「纯情绪无实体」，只有链接 / 联系方式归「广告/竞品引流」（剔除取值以字段手册为准，不新增）
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
@@ -60,6 +60,7 @@ T4-会话 回复类评论（level_2 及以下）的上级评论只用来理解�
 T4-抽取粒度(3) 同一维度情感相反必须拆 2 条；一条只覆盖 1 个维度，禁止跨维度合并（「演出和门票都不行」拆 2 条）
 T4-实体识别(3) 只认码表内实体：码表外的对象不标、不新造
 T4-实体识别(4) 具体人员先归岗位再定维度：能判断岗位（导游、检票员、保安、司机…）按 工作人员/岗位 标；判断不了岗位的具体人员、店铺 / 品牌名（餐饮商品/餐厅名称）本期不标实体，评价点照出、entity 写 null
+T4-实体识别(6) 景区地名要原文点了名（全称或简称，如「天池」「八大处」）才出：只说「景色很美」「值得去」「环境优美」没点名的，不按 raw.scenic_name 补景区地名实体，评价点 entity 写 null；entity 的 quote 写原文里提到它的短片段（含名字），不要拿整句凑
 T4-实体识别(5) 指代消解：「那个东西太脏了」这类找不到所指对象（上级评论里也没有）的，不出评价点；整条都是这样的记 纯情绪无实体（不移除，按文字判情感）
 T4-情感判定(5) 期望式表达 → 负面（隐含现状不足）：「希望能多设几个厕所」→ 负面
 T4-情感判定(6) 程度修饰影响措辞不影响极性：「有点脏」「太脏了」都是负面
@@ -122,11 +123,14 @@ def where(a, flags=None):
     return " AND ".join(sql), ps
 
 
+OLD_DISCARD_VERSIONS = ("sen_label_v1", "sen_label_v2", "sen_label_v3", "sen_label_v4")  # 「只有广告引流才剔除」之前的版本（v5 起是新口径）
+
+
 def old_discarded(a):
     """工作台按旧口径标成剔除类别的 comment_uk（思维链里 discard 不是正常标注、提示词不是当前版本）。一个任务里只查一次。"""
     from workbench.repositories import cot_store
     if getattr(a, "_old_discarded", None) is None:
-        a._old_discarded = cot_store.discarded_ids(DATASET, PROMPT_VERSION)
+        a._old_discarded = cot_store.discarded_ids(DATASET, OLD_DISCARD_VERSIONS)
     return a._old_discarded
 
 
