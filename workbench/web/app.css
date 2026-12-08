@@ -553,7 +553,18 @@ details.raw summary { cursor: pointer; color: var(--ink-3); font-size: 12.5px; u
 .dm-t tbody tr:not(.grp):hover td { background: var(--semi-color-fill-0); }
 .dm-t tr.on td { background: var(--semi-color-primary-light-default); }
 .dm-t tr.miss .cell-2 .t { color: var(--ink-3); }
-.dm-kv { grid-template-columns: 100px minmax(0, 1fr); }
+.dm-kv { grid-template-columns: 100px minmax(0, 1fr); flex: none; max-height: 36vh; overflow: auto; }
+/* 表详情：抽屉内固定一屏，字段表占剩下的高度、表头固定、表体自己滚动 */
+.dm-tabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dm-tabs > .semi-tabs-content { flex: 1; min-height: 0; }
+.dm-tabs .semi-tabs-pane-active, .dm-tabs .semi-tabs-pane-motion-overlay { height: 100%; }
+.dm-pane { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.dm-cols { flex: 1; min-height: 220px; margin-top: 14px; border: 1px solid var(--semi-color-border); border-radius: 10px; overflow: hidden; }
+.dm-cols .semi-table-tbody > .semi-table-row:last-child > .semi-table-row-cell { border-bottom: none; }
+.dm-fn { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dm-fn .ell { flex: 0 1 auto; }
+.dm-fn .semi-tag { flex: none; }
+.dm-cm-t { word-break: break-word; }
 .dm-idx { display: inline-block; margin: 0 12px 2px 0; font-size: 12px; }
 .dm-ddl { max-height: calc(100vh - 220px); white-space: pre; }
 .dm-pager { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }

@@ -2737,6 +2737,21 @@
     <//>`;
   }
 
+  /** 表详情里的字段表：固定在抽屉剩下的高度里，表头固定、只有表体滚动；列宽固定，长内容省略号 + 鼠标停留看全文 */
+  function DmCols({ d }) {
+    const box = useRef(null); const h = useHeight(box);
+    const cols = [
+      { title: '字段', dataIndex: 'name', width: 260, render: (v, r) => html`<div className="dm-fn"><span className="num ell" title=${v}>${v}</span>
+          ${d.pk.includes(v) && html`<${Tag} size="small" color="violet">主键<//>`}${r.generated && html`<${Tag} size="small" color="cyan">生成列<//>`}
+          ${r.masked && html`<${Tag} size="small" color="amber" title="阅览时打码">${r.masked}<//>`}</div>` },
+      { title: '类型', dataIndex: 'type', width: 170, render: (v, r) => html`<div className="cell-2"><div className="num sm ell" title=${v}>${v}</div>${!r.nullable && html`<div className="d">NOT NULL</div>`}</div>` },
+      { title: '默认', dataIndex: 'default', width: 150, render: (v, r) => html`<div className="sm muted ell" title=${(v ?? '') + ' ' + r.extra}>${v ?? (r.nullable ? 'NULL' : '—')}${r.extra && !r.generated ? ` · ${r.extra}` : ''}</div>` },
+      { title: '说明', dataIndex: 'comment', render: (v) => html`<div className="sm dm-cm-t">${v || html`<span className="muted">—</span>`}</div>` },
+    ];
+    return html`<div className="dm-cols" ref=${box}>${h > 0 && html`<${Table} size="middle" tableLayout="fixed" columns=${cols} dataSource=${d.columns}
+      rowKey="name" pagination=${false} scroll=${{ y: Math.max(120, h - 45) }} />`}</div>`;
+  }
+
   /** 表详情：概况与字段 / DDL / 数据 */
   function DmSheet({ ds, name, onClose }) {
     const [d, setD] = useState(null);
@@ -2750,21 +2765,13 @@
     }, [ds, name]);
     const count = async () => { setCnt({ loading: true }); try { setCnt(await api(`/api/dm/count?${qs({ ds, name })}`)); } catch (e) { setCnt({ error: e.message }); } };
     const copy = async () => { try { await navigator.clipboard.writeText(d.ddl); say.ok('建表语句已复制'); } catch (e) { say.warn('没能复制', '浏览器不允许网页写剪贴板，手动选中复制'); } };
-    const colCols = [
-      { title: '字段', dataIndex: 'name', width: 250, render: (v, r) => html`<span className="num nw">${v}</span>
-          ${d.pk.includes(v) && html` <${Tag} size="small" color="violet">主键<//>`}${r.generated && html` <${Tag} size="small" color="cyan">生成列<//>`}
-          ${r.masked && html` <${Tag} size="small" color="amber" title="阅览时打码">${r.masked}<//>`}` },
-      { title: '类型', dataIndex: 'type', width: 190, render: (v, r) => html`<div className="cell-2"><div className="num sm ell" title=${v}>${v}</div>${!r.nullable && html`<div className="d">NOT NULL</div>`}</div>` },
-      { title: '默认', dataIndex: 'default', width: 150, render: (v, r) => html`<div className="sm muted ell" title=${(v ?? '') + ' ' + r.extra}>${v ?? (r.nullable ? 'NULL' : '—')}${r.extra && !r.generated ? ` · ${r.extra}` : ''}</div>` },
-      { title: '说明', dataIndex: 'comment', render: (v) => html`<span className="sm">${v || html`<span className="muted">—</span>`}</span>` },
-    ];
     return html`<${SideSheet} visible=${!!name} onCancel=${onClose} closeOnEsc width=${1080} bodyStyle=${{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
         title=${html`<span className="num">${name}</span>${d && d.desc && html` <${Help} text=${`${d.group} · ${d.desc}`} />`}`}>
       ${err ? html`<${Notice} title="读不到这张表" err=${err} />` : !d ? html`<${Spin} />` : !d.exists
         ? html`<${Empty} description=${`这个数据源上还没有 ${name}`} />`
         : html`<${Tabs} activeKey=${tab} onChange=${setTab} type="button" className="dm-tabs">
           <${TabPane} tab="概况与字段" itemKey="cols">
-            <div className="kv dm-kv">
+            <div className="dm-pane"><div className="kv dm-kv">
               <span>库</span><div className="num">${d.schema}</div>
               <span>表注释</span><div>${d.comment || '—'}</div>
               <span>行数</span><div>约 ${fmt(d.rows)} 行（估算）
@@ -2775,7 +2782,7 @@
               <span>建表 / 更新</span><div className="num">${fmtTs(d.created)} · ${fmtTs(d.updated)}</div>
               <span>索引</span><div>${d.indexes.map((i) => html`<span key=${i.name} className="dm-idx num"><b>${i.name}</b>${i.unique && i.name !== 'PRIMARY' ? ' 唯一' : ''}（${i.columns.join(', ')}）</span>`)}</div>
             </div>
-            <${Table} size="middle" tableLayout="fixed" columns=${colCols} dataSource=${d.columns} rowKey="name" pagination=${false} style=${{ marginTop: 16 }} />
+            <${DmCols} d=${d} /></div>
           <//>
           <${TabPane} tab="DDL" itemKey="ddl">
             <div style=${{ textAlign: 'right', marginBottom: 8 }}><${Button} size="small" icon=${html`<${Ic.IconCopy} />`} onClick=${copy}>复制<//></div>
