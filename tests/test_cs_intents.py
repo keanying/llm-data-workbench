@@ -111,3 +111,36 @@ def test_label_validation():
     assert "intents 应为空" in probs(lambda o: o.update(no_business_intent=True))
     ok = probs(lambda o: o.update(intents=[], no_business_intent=True, intent_class={"level1": "无业务意图", "level2": "催单"}))
     assert ok == "", ok
+
+
+def test_no_deflection_padding():
+    """客服不要什么都答不了：推诿话术按设定限次，条数按原文 / 资料量封顶，提示词写明只问答得了的。"""
+    turns = [dict(turn=1, role="user", text="16个月宝宝适合去吗"), dict(turn=2, role="agent", text="很合适，馆内不会冷"),
+             dict(turn=3, role="user", text="婴儿车能借吗"), dict(turn=4, role="agent", text="这边没有详细信息，建议到馆后咨询现场工作人员"),
+             dict(turn=5, role="agent", text="为您转接人工客服"), dict(turn=6, role="agent", text="儿童票以身高为准，入园出示给现场工作人员即可")]
+    rec = dict(turns=turns)
+    assert [n for n, _ in cs_synth.deflections(rec)] == [4, 5]
+    assert "允许 0" in cs_synth.deflect_flag(rec, dict(resolved=True, end_type="用户主动结束"))
+    assert cs_synth.deflect_flag(rec, dict(resolved=False, end_type="转人工后结束")) is None
+    assert cs_synth.deflect_flag(rec, dict(resolved=False, end_type="静默离开")) and \
+        cs_synth.deflect_flag(rec, dict(resolved=False, end_type="静默离开"), guided=True) is None
+    src = dict(turns=[dict(role="游客", text="16个月的宝宝适合带去玩吗"), dict(role="客服", text="16个月的宝宝去水族馆挺好的，不会冷的")])
+    assert cs_synth.source_cap(src) == 8
+    for i in range(30):
+        p = cs_synth.plan_session(cs_synth._seeded("cap", i), max_n=6)
+        assert p["n"] <= (8 if p["coref"] == "far" else 6)
+    pr = cs_synth.build_prompt(dict(src, attraction_name="", city="", intent="游玩建议", scene="游中服务", full=""), "某水族馆", "人设", "H5",
+                               cs_synth.plan_session(cs_synth._seeded("p", 1)))
+    assert "不要为了凑条数" in pr and "推诿话术" in pr
+    p = plan("ticket")
+    assert p["session"]["n"] <= cs_synth.facts_cap(len(p["facts"])) or p["session"]["coref"]
+    assert "不要为了凑条数" in E.build_prompt(ROW, p) and not E.guided(p) and E.guided(plan("service"))
+
+
+def test_chitchat_is_rarest():
+    """闲聊进训练集，但占比最低：在「无业务意图」里约 3%，其余主题情境等权抽取不受影响。"""
+    import collections
+    c = collections.Counter(plan("no_intent", v)["situation"] for v in range(1, 1201))
+    chat = sum(n for s, n in c.items() if "聊" in s)
+    assert 0 < chat < 1200 * 0.08
+    assert "自然" in E.TOPICS["no_intent"]["rule"] and "不进意图训练集" not in I.TAXONOMY[I.NO_INTENT][3][1][0]
