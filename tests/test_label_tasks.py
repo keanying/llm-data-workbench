@@ -142,7 +142,7 @@ def test_normalize(monkeypatch):
         scenic="天山天池", channel="", date_from="", date_to="", scope="redo", limit=30, workers=32, retry=1, ai_model="", relabel=False))
     with pytest.raises(ValueError, match="开始晚于结束"):
         lt.normalize("sen", "label", dict(date_from="2026-09-01", date_to="2026-08-01"))
-    assert "AI 已标的全部重标（flag 4、6） · 30 条 · 天山天池" in lt.default_name("sen", "label", lt.normalize("sen", "label", dict(scope="redo", scenic="天山天池", limit=30))[1])
+    assert "全部重标：AI 标过的（flag 4、6） · 30 条 · 天山天池" in lt.default_name("sen", "label", lt.normalize("sen", "label", dict(scope="redo", scenic="天山天池", limit=30))[1])
     with pytest.raises(ValueError):
         lt.normalize("xx", "generate", {})
     monkeypatch.setattr(lt, "gen_args", lambda p, d="": SimpleNamespace(**dict(lt.GEN_DEFAULTS, **p)))
