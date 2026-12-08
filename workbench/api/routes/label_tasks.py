@@ -14,6 +14,7 @@ from workbench.repositories import label_runs
 from workbench.services.labeling import cot_gen, label_tasks as lt
 
 LIVE = ("queued", "running")
+PARALLEL, PARALLEL_MAX = 3, 5  # AI 标注任务同时最多跑几个：默认 3，设置里可改 1～5
 
 
 def sen_writeback(std):
@@ -204,9 +205,45 @@ def register(app, svc, store=None):
 
     wake = asyncio.Event()
     runner = []
+    running = {}  # 任务 ID → (asyncio.Task, 数据集)：已经从队列里取出来在跑的
+
+    def parallel():
+        """同时最多跑几个任务（设置 → AI 判断 → 标注任务并行，默认 3，1～5）。"""
+        try:
+            n = int(svc.prefs.get("label_parallel") or PARALLEL)
+        except (TypeError, ValueError):
+            n = PARALLEL
+        return max(1, min(n, PARALLEL_MAX))
+
+    async def guard(row):
+        try:
+            await run_one(row)
+        except Exception as e:  # noqa: BLE001
+            await asyncio.to_thread(store.update, row["id"], status="failed", error=f"{type(e).__name__}: {e}", finished_at=_now())
+        finally:
+            running.pop(row["id"], None)
+            wake.set()  # 空出一个位置：叫醒执行器取下一个
+
+    def pick(rows):
+        """按创建顺序挑能开跑的：并行没满；同一个数据集同时只跑一个（同数据集的任务会取到同一批数据，并行会重复标）。"""
+        out, taken = [], {d for _, d in running.values()}
+        for r in rows:
+            if len(running) + len(out) >= parallel():
+                break
+            if r["id"] in running or r["dataset"] in taken or busy(r["dataset"]):
+                continue
+            out.append(r)
+            taken.add(r["dataset"])
+        return out
+
+    def why_wait(x):
+        """排队的为什么还没开始：same_ds = 同数据集有任务在跑；slot = 并行已满，等空位。"""
+        if x.get("status") == "queued" and x["id"] not in running:
+            x["wait"] = "same_ds" if x["dataset"] in {d for _, d in running.values()} or busy(x["dataset"]) else "slot"
+        return x
 
     async def queue_loop():
-        """排队执行：按创建顺序一个一个跑；同一个数据集正被旧接口的任务占着就先跑后面的。"""
+        """排队执行：按创建顺序取，最多同时跑 parallel() 个，不同数据集并行、同一数据集排队。"""
         try:  # 服务刚起来：上次被重启打断的放回队列，自动接着跑（排队的照常接着排）
             ids = await asyncio.to_thread(store.requeue_running)
             if ids:
@@ -219,17 +256,14 @@ def register(app, svc, store=None):
             except asyncio.TimeoutError:
                 pass
             wake.clear()
+            if len(running) >= parallel():
+                continue
             try:
                 rows = await asyncio.to_thread(store.queued)
             except Exception:  # noqa: BLE001  数据库暂时连不上：下一轮再试
                 continue
-            row = next((r for r in rows if not busy(r["dataset"])), None)
-            if row:
-                try:
-                    await run_one(row)
-                except Exception as e:  # noqa: BLE001
-                    await asyncio.to_thread(store.update, row["id"], status="failed", error=f"{type(e).__name__}: {e}", finished_at=_now())
-                wake.set()
+            for row in pick(rows):
+                running[row["id"]] = (asyncio.get_running_loop().create_task(guard(row)), row["dataset"])
 
     def kick():
         """确保排队执行器在跑，并叫醒它（只能在异步接口里调用）。"""
@@ -253,7 +287,7 @@ def register(app, svc, store=None):
                     data_dir=svc.prefs.get("cs_data_dir") or "", data_dir_default=str(cs_synth.DATA_DIR) if cs_synth.DATA_DIR.exists() else "",
                     has_key=bool(cfg.get("ai_api_key")), default_model=cfg.get("ai_model"), vision_model=llm.vision_model(cfg), files=files,
                     img_formats=img_label.EXPORT_FMTS, cot_formats=cot_gen.EXPORT_FORMATS,
-                    busy={ds: busy(ds) for ds in lt.DATASETS}, gen_caps=lt.CAP)
+                    busy={ds: busy(ds) for ds in lt.DATASETS}, gen_caps=lt.CAP, parallel=parallel())
 
     def remember(ds, action, p):
         allp = dict(svc.prefs.get("lt_params") or {})
@@ -317,7 +351,8 @@ def register(app, svc, store=None):
             r = await asyncio.to_thread(store.list, ds, offset, min(limit, 200))
         except Exception as e:  # noqa: BLE001
             raise err(e) from e
-        r["items"] = counts([merge(x) for x in r["items"]])
+        r["items"] = [why_wait(x) for x in counts([merge(x) for x in r["items"]])]
+        r.update(parallel=parallel(), running=len(running))
         return r
 
     @app.post("/api/lt/tasks")
@@ -351,7 +386,7 @@ def register(app, svc, store=None):
     @app.get("/api/lt/tasks/{tid}")
     def lt_task(tid: int, offset: int = 0, limit: int = 100):
         """任务详情：参数、状态、阶段、进度、统计、日志、处理明细（最近 1000 条，只在服务内存里）。"""
-        row = counts([merge(must(tid))])[0]
+        row = why_wait(counts([merge(must(tid))])[0])
         j = live.get(tid)
         items = list(j.items)[::-1] if j else []
         if row["dataset"] == "sen":
