@@ -53,7 +53,7 @@ from workbench.services.synth import cs_intents
 from workbench.config import settings
 
 DATA_DIR = settings.path("data_dir")  # 仓库里带的数据（客服对话包、景区表、讲解包、RedAttractionQA、对话数据集提取）；不填资料目录时用它
-PROMPT_VERSION = "cs_rewrite_v4"  # v4：原文答到的要明确答、不为凑条数编原文答不了的追问、推诿按设定限次（超了重写一次）
+PROMPT_VERSION = "cs_rewrite_v5"  # v5：季节 / 天气和会话日期一致、抱怨要是对话里真发生的；v4：原文答到的要明确答、不为凑条数编原文答不了的追问、推诿按设定限次（超了重写一次）
 CHANNELS = ["小程序-在线客服", "APP-在线客服", "公众号-在线客服", "H5-在线客服", "PC官网-在线客服"]
 PERSONAS = ["第一次来的外地游客，说话简短", "带小孩的家长，比较细心", "带老人出行的年轻人", "学生，预算有限", "着急的游客，会催促客服",
             "说话很口语化、喜欢用表情的年轻人", "常来的本地人", "公司团建的组织者"]
@@ -349,10 +349,15 @@ def plan_session(rnd, need_order=False, facts_after=None, tickets=None, coref_ra
 
 def plan_rules(p):
     """会话设定 → 提示词里的规则段。"""
+    st = p["start"]
+    season = {12: "冬", 1: "冬", 2: "冬", 3: "春", 4: "春", 5: "春", 6: "夏", 7: "夏", 8: "夏"}.get(st.month, "秋")
     lines = [f"- 一共 {p['n']} 条消息（可以多或少 1 条）；第一条必须是游客发的（机器人接待语放在游客第一条之后）。",
+             f"- 会话时间是 {st.month} 月 {st.day} 日（{season}季）{st.hour} 点左右：游客说到季节、天气、「今天 / 明天」时要和这个对得上，不要说和这个时间对不上的话（如 9 月初说「快冬天了」）。",
              f"- 结束方式：{p['end_type']}（{END_DESC[p['end_type']]}）；"
              + ("游客没有评价" if p["score"] is None else f"满意度 {p['score']} 分（" + ("明显不满意" if p["score"] <= 2 else "一般" if p["score"] == 3 else "满意") + "）")
-             + f"；问题{'已解决' if p['resolved'] else '没有完全解决'}，对话内容要和这些一致。"]
+             + f"；问题{'已解决' if p['resolved'] else '没有完全解决'}，对话内容要和这些一致。"
+             + ("游客不满意要有对话里真实发生的原因（如客服没答到点上），不要抱怨对话里没发生的事（如「催了半天」「回得太慢」）。"
+                if p["score"] is not None and p["score"] <= 3 or p["end_type"] == "用户不满中断" else "")]
     if p["coref"]:
         lines.append("- 游客后面的提问要用指代或省略（如「那个能退吗」「小孩呢」「那边几点关门」），所指的东西在前面出现过"
                      + ("，而且要隔开至少 3 条消息（例如第 2 条提到、第 6 条以后才用「那个」指它）" if p["coref"] == "far" else "") + "；在 JSON 的 coref 里标出来。")
@@ -1109,6 +1114,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                         rec, text, meta = rec2, text2, meta2
                 except (llm.AIError, llm.JSONParseError, ValueError, NotRelevant) as e:
                     ex_.update(retry_error=f"{type(e).__name__}: {e}")
+                df = deflect_flag(rec, plan)
+                if df:  # 重写后还推诿超标：不入库、不写思维链（下次跑任务会重新生成）
+                    return ("rejected", s, v, dict(error=f"重写后仍不合格：{df}", raw=text[:2000]), ex_)
             watermark.stamp(rec["source"], "cs_rewrite", f"{s['id']}|{v}", run_id)
             rec["channel"] = channel
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",
