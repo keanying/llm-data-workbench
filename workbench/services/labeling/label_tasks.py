@@ -717,11 +717,6 @@ def result_summary(ds, std):
     return ""
 
 
-def _sen_version():
-    from workbench.services.labeling import sen_label
-    return sen_label.PROMPT_VERSION
-
-
 def result_light(ds, r):
     std = r.pop("std", None) or {}
     steps = ((std.get("reasoning") or {}).get("steps")) or []
@@ -735,8 +730,7 @@ def result_light(ds, r):
         extra = dict(text=re.sub(r"\s+", " ", raw.get("content") or "")[:120],
                      where=" · ".join(x for x in (raw.get("scenic_name"), sen_codes.channel_text(raw.get("channel"))) if x),
                      lead="剔除" if removed else (out.get("sentiment") or "—"), discard=out.get("discard") if disc else None,
-                     old=bool(disc and (std.get("meta") or {}).get("prompt_version") not in (None, "", _sen_version())),
-                     dims=f"{out['discard']}（{'剔除，写回无效' if removed else '不移除'}）" if disc else ("；".join(f"{f.get('dim2')}{'/' + f['dim3'] if f.get('dim3') else ''} {f.get('polarity')}" for f in fbs[:4])
+                     dims=out["discard"] if disc else ("；".join(f"{f.get('dim2')}{'/' + f['dim3'] if f.get('dim3') else ''} {f.get('polarity')}" for f in fbs[:4])
                                                       + (f" 等 {len(fbs)} 条" if len(fbs) > 4 else "") or "无评价点"))
     return dict(r, summary=result_summary(ds, std), perception=len(std.get("perception") or []), steps=len(steps),
                 conclusion=((std.get("reasoning") or {}).get("summary") or "")[:200], **extra)
