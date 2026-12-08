@@ -135,3 +135,12 @@ def test_no_deflection_padding():
     p = plan("ticket")
     assert p["session"]["n"] <= cs_synth.facts_cap(len(p["facts"])) or p["session"]["coref"]
     assert "不要为了凑条数" in E.build_prompt(ROW, p) and not E.guided(p) and E.guided(plan("service"))
+
+
+def test_chitchat_is_rarest():
+    """闲聊进训练集，但占比最低：在「无业务意图」里约 3%，其余主题情境等权抽取不受影响。"""
+    import collections
+    c = collections.Counter(plan("no_intent", v)["situation"] for v in range(1, 1201))
+    chat = sum(n for s, n in c.items() if "聊" in s)
+    assert 0 < chat < 1200 * 0.08
+    assert "自然" in E.TOPICS["no_intent"]["rule"] and "不进意图训练集" not in I.TAXONOMY[I.NO_INTENT][3][1][0]
