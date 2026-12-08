@@ -1,4 +1,5 @@
 """AI 标注任务：按目标条数自动配置、生成到条数就停、补写失败的思维链、排队依次跑、继续、清理。"""
+import itertools
 import time
 import types
 from types import SimpleNamespace
@@ -231,10 +232,12 @@ def client(monkeypatch, request):
     monkeypatch.setattr(lt, "task_counts", fake_counts)
     monkeypatch.setattr(lt, "adopt_runs", lambda ds, tasks, add, log=None: {})  # 归老结果要连库，这里不归
 
+    rids = itertools.count(1)  # 并行跑时批次号也不重复
+
     def fake_execute(ds, action, p, cfg, ctx):
         order.append(ds)
         ctx.stage("gen" if action == "generate" else "label")
-        rid = f"r{len(order)}"
+        rid = f"r{next(rids)}"
         lt.add_run_id(ctx.stats, rid)
         n = int(p.get("count") or p.get("limit") or 3)  # 生成按 count；标注按「本次最多」limit，标到标注表里够数
         i = 0
@@ -266,18 +269,44 @@ def wait(c, cond, timeout=10):
     return False
 
 
-def test_queue_runs_one_by_one(client):
-    r = client.post("/api/lt/tasks", json=dict(tasks=[dict(ds="cs", params=dict(count=4, mode="rewrite")), dict(ds="ge", params=dict(count=3)),
-                                                      dict(ds="nar", params=dict(count=3))]))
-    assert r.status_code == 200 and r.json()["queued"] == 3
+def test_queue_runs_in_parallel_one_per_dataset(client):
+    """最多同时跑「标注任务并行」个；不同数据集并行，同一个数据集一个一个跑；排队的写明在等什么。"""
     st = client.store
-    assert wait(client, lambda: all(x["status"] == "done" for x in st.rows.values()))
-    assert client.order == ["cs", "ge", "nar"]  # 按创建顺序依次跑
-    runs = sorted((x["started_at"], x["finished_at"]) for x in st.rows.values())
-    assert all(runs[i][1] <= runs[i + 1][0] for i in range(len(runs) - 1))  # 不重叠
-    assert st.rows[1]["stats"]["ok"] == 4 and st.rows[1]["finished_at"]
+    client.svc.prefs["label_parallel"] = 2
+    r = client.post("/api/lt/tasks", json=dict(tasks=[dict(ds="cs", params=dict(count=12, mode="rewrite")), dict(ds="ge", params=dict(count=12)),
+                                                      dict(ds="nar", params=dict(count=4)), dict(ds="cs", params=dict(count=4, mode="expand"))]))
+    assert r.status_code == 200 and r.json()["queued"] == 4
+    peak, waits, t0 = 0, {}, time.time()
+    while time.time() - t0 < 20 and not all(x["status"] == "done" for x in st.rows.values()):
+        run = [x for x in st.rows.values() if x["status"] == "running"]
+        peak = max(peak, len(run))
+        assert sum(1 for x in run if x["dataset"] == "cs") <= 1  # 同一数据集不同时跑
+        if len(run) == 2 and not waits:
+            d = client.get("/api/lt/tasks").json()
+            assert d["parallel"] == 2
+            waits = {x["id"]: x.get("wait") for x in d["items"] if x["status"] == "queued"}
+        time.sleep(0.02)
+    assert all(x["status"] == "done" for x in st.rows.values())
+    assert peak == 2  # 并行跑了，但不超过上限
+    assert sorted(client.order[:2]) == ["cs", "ge"] and sorted(client.order) == ["cs", "cs", "ge", "nar"]  # 先按创建顺序开前两个
+    assert waits == {3: "slot", 4: "same_ds"}  # nar 等空位；第二个 cs 等第一个 cs 跑完
+    assert st.rows[1]["finished_at"] <= st.rows[4]["started_at"]
+    assert st.rows[1]["stats"]["ok"] == 12 and st.rows[1]["finished_at"]
     d = client.get("/api/lt/tasks/1").json()
     assert d["task"]["status"] == "done" and d["stages"][0][0] == "gen" and any("开始" in x for x in d["task"]["log"])
+
+
+def test_queue_default_parallel_three(client):
+    """默认同时跑 3 个：建 5 个不同数据集的任务，前 3 个一起开。"""
+    st = client.store
+    client.post("/api/lt/tasks", json=dict(tasks=[dict(ds=d, params=dict(count=10, **({"mode": "rewrite"} if d == "cs" else {})))
+                                                      for d in ("cs", "ge", "nar")] + [dict(ds="sen", params=dict(limit=3)), dict(ds="img", params=dict(limit=3))]))
+    peak, t0 = 0, time.time()
+    while time.time() - t0 < 20 and not all(x["status"] == "done" for x in st.rows.values()):
+        peak = max(peak, sum(1 for x in st.rows.values() if x["status"] == "running"))
+        time.sleep(0.02)
+    assert all(x["status"] == "done" for x in st.rows.values()) and peak == 3
+    assert client.get("/api/lt/tasks").json()["parallel"] == 3
 
 
 def test_stop_resume_and_clear_runs(client):
@@ -310,7 +339,7 @@ def test_restart_resumes_running_tasks(client):
     st = client.store
     client.portal.call(client.svc.label_kick)  # 服务启动时 app.py 的 lifespan 会调它
     assert wait(client, lambda: all(x["status"] == "done" for x in st.rows.values()))
-    assert client.order == ["cs", "ge"]
+    assert sorted(client.order) == ["cs", "ge"]  # 不同数据集：一起接着跑
     t = st.rows[1]
     assert t["stats"]["ok"] == 3 + 5 and "resume_from" not in t["stats"]  # 假执行器在之前的基础上累加
     assert t["log"][0] == "10:00:00 开始" and any("服务重启后自动接着跑" in x and "之前已生成 3 条" in x for x in t["log"])

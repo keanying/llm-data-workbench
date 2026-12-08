@@ -1413,7 +1413,7 @@
         const body = {};
         for (const k of [...AI_FIELDS, 'reviewer', 'throttle_ms', 'auto_search', 'auto_keep_similar', 'auto_approve', 'auto_approve_delay_ms', 'idle_skip',
           'idle_skip_sec', 'search_more', 'search_core_spots', 'max_extra', 'auto_address', 'auto_collect', 'collect_max_pages', 'collect_max_images',
-          'collect_empty_pages', 'collect_limit_streak', 'collect_cooldown_min', 'collect_daily_poi_cap', 'browser_restart_min', 'face_auto', 'face_label']) body[k] = st[k];
+          'collect_empty_pages', 'collect_limit_streak', 'collect_cooldown_min', 'collect_daily_poi_cap', 'browser_restart_min', 'face_auto', 'face_label', 'label_parallel']) body[k] = st[k];
         if (key.trim()) body.ai_api_key = key.trim();
         const r = await post('/api/settings', body);
         setSt(r); setOrig(r); setKey('');
@@ -1462,6 +1462,7 @@
               <${InputNumber} hideButtons value=${st.ai_min_confidence} onChange=${set('ai_min_confidence')} min=${0.5} max=${1} step=${0.05} precision=${2} style=${{ width: 90 }} /><//>
             <${Field} label="超时" help="单次请求最多等多久没返回算超时；连接被断开（10054）调大超时没用，调下面的重试"><${InputNumber} hideButtons value=${st.ai_timeout_s} onChange=${set('ai_timeout_s')} min=${10} max=${600} style=${{ width: 100 }} suffix="秒" /><//>
             <${Field} label="失败重试" help=${['连接被断开（10054）/ 超时 / 限流 / 服务端 5xx 自动重试', '间隔 2、4、8、16、30 秒', '全部失败才记为这条失败']}><${InputNumber} hideButtons value=${st.ai_retries} onChange=${set('ai_retries')} min=${0} max=${10} style=${{ width: 100 }} suffix="次" /><//>
+            <${Field} label="标注任务并行" help=${['AI 标注任务同时最多跑几个，默认 3', '不同数据集（CS / GE / NAR / SEN / IMG）并行；同一个数据集的任务一个一个跑，避免重复标同一批数据', '每个任务里还有自己的「并发」：总的同时调用数 ≈ 并行任务数 × 每个任务的并发，模型限流时调小', '改了立即生效：在跑的不受影响，排队的按新的上限开']}><${InputNumber} hideButtons value=${st.label_parallel} onChange=${set('label_parallel')} min=${1} max=${5} style=${{ width: 100 }} suffix="个" /><//>
             <${Field} label="">
               <${Button} onClick=${runTest} loading=${test && test.loading} icon=${html`<${Ic.IconPulse} />`}>测试连接<//>
               <${Help} text="用当前填的（还没保存的也算）试一次" />
@@ -1815,7 +1816,7 @@
         <div className="d ell">${ds ? '' : `${LT_NAME[r.dataset] || r.dataset} · `}${LT_ACT[r.action] || r.action}${r.created_by ? ' · ' + r.created_by : ''}</div></div>` },
       { title: '状态', dataIndex: 'status', width: 90, render: (v) => ltTag(v) },
       { title: '阶段 / 进度', dataIndex: 'done', width: 260, render: (v, r) => html`<div className="cell-2">
-        <div className="sm ell">${r.status === 'running' ? (r.stage_name || '准备中') : r.status === 'queued' ? '等前面的任务跑完' : r.status === 'done' ? (r.table && r.table.pending ? `完成 · 标注表里还差 ${fmt(r.table.pending)} 条` : '全部完成') : (r.stage_name ? `停在：${r.stage_name}` : '—')}</div>
+        <div className="sm ell">${r.status === 'running' ? (r.stage_name || '准备中') : r.status === 'queued' ? (r.wait === 'same_ds' ? '排队：等同数据集的任务跑完' : '排队：等空位') : r.status === 'done' ? (r.table && r.table.pending ? `完成 · 标注表里还差 ${fmt(r.table.pending)} 条` : '全部完成') : (r.stage_name ? `停在：${r.stage_name}` : '—')}</div>
         <${LtProgress} t=${r} /></div>` },
       { title: '统计', dataIndex: 'stats', render: (v, r) => html`<div className="cell-2"><div className="sm ell" title=${ltStats(r)}>${ltStats(r)}</div>
         ${r.error ? html`<div className="d ell" style=${{ color: '#c62828' }} title=${r.error}>${r.error}</div>` : ''}</div>` },
@@ -1825,7 +1826,7 @@
     ];
     const box = useRef(null); const h = useHeight(box);
     return html`<${Card} title=${ds ? '标注任务' : 'AI 标注任务（全部数据集）'} className="fill" bodyClass="flush"
-        sub=${d ? `共 ${fmt(d.total)} 个` : ''} note="点一行看详情" help=${['按创建顺序排队，同时只跑一个', '停了的任务点「继续」会接着跑',
+        sub=${d ? `共 ${fmt(d.total)} 个${d.running ? ` · 在跑 ${d.running} / ${d.parallel}` : ''}` : ''} note="点一行看详情" help=${[`按创建顺序排队，同时最多跑 ${(d && d.parallel) || 3} 个（设置 → AI 判断 → 标注任务并行）`, '不同数据集并行；同一个数据集的任务一个一个跑，避免重复标同一批数据', '停了的任务点「继续」会接着跑',
           '进度和条数都是从标注表里数的：审核时删了会退回去，在跑的任务会接着标补满；跑完的任务删了之后点「补满」']}
         extra=${html`<${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${refresh}>刷新<//>`}>
       <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="middle" columns=${cols} dataSource=${(d && d.items) || []} rowKey="id" pagination=${false}
@@ -1920,7 +1921,7 @@
               ${t.table && t.table.target && html`<${Help} title="条数从标注表里数" text=${['进度 = 标注表里本任务现在还在的条数（按本任务的批次数，每 2 秒刷新）',
                 '边标边审：标注结果里删了，进度就退回去；任务在跑会接着标补满，跑完了点「补满」',
                 t.action === 'generate' ? '生成任务数的是样本表里还在的样本' : t.dataset === 'sen' ? 'SEN 数的是思维链表里的（失败的不写，不算）' : 'IMG 数的是标注结果表里的（失败的不写，不算）']} />`}`
-              : html`<span className="muted sm">${running ? html`<${Spin} size="small" /> 准备中…` : t.status === 'queued' ? '排队中，等前面的任务跑完' : t.status === 'created' ? '还没开始' : ''}</span>`}
+              : html`<span className="muted sm">${running ? html`<${Spin} size="small" /> 准备中…` : t.status === 'queued' ? (t.wait === 'same_ds' ? '排队中：等同数据集的任务跑完' : '排队中：等空位') : t.status === 'created' ? '还没开始' : ''}</span>`}
           </div>
           ${running && last && html`<div className="lt-last muted sm ell" title=${last}>最新：${last}</div>`}
         </div>
@@ -2737,6 +2738,21 @@
     <//>`;
   }
 
+  /** 表详情里的字段表：固定在抽屉剩下的高度里，表头固定、只有表体滚动；列宽固定，长内容省略号 + 鼠标停留看全文 */
+  function DmCols({ d }) {
+    const box = useRef(null); const h = useHeight(box);
+    const cols = [
+      { title: '字段', dataIndex: 'name', width: 260, render: (v, r) => html`<div className="dm-fn"><span className="num ell" title=${v}>${v}</span>
+          ${d.pk.includes(v) && html`<${Tag} size="small" color="violet">主键<//>`}${r.generated && html`<${Tag} size="small" color="cyan">生成列<//>`}
+          ${r.masked && html`<${Tag} size="small" color="amber" title="阅览时打码">${r.masked}<//>`}</div>` },
+      { title: '类型', dataIndex: 'type', width: 170, render: (v, r) => html`<div className="cell-2"><div className="num sm ell" title=${v}>${v}</div>${!r.nullable && html`<div className="d">NOT NULL</div>`}</div>` },
+      { title: '默认', dataIndex: 'default', width: 150, render: (v, r) => html`<div className="sm muted ell" title=${(v ?? '') + ' ' + r.extra}>${v ?? (r.nullable ? 'NULL' : '—')}${r.extra && !r.generated ? ` · ${r.extra}` : ''}</div>` },
+      { title: '说明', dataIndex: 'comment', render: (v) => html`<div className="sm dm-cm-t">${v || html`<span className="muted">—</span>`}</div>` },
+    ];
+    return html`<div className="dm-cols" ref=${box}>${h > 0 && html`<${Table} size="middle" tableLayout="fixed" columns=${cols} dataSource=${d.columns}
+      rowKey="name" pagination=${false} scroll=${{ y: Math.max(120, h - 45) }} />`}</div>`;
+  }
+
   /** 表详情：概况与字段 / DDL / 数据 */
   function DmSheet({ ds, name, onClose }) {
     const [d, setD] = useState(null);
@@ -2750,21 +2766,13 @@
     }, [ds, name]);
     const count = async () => { setCnt({ loading: true }); try { setCnt(await api(`/api/dm/count?${qs({ ds, name })}`)); } catch (e) { setCnt({ error: e.message }); } };
     const copy = async () => { try { await navigator.clipboard.writeText(d.ddl); say.ok('建表语句已复制'); } catch (e) { say.warn('没能复制', '浏览器不允许网页写剪贴板，手动选中复制'); } };
-    const colCols = [
-      { title: '字段', dataIndex: 'name', width: 250, render: (v, r) => html`<span className="num nw">${v}</span>
-          ${d.pk.includes(v) && html` <${Tag} size="small" color="violet">主键<//>`}${r.generated && html` <${Tag} size="small" color="cyan">生成列<//>`}
-          ${r.masked && html` <${Tag} size="small" color="amber" title="阅览时打码">${r.masked}<//>`}` },
-      { title: '类型', dataIndex: 'type', width: 190, render: (v, r) => html`<div className="cell-2"><div className="num sm ell" title=${v}>${v}</div>${!r.nullable && html`<div className="d">NOT NULL</div>`}</div>` },
-      { title: '默认', dataIndex: 'default', width: 150, render: (v, r) => html`<div className="sm muted ell" title=${(v ?? '') + ' ' + r.extra}>${v ?? (r.nullable ? 'NULL' : '—')}${r.extra && !r.generated ? ` · ${r.extra}` : ''}</div>` },
-      { title: '说明', dataIndex: 'comment', render: (v) => html`<span className="sm">${v || html`<span className="muted">—</span>`}</span>` },
-    ];
     return html`<${SideSheet} visible=${!!name} onCancel=${onClose} closeOnEsc width=${1080} bodyStyle=${{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
         title=${html`<span className="num">${name}</span>${d && d.desc && html` <${Help} text=${`${d.group} · ${d.desc}`} />`}`}>
       ${err ? html`<${Notice} title="读不到这张表" err=${err} />` : !d ? html`<${Spin} />` : !d.exists
         ? html`<${Empty} description=${`这个数据源上还没有 ${name}`} />`
         : html`<${Tabs} activeKey=${tab} onChange=${setTab} type="button" className="dm-tabs">
           <${TabPane} tab="概况与字段" itemKey="cols">
-            <div className="kv dm-kv">
+            <div className="dm-pane"><div className="kv dm-kv">
               <span>库</span><div className="num">${d.schema}</div>
               <span>表注释</span><div>${d.comment || '—'}</div>
               <span>行数</span><div>约 ${fmt(d.rows)} 行（估算）
@@ -2775,7 +2783,7 @@
               <span>建表 / 更新</span><div className="num">${fmtTs(d.created)} · ${fmtTs(d.updated)}</div>
               <span>索引</span><div>${d.indexes.map((i) => html`<span key=${i.name} className="dm-idx num"><b>${i.name}</b>${i.unique && i.name !== 'PRIMARY' ? ' 唯一' : ''}（${i.columns.join(', ')}）</span>`)}</div>
             </div>
-            <${Table} size="middle" tableLayout="fixed" columns=${colCols} dataSource=${d.columns} rowKey="name" pagination=${false} style=${{ marginTop: 16 }} />
+            <${DmCols} d=${d} /></div>
           <//>
           <${TabPane} tab="DDL" itemKey="ddl">
             <div style=${{ textAlign: 'right', marginBottom: 8 }}><${Button} size="small" icon=${html`<${Ic.IconCopy} />`} onClick=${copy}>复制<//></div>
