@@ -122,7 +122,7 @@
     });
     return html`<div className=${'table-fill' + (onRowClick ? ' clickable' : '')}>
       <div className="fill" ref=${box}>
-        ${h > 0 && html`<${Table} size="small" columns=${columns} dataSource=${list.items} rowKey=${rowKey} pagination=${false}
+        ${h > 0 && html`<${Table} size="middle" columns=${columns} dataSource=${list.items} rowKey=${rowKey} pagination=${false}
           scroll=${{ y: Math.max(80, h - 41) }} loading=${list.loading && !list.items.length}
           onRow=${onRowClick ? (r) => ({ onClick: (e) => { if (!(e.target.closest && e.target.closest('.semi-checkbox, .semi-table-column-selection'))) onRowClick(r); }, className: rowClassName ? rowClassName(r) : undefined }) : undefined}
           rowSelection=${rowSelection} empty=${html`<${Empty} description=${list.error || emptyText} />`} />`}
@@ -236,25 +236,29 @@
       <div style=${{ minWidth: 0 }}><div className="k">${k}</div><div className="v">${v}</div>${s && html`<div className="s">${s}</div>`}</div></div>`;
   }
 
-  // ------------------------------------------------------------ 状态标签
+  // ------------------------------------------------------------ 状态标签：圆角 + 前置图标（Semi 表格示例的样式），图标按颜色给默认，也可单独指定
+  const ST_ICON = { green: 'IconTickCircle', violet: 'IconTickCircle', cyan: 'IconTickCircle', red: 'IconAlertCircle', orange: 'IconAlertTriangle',
+    amber: 'IconHelpCircle', blue: 'IconPlayCircle', 'light-blue': 'IconClock', grey: 'IconMinusCircle' };
+  const stTag = (color, text, icon) => { const I = Ic[icon || ST_ICON[color]] || Ic.IconMinusCircle;
+    return html`<${Tag} shape="circle" size="small" color=${color} prefixIcon=${html`<${I} />`} style=${{ userSelect: 'text' }}>${text}<//>`; };
   function scenicTag(x) {
     if (Number(x.approval) === 1) {
-      if (/^AI审核/.test(x.note || '')) return html`<${Tooltip} content=${x.note}><${Tag} color="cyan" size="small">AI 通过<//><//>`;
-      return /^自动审核/.test(x.note || '') ? html`<${Tag} color="green" size="small">自动通过<//>` : html`<${Tag} color="violet" size="small">人工通过<//>`;
+      if (/^AI审核/.test(x.note || '')) return html`<${Tooltip} content=${x.note}><span>${stTag('cyan', 'AI 通过')}</span><//>`;
+      return /^自动审核/.test(x.note || '') ? stTag('green', '自动通过') : stTag('violet', '人工通过');
     }
-    if (x.status === 'skip') return html`<${Tag} color="orange" size="small">已跳过<//>`;
-    return html`<${Tag} color="grey" size="small">待核对<//>`;
+    if (x.status === 'skip') return stTag('orange', '已跳过', 'IconClear');
+    return stTag('grey', '待核对', 'IconClock');
   }
   function collectTag(x) {
     if (!x.collect) return html`<${Text} type="quaternary">—<//>`;
-    if (x.collect === 'done') return html`<${Tag} color="green" size="small">已采<//>`;
-    if (x.collect === 'partial') return html`<${Tag} color="orange" size="small">部分 ${x.collect_n}/${x.pois.length}<//>`;
-    return html`<${Tag} color="grey" size="small">未采<//>`;
+    if (x.collect === 'done') return stTag('green', '已采');
+    if (x.collect === 'partial') return stTag('orange', `部分 ${x.collect_n}/${x.pois.length}`, 'IconPieChart2Stroked');
+    return stTag('grey', '未采');
   }
   const CRAWL_ST = { done: ['green', '完成'], empty: ['grey', '无图'], limited: ['orange', '疑似限流'], interrupted: ['blue', '中断待续'], partial: ['orange', '部分'], failed: ['red', '失败'], running: ['blue', '采集中'] };
-  const crawlTag = (s) => { const [c, t] = CRAWL_ST[s] || ['grey', s || '—']; return html`<${Tag} color=${c} size="small">${t}<//>`; };
+  const crawlTag = (s) => { const [c, t] = CRAWL_ST[s] || ['grey', s || '—']; return stTag(c, t); };
   const JOB_ST = { queued: ['grey', '排队中'], running: ['blue', '运行中'], done: ['green', '完成'], failed: ['red', '失败'], cancelled: ['grey', '已取消'], need_human: ['orange', '需要人工'] };
-  const jobTag = (s) => { const [c, t] = JOB_ST[s] || ['grey', s]; return html`<${Tag} color=${c} size="small">${t}<//>`; };
+  const jobTag = (s) => { const [c, t] = JOB_ST[s] || ['grey', s]; return stTag(c, t, { queued: 'IconClock', cancelled: 'IconStop', need_human: 'IconUser' }[s]); };
   const STATUS_OPTS = [{ value: 'all', label: '全部状态' }, { value: 'todo', label: '待核对' }, { value: 'done', label: '已审核' },
     { value: 'auto', label: '自动通过' }, { value: 'ai', label: 'AI 通过（待复核）' }, { value: 'skip', label: '已跳过' }];
 
@@ -469,15 +473,15 @@
     const top = Math.max(5, ...big.map(rate));
     const T = +o.total || 0, A = +o.approved || 0, S = +o.skipped || 0, R = Math.max(0, T - A - S);
     const cityCols = [
-      { title: '省份', dataIndex: 'province', width: 96, render: (v) => html`<div className="ell muted" title=${v || ''}>${(v || '').replace(/(省|市|自治区|壮族|回族|维吾尔)+$/, '')}</div>` },
-      { title: '城市', dataIndex: 'city', width: 130, render: (v) => html`<div className="ell" title=${v}>${shortCity(v)}</div>` },
-      { title: '景区', dataIndex: 'n', width: 64, align: 'right', render: fmt },
-      { title: '审核进度', dataIndex: 'reviewed', render: (v, r) => html`<div style=${{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      { title: '省份', dataIndex: 'province', width: 80, render: (v) => html`<div className="ell muted" title=${v || ''}>${(v || '').replace(/(省|市|自治区|壮族|回族|维吾尔)+$/, '')}</div>` },
+      { title: '城市', dataIndex: 'city', width: 110, render: (v) => html`<div className="ell" title=${v}>${shortCity(v)}</div>` },
+      { title: '景区', dataIndex: 'n', width: 80, align: 'right', sorter: (a, b) => (Number(a.n) || 0) - (Number(b.n) || 0), render: fmt },
+      { title: '审核进度', dataIndex: 'reviewed', sorter: (a, b) => rate(a) - rate(b), render: (v, r) => html`<div style=${{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div className="bar-track" style=${{ flex: 1 }}><i style=${{ width: `${Math.min(100, rate(r))}%` }}></i></div>
-          <span className="nw" style=${{ width: 92, textAlign: 'right' }}><b>${fmt(v || 0)}</b><span className="muted">/${fmt(r.n)}</span></span></div>` },
-      { title: '跳过', dataIndex: 'skipped', width: 56, align: 'right', render: (v) => fmt(v || 0) },
-      { title: '已采 POI', dataIndex: 'pois', width: 76, align: 'right', render: fmt },
-      { title: '图片', dataIndex: 'images', width: 80, align: 'right', render: fmt },
+          <span className="nw" style=${{ minWidth: 70, textAlign: 'right' }}><b>${fmt(v || 0)}</b><span className="muted">/${fmt(r.n)}</span></span></div>` },
+      { title: '跳过', dataIndex: 'skipped', width: 76, align: 'right', sorter: (a, b) => (Number(a.skipped) || 0) - (Number(b.skipped) || 0), render: (v) => fmt(v || 0) },
+      { title: '已采 POI', dataIndex: 'pois', width: 100, align: 'right', sorter: (a, b) => (Number(a.pois) || 0) - (Number(b.pois) || 0), render: fmt },
+      { title: '图片', dataIndex: 'images', width: 84, align: 'right', sorter: (a, b) => (Number(a.images) || 0) - (Number(b.images) || 0), render: fmt },
     ];
     const box = useRef(null); const h = useHeight(box);
     const recent = (jobs || []).slice(0, 6);
@@ -500,7 +504,7 @@
       </div>
       <div className="ov-right">
         <${Card} title="各城市审核完成率" sub=${cities.length > 12 ? '景区最多的 12 个城市' : '已审核 / 景区数'} className="chart-card">
-          <div style=${{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <div style=${{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
             <div className="cols">${big.map((c) => html`<${Tooltip} key=${c.city} content=${`${shortCity(c.city)}：已审核 ${fmt(c.reviewed || 0)} / ${fmt(c.n)}（${rate(c)}%）`}>
               <div className="c"><span className="val">${rate(c)}%</span><div className="col" style=${{ height: `${(rate(c) / top) * 82}%` }}></div></div><//>`)}</div>
             <div className="cols-x">${big.map((c) => html`<span key=${c.city}>${shortCity(c.city)}</span>`)}</div>
@@ -521,7 +525,7 @@
         <//>
       </div>
       <${Card} title="各城市进度" sub=${`${fmt(cities.length)} 个城市`} note="点一行看该城市的景区" bodyClass="flush">
-        <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cityCols} dataSource=${cities} rowKey="city"
+        <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="middle" columns=${cityCols} dataSource=${cities} rowKey="city"
           pagination=${false} scroll=${{ y: h - 41 }} loading=${!ov} onRow=${(r) => ({ onClick: () => go('data', { city: r.city }), style: { cursor: 'pointer' } })} />`}</div>
       <//>
       <div className="ov-bottom-right">
@@ -662,17 +666,16 @@
     const list = useInfinite('/api/scenic_table', f, 50);
     const [cur, setCur] = useState(null);
     const cols = [
-      { title: '景区', dataIndex: 'name', render: (v, r) => html`<div className="cell-2"><div className="t">${v}</div><div className="d">${r.id}</div></div>` },
-      { title: '城市 / 区县', dataIndex: 'city', width: 140, render: (v, r) => html`<span className="nw">${shortCity(v)} / ${r.district || '—'}</span>` },
-      { title: '等级', dataIndex: 'grade', width: 64 },
-      { title: '状态', dataIndex: 'status', width: 92, render: (v, r) => scenicTag(r) },
+      { title: '景区', dataIndex: 'name', render: (v, r) => html`<div className="cell-2 clip"><div className="t ell" title=${v}>${v}</div><div className="d num">${r.id}</div></div>` },
+      { title: '城市 / 区县', dataIndex: 'city', width: 170, render: (v, r) => html`<div className="cell-2 clip"><div className="ell" title=${v || ''}>${shortCity(v) || '—'}</div><div className="d ell" title=${r.district || ''}>${r.district || '—'}</div></div>` },
+      { title: '等级', dataIndex: 'grade', width: 72, render: (v) => v || html`<span className="muted">—</span>` },
+      { title: '状态', dataIndex: 'status', width: 110, render: (v, r) => scenicTag(r) },
       { title: '保留的携程 POI', dataIndex: 'pois', render: (v) => html`<div className="tags">${(v || []).slice(0, 4).map((p) => html`<${Tag} key=${p.poiId} size="small" color="violet" type="light">${p.poiName}${p.images ? ` · ${p.images}` : ''}<//>`)}
           ${(v || []).length > 4 && html`<${Tag} size="small" color="grey">+${v.length - 4}<//>`}${!(v || []).length && html`<${Text} type="quaternary">—<//>`}</div>` },
-      { title: '图片采集', dataIndex: 'collect', width: 96, render: (v, r) => collectTag(r) },
-      { title: '图片', dataIndex: 'images', width: 70, align: 'right', render: fmt },
-      { title: '核对', dataIndex: 'updated_at', width: 120, render: (v, r) => html`<div className="cell-2"><div className="d">${r.reviewer || (/^自动审核/.test(r.note || '') ? 'auto' : '')}</div>
-          <div className="d num nw" title=${v || ''}>${(v || '').slice(5, 16)}</div></div>` },
-
+      { title: '图片采集', dataIndex: 'collect', width: 120, render: (v, r) => collectTag(r) },
+      { title: '图片', dataIndex: 'images', width: 80, align: 'right', render: fmt },
+      { title: '核对', dataIndex: 'updated_at', width: 130, render: (v, r) => (!v && !r.reviewer ? html`<span className="muted">—</span>` : html`<div className="cell-2"><div className="ell">${r.reviewer || (/^自动审核/.test(r.note || '') ? 'auto' : '—')}</div>
+          <div className="d num nw" title=${v || ''}>${(v || '').slice(5, 16)}</div></div>`) },
     ];
     const setK = (k) => (v) => setF((o) => ({ ...o, [k]: v }));
     return html`<div className="page">
@@ -1071,6 +1074,17 @@
     return html`<div className="page">
       <${HeadExtra}><span className="toolbar" style=${{ flex: 1, justifyContent: 'flex-end' }}>
           ${list.total != null && html`<span className="sub" style=${{ marginRight: 'auto' }}>共 ${fmt(list.total)} 张</span>`}
+          <${Select} value=${f.city} onChange=${(v) => set({ city: v || '', scenic_id: '', poi_id: '' })} optionList=${cityOpts} style=${{ width: 120 }} />
+          <${Select} value=${f.scenic_id || undefined} placeholder="全部景区（可搜索）" optionList=${scenicOpts} style=${{ width: 180 }} filter remote
+            onSearch=${onScenicSearch} showClear onChange=${(v) => set({ scenic_id: v || '', poi_id: '' })} emptyContent="没有有图片的景区" />
+          <${Select} value=${f.poi_id || undefined} placeholder=${f.scenic_id ? '全部 POI' : '先选景区'} disabled=${!f.scenic_id} optionList=${poiOpts}
+            style=${{ width: 150 }} showClear onChange=${(v) => set({ poi_id: v || '' })} />
+          <${Select} value=${f.score_min} onChange=${(v) => set({ score_min: v })} optionList=${SCORE_OPTS} style=${{ width: 110 }} />
+          <${Select} value=${f.mask} onChange=${(v) => set({ mask: v })} optionList=${MASK_OPTS} style=${{ width: 110 }} />
+          <${Select} value=${f.sort} onChange=${(v) => set({ sort: v })} optionList=${SORT_OPTS} style=${{ width: 130 }}
+            prefix=${html`<${Ic.IconSort} style=${{ marginLeft: 8, color: 'var(--ink-3)' }} />`} />
+          ${filtered && html`<${Button} theme="borderless" type="tertiary" onClick=${() => { setF({ city: '', scenic_id: '', poi_id: '', score_min: '', sort: 'collect', q: '', mask: '' }); go('gallery'); }}>重置<//>`}
+          <span className="tb-sep"></span>
           ${selMode ? html`<span className="sel-bar">
               <b>已选 ${fmt(sel.size)} 张</b>
               <${Button} size="small" theme="borderless" onClick=${() => setSel(new Set(list.items.map((x) => x.record_id)))}>全选已加载（${fmt(list.items.length)}）<//>
@@ -1078,19 +1092,9 @@
               <${Button} size="small" type="danger" theme="solid" icon=${html`<${Ic.IconDelete} />`} disabled=${!sel.size}
                 onClick=${() => doDelete([...sel], exitSel)}>删除${sel.size ? `（${fmt(sel.size)}）` : ''}<//>
             </span>`
-            : html`<${Button} icon=${html`<${Ic.IconCheckboxTick} />`} onClick=${() => setSelMode(true)} disabled=${!list.items.length}>选择<//>
-              <${Button} icon=${html`<${Ic.IconEyeClosed} />`} onClick=${() => setFaceOpen(true)}>人脸打码<//>
+            : html`<span className="gal-act"><${Button} icon=${html`<${Ic.IconCheckboxTick} />`} title="选择" onClick=${() => setSelMode(true)} disabled=${!list.items.length}>选择<//>
+              <${Button} icon=${html`<${Ic.IconEyeClosed} />`} title="人脸打码" onClick=${() => setFaceOpen(true)}>人脸打码<//></span>
               <${Button} theme="solid" icon=${html`<${Ic.IconDownload} />`} onClick=${() => setExpOpen(true)}>导出 CSV<//>`}
-          <${Select} value=${f.city} onChange=${(v) => set({ city: v || '', scenic_id: '', poi_id: '' })} optionList=${cityOpts} style=${{ width: 140 }} />
-          <${Select} value=${f.scenic_id || undefined} placeholder="全部景区（可搜索）" optionList=${scenicOpts} style=${{ width: 240 }} filter remote
-            onSearch=${onScenicSearch} showClear onChange=${(v) => set({ scenic_id: v || '', poi_id: '' })} emptyContent="没有有图片的景区" />
-          <${Select} value=${f.poi_id || undefined} placeholder=${f.scenic_id ? '全部 POI' : '先选景区'} disabled=${!f.scenic_id} optionList=${poiOpts}
-            style=${{ width: 220 }} showClear onChange=${(v) => set({ poi_id: v || '' })} />
-          <${Select} value=${f.score_min} onChange=${(v) => set({ score_min: v })} optionList=${SCORE_OPTS} style=${{ width: 120 }} />
-          <${Select} value=${f.mask} onChange=${(v) => set({ mask: v })} optionList=${MASK_OPTS} style=${{ width: 120 }} />
-          <${Select} value=${f.sort} onChange=${(v) => set({ sort: v })} optionList=${SORT_OPTS} style=${{ width: 140 }}
-            prefix=${html`<${Ic.IconSort} style=${{ marginLeft: 8, color: 'var(--ink-3)' }} />`} />
-          ${filtered && html`<${Button} theme="borderless" type="tertiary" onClick=${() => { setF({ city: '', scenic_id: '', poi_id: '', score_min: '', sort: 'collect', q: '', mask: '' }); go('gallery'); }}>重置<//>`}
         </span><//>
       <${Card} className="fill" bodyClass="flush">
         <div className="gallery" ref=${box}>
@@ -1257,7 +1261,7 @@
     const [detail] = usePoll(() => (selId ? api(`/api/jobs/${selId}?tail=500`) : null), 2000, [selId]);
     const cancel = async (id) => { try { await post(`/api/jobs/${id}/cancel`); say.info(`任务 #${id} 正在取消`, '当前这一个处理完就停'); refresh(); } catch (e) { say.err(e, '取消失败'); } };
     const cols = [
-      { title: '#', dataIndex: 'id', width: 50 },
+      { title: '#', dataIndex: 'id', width: 70, sorter: (a, b) => (Number(a.id) || 0) - (Number(b.id) || 0), },
       { title: '类型', dataIndex: 'type_name', width: 110, render: (v) => html`<span className="nw">${v}</span>` },
       { title: '状态', dataIndex: 'status', width: 90, render: jobTag },
       { title: '进度', dataIndex: 'done', width: 160, render: (v, r) => html`<div style=${{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1272,7 +1276,7 @@
     return html`<div className="row2 fill" style=${{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
       <${Card} title="采集 / 审核任务" sub=${jobs ? `共 ${jobs.length} 个` : ''} note="按提交顺序逐个执行" bodyClass="flush"
           help=${['批量自动审核、批量采集图片都在这里排队', '遇到携程登录 / 验证会停在「需要人工」，处理完自动继续']}>
-        <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${jobs || []} rowKey="id" pagination=${false}
+        <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="middle" columns=${cols} dataSource=${jobs || []} rowKey="id" pagination=${false}
           scroll=${{ y: h - 41 }} loading=${!jobs} empty=${html`<${Empty} description="还没有任务：右上角「批量自动审核」，或到「图片采集」页批量采集" />`}
           onRow=${(r) => ({ onClick: () => setSel(r.id), style: { cursor: 'pointer', background: r.id === selId ? 'var(--semi-color-primary-light-default)' : undefined } })} />`}</div>
       <//>
@@ -1304,7 +1308,7 @@
         <//>
         <span className="grow" style=${{ flex: 1 }}></span>
         ${tab === 'crawl' && html`<${Button} icon=${html`<${Ic.IconTickCircle} />`} onClick=${() => setAr(true)}>批量自动审核<//>
-          <${Button} icon=${html`<${Ic.IconCamera} />`} onClick=${() => go('images')}>批量采集图片…<//>`}
+          <${Button} icon=${html`<${Ic.IconCamera} />`} onClick=${() => go('images')}>到「图片采集」批量采集<//>`}
         ${tab === 'label' && html`<${Button} icon=${html`<${Ic.IconPlus} />`} onClick=${() => go('label')}>到「AI 标注」新建<//>`}
         ${tab === 'dm' && html`<${Button} icon=${html`<${Ic.IconServer} />`} onClick=${() => go('dmap')}>到「数据地图」迁移 / 补表<//>`}
       <//>
@@ -1332,8 +1336,8 @@
       { title: '时间', dataIndex: 'time', width: 120, render: (v) => html`<span className="num nw sm">${(v || '').slice(5)}</span>` },
       { title: '景区', dataIndex: 'scenic_name', width: 200, render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || r.scenic_id || '—'}</div>
           <div className="d">${r.model || ''}${r.thinking ? ' · 思考' : ''}${r.web_search ? ' · 联网' : ''}${r.items != null ? ` · ${r.items} 个候选` : ''}</div></div>` },
-      { title: '结果', dataIndex: 'ok', width: 70, render: (v) => (v ? html`<${Tag} color="green" size="small">成功<//>` : html`<${Tag} color="red" size="small">失败<//>`) },
-      { title: '用时', dataIndex: 'elapsed', width: 64, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : '—'}</span>` },
+      { title: '结果', dataIndex: 'ok', width: 84, render: (v) => (v ? stTag('green', '成功') : stTag('red', '失败')) },
+      { title: '用时', dataIndex: 'elapsed', width: 84, align: 'right', sorter: (a, b) => (Number(a.elapsed) || 0) - (Number(b.elapsed) || 0), render: (v) => html`<span className="num sm">${v != null ? v + 's' : '—'}</span>` },
       { title: '说明', dataIndex: 'error', render: (v, r) => html`<div className=${'ell sm ' + (r.ok ? 'muted' : '')} style=${{ color: r.ok ? undefined : '#c62828' }}
           title=${v || r.summary || ''}>${r.ok ? `${r.approve ? '可通过' : '拿不准'} · 置信度 ${Number(r.confidence || 0).toFixed(2)} · ${r.summary || r.raw || ''}` : v}</div>` },
     ];
@@ -1341,7 +1345,7 @@
         note="每次调用 AI 都记一笔，点一行看详情"
         help=${['记成功 / 失败原因、用时、request_id、返回片段', html`完整日志在 <code>${(d && d.file) || 'logs/ai_calls.jsonl'}</code>`]}
         extra=${html`<${Button} size="small" icon=${html`<${Ic.IconRefresh} />`} onClick=${refresh} />`}>
-      <div className="fill" ref=${box} style=${{ minHeight: 160 }}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${items}
+      <div className="fill" ref=${box} style=${{ minHeight: 160 }}>${h > 0 && html`<${Table} size="middle" columns=${cols} dataSource=${items}
         rowKey=${(r) => (r.time || '') + (r.scenic_id || '') + (r.elapsed || '')} pagination=${false} scroll=${{ y: h - 41 }}
         onRow=${(r) => ({ onClick: () => setCur(r), style: { cursor: 'pointer' } })} empty=${html`<${Empty} description="还没有调用过 AI" />`} />`}</div>
       <${Modal} title=${cur ? `AI 调用 · ${cur.scenic_name || cur.scenic_id || ''}` : 'AI 调用'} visible=${!!cur} onCancel=${() => setCur(null)} footer=${null} width=${720}>
@@ -1536,7 +1540,7 @@
   const LB_KEYS = ['city', 'scenic', 'result', 'consistent', 'review', 'gen_date', 'sid'];
   const LB_DEF = { file: '', city: '', scenic: '', per_poi: 5, variants: 1, limit: 20, workers: 3, retry: 1, seed: 7, ai_model: '' };
   const lbExportUrl = (f, fmt) => `/api/label/export?${qs({ ...f, fmt })}`;
-  const lbResultTag = (r) => { const [t, c] = LB_RESULT[r.label_result_type || r.result_type] || ['—', 'grey']; return html`<${Tag} size="small" color=${c}>${t}<//>`; };
+  const lbResultTag = (r) => { const k = r.label_result_type || r.result_type; const [t, c] = LB_RESULT[k] || ['—', 'grey']; return stTag(c, t, { mismatch: 'IconCrossCircleStroked' }[k]); };
   const lbConsist = (v) => (v == null ? html`<span className="muted sm">—</span>` : v ? html`<span className="lb-ok sm">与来源一致</span>` : html`<span className="lb-bad sm">与来源不一致</span>`);
 
   /** 标注结果导出：只有两种——完整结构 JSONL、微调 JSONL（选一种训练框架的格式，记住上次的选择）。
@@ -1712,7 +1716,7 @@
   const LT_GEN = ['cs', 'ge', 'nar'];
   const LT_NAME = Object.fromEntries(LT_DS);
   const LT_ST = { created: ['grey', '未开始'], queued: ['light-blue', '排队中'], running: ['blue', '运行中'], done: ['green', '完成'], failed: ['red', '失败'], cancelled: ['grey', '已停止'], interrupted: ['orange', '中断'] };
-  const ltTag = (s) => { const [c, t] = LT_ST[s] || ['grey', s]; return html`<${Tag} size="small" color=${c}>${t}<//>`; };
+  const ltTag = (s) => { const [c, t] = LT_ST[s] || ['grey', s]; return stTag(c, t, { created: 'IconMinusCircle', cancelled: 'IconStop', interrupted: 'IconPause' }[s]); };
   const LT_ACT = { generate: '生成 + 思维链', fill: '补写 / 复查思维链', label: '直接标注' };
   const LT_CS_MODE = { rewrite: '改写真实对话', expand: '按景区数据扩展' };
   const LT_TD = { cs: 'cs', ge: 'eval', nar: 'narr' };
@@ -1769,13 +1773,25 @@
       <span className="num sm nw">${fmt(t.done)} / ${fmt(t.total)}${left ? html` <span style=${{ color: '#9a5b00' }}>待 ${fmt(left)}</span>` : ''}</span></div>`;
   }
 
-  let ltEdit = null;  // 打开「编辑任务」弹窗（LabelPage 挂上来；任务列表和详情页的「编辑」按钮用）
+  let ltEdit = null;  // 打开「编辑任务」弹窗（全局的 LtEditHost 挂上来：AI 标注页、任务中心、任务详情的「编辑」都用它）
+
+  /** 编辑任务弹窗：挂在页面最外层，哪个页面点「编辑」都能打开；表单和新建共用 */
+  function LtEditHost({ cities }) {
+    const [t, setT] = useState(null);
+    const [meta, setMeta] = useState(null);
+    ltEdit = (row) => {
+      setMeta(null); setT(row);
+      api('/api/lt/meta').then(setMeta).catch((e) => { say.err(e, '打不开编辑'); setT(null); });
+    };
+    if (!t || !meta) return null;
+    return html`<${LtCreate} key=${t.id} ds=${t.dataset} edit=${t} meta=${meta} cities=${cities} onClose=${() => setT(null)} onDone=${() => setT(null)} />`;
+  }
 
   /** 任务上的操作：开始 / 继续 / 停止 / 移出队列 / 编辑 / 删除记录 */
   function LtOps({ t, onChanged, size = 'small' }) {
     const act = async (fn, ok) => { try { const r = await fn(); if (r && r.message) say.info(r.message); else if (ok) say.ok(ok); onChanged && onChanged(r); } catch (e) { say.err(e, '操作没成功'); } };
     const live = ['running', 'queued'].includes(t.status);
-    return html`<span className="toolbar" onClick=${(e) => e.stopPropagation()}>
+    return html`<span className="toolbar lt-ops" onClick=${(e) => e.stopPropagation()}>
       ${live ? html`<${Button} size=${size} type="danger" disabled=${t.cancel} icon=${html`<${Ic.IconStop} />`}
           onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/stop`), t.status === 'queued' ? '已移出队列' : '正在停止…')}>${t.status === 'queued' ? '移出队列' : t.cancel ? '停止中' : '停止'}<//>`
         : t.status !== 'done' ? html`<${Tooltip} content="按同样的参数排队再跑：有断点水印，已完成的不重复调用模型；标到标注表里本任务够目标条数为止（已标的算在里面）"><${Button} size=${size} icon=${html`<${Ic.IconPlay} />`}
@@ -1794,7 +1810,7 @@
   function LtTaskList({ ds, tick, onOpen }) {
     const [d, refresh] = usePoll(() => api(`/api/lt/tasks?ds=${ds}&limit=200`), 2000, [ds, tick]);
     const cols = [
-      { title: '#', dataIndex: 'id', width: 64, render: (v) => html`<span className="num muted">#${v}</span>` },
+      { title: '#', dataIndex: 'id', width: 76, sorter: (a, b) => (Number(a.id) || 0) - (Number(b.id) || 0), render: (v) => html`<span className="num muted">#${v}</span>` },
       { title: '任务', dataIndex: 'name', render: (v, r) => html`<div className="cell-2"><div className="t ell" title=${v}>${v}</div>
         <div className="d ell">${ds ? '' : `${LT_NAME[r.dataset] || r.dataset} · `}${LT_ACT[r.action] || r.action}${r.created_by ? ' · ' + r.created_by : ''}</div></div>` },
       { title: '状态', dataIndex: 'status', width: 90, render: (v) => ltTag(v) },
@@ -1803,16 +1819,16 @@
         <${LtProgress} t=${r} /></div>` },
       { title: '统计', dataIndex: 'stats', render: (v, r) => html`<div className="cell-2"><div className="sm ell" title=${ltStats(r)}>${ltStats(r)}</div>
         ${r.error ? html`<div className="d ell" style=${{ color: '#c62828' }} title=${r.error}>${r.error}</div>` : ''}</div>` },
-      { title: '时间', dataIndex: 'created_at', width: 140, render: (v, r) => html`<div className="cell-2"><div className="num sm nw">${(r.started_at || v || '').slice(5, 16)}</div>
+      { title: '时间', dataIndex: 'created_at', width: 150, sorter: (a, b) => String(a.started_at || a.created_at || '').localeCompare(String(b.started_at || b.created_at || '')), render: (v, r) => html`<div className="cell-2"><div className="num sm nw">${(r.started_at || v || '').slice(5, 16)}</div>
         <div className="d num nw">${r.finished_at ? '→ ' + r.finished_at.slice(5, 16) : ''}</div></div>` },
-      { title: '', dataIndex: 'op', width: 170, render: (v, r) => html`<${LtOps} t=${r} onChanged=${refresh} />` },
+      { title: '', dataIndex: 'op', width: 196, align: 'right', render: (v, r) => html`<${LtOps} t=${r} onChanged=${refresh} />` },
     ];
     const box = useRef(null); const h = useHeight(box);
     return html`<${Card} title=${ds ? '标注任务' : 'AI 标注任务（全部数据集）'} className="fill" bodyClass="flush"
         sub=${d ? `共 ${fmt(d.total)} 个` : ''} note="点一行看详情" help=${['按创建顺序排队，同时只跑一个', '停了的任务点「继续」会接着跑',
           '进度和条数都是从标注表里数的：审核时删了会退回去，在跑的任务会接着标补满；跑完的任务删了之后点「补满」']}
         extra=${html`<${Button} icon=${html`<${Ic.IconRefresh} />`} onClick=${refresh}>刷新<//>`}>
-      <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${(d && d.items) || []} rowKey="id" pagination=${false}
+      <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="middle" columns=${cols} dataSource=${(d && d.items) || []} rowKey="id" pagination=${false}
         scroll=${{ y: h - 41 }} empty=${html`<${Empty} description="还没有标注任务：点右上角「新建标注任务」" />`}
         onRow=${(r) => ({ onClick: () => onOpen(r.id, r), style: { cursor: 'pointer' } })} />`}</div>
     <//>`;
@@ -1852,7 +1868,7 @@
       { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
       { title: '评论', dataIndex: 'content', render: (v, r) => html`<div className="cell-2"><div className="ell sm" title=${v}>${v || html`<span className="muted">（正文为空）</span>`}</div>
         <div className="d ell">${[r.scenic_name, senCh(r.channel), r.images ? `${r.images} 张图` : ''].filter(Boolean).join(' · ')}</div></div>` },
-      { title: '结果', dataIndex: 'sentiment', width: 170, render: (v, r) => (r.kind === 'failed' ? html`<${Tag} size="small" color="red">失败<//>`
+      { title: '结果', dataIndex: 'sentiment', width: 170, render: (v, r) => (r.kind === 'failed' ? stTag('red', '失败')
         : r.discard && r.discard !== '正常标注' && !v ? html`<${Tag} size="small" color="grey">剔除 · ${r.discard}<//>`
         : r.discard && r.discard !== '正常标注' ? html`<span><${Tag} size="small" color=${SEN_POL[v] || 'grey'}>${v}<//> <${Tag} size="small" color="grey">${r.discard}<//></span>`
           : html`<span><${Tag} size="small" color=${SEN_POL[v] || 'grey'}>${v || '—'}<//> <span className="muted sm">${r.feedbacks} 个评价点</span></span>`) },
@@ -1862,14 +1878,14 @@
       { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
       { title: '图片', dataIndex: 'image_url', width: 74, render: (v) => html`<img className="lb-thumb" src=${v} referrerpolicy="no-referrer" loading="lazy" alt="" />` },
       { title: '来源景区', dataIndex: 'scenic_name', render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div><div className="d ell">${r.poi_name || ''}</div></div>` },
-      { title: '结果', dataIndex: 'result', width: 200, render: (v, r) => (r.kind === 'fail' ? html`<${Tag} size="small" color="red">失败<//>`
+      { title: '结果', dataIndex: 'result', width: 200, render: (v, r) => (r.kind === 'fail' ? stTag('red', '失败')
         : html`<div className="cell-2"><div className="ell">${lbResultTag(r)} ${r.result_type === 'match' ? v : ''}</div><div className="d">${lbConsist(r.consistent)}</div></div>`) },
       { title: '说明', dataIndex: 'flags', render: (v, r) => html`<div className="ell sm" style=${{ color: r.error ? '#c62828' : r.needs_review ? '#9a5b00' : undefined }} title=${r.error || v.join('；')}>${r.error || v.join('；') || (r.calls > 1 ? `重写 ${r.calls - 1} 次后通过` : '—')}</div>` },
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ] : [
       { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
-      { title: '样本', dataIndex: 'kind', width: 110, render: (v, r) => { const [c, tx] = CS_KIND[v] || ['grey', v]; return html`<${Tag} color=${r.needs_review ? 'amber' : c} size="small">${r.needs_review ? '需复核' : tx}<//>`; } },
-      { title: '思维链', dataIndex: 'cot', width: 84, render: (v, r) => (!v ? html`<span className="muted sm">—</span>` : html`<${Tag} size="small" color=${{ ok: 'green', review: 'amber', failed: 'red' }[v] || 'grey'}>${{ ok: '通过', review: '需复核', failed: '失败' }[v] || v}<//>`) },
+      { title: '样本', dataIndex: 'kind', width: 110, render: (v, r) => { const [c, tx] = CS_KIND[v] || ['grey', v]; return r.needs_review ? stTag('amber', '需复核') : stTag(c, tx); } },
+      { title: '思维链', dataIndex: 'cot', width: 84, render: (v, r) => (!v ? html`<span className="muted sm">—</span>` : stTag({ ok: 'green', review: 'amber', failed: 'red' }[v] || 'grey', { ok: '通过', review: '需复核', failed: '失败' }[v] || v)) },
       { title: '景区 / 资料', dataIndex: 'scenic_name', render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div>
           <div className="d ell">${r.attraction_name && r.attraction_name !== v ? r.attraction_name + ' · ' : ''}${r.intent || ''}${r.variant > 1 ? ` · 第 ${r.variant} 版` : ''}</div></div>` },
       { title: '生成结果', dataIndex: 'session_id', width: 220, render: (v, r) => html`<div className="cell-2"><div className="num sm ell">${v || '—'}</div><div className="d ell">${r.turns ? r.turns + ' 条消息' : (r.summary || '')}</div></div>` },
@@ -1914,8 +1930,8 @@
       </div>
       <div className="row2 lt-row fill">
         <${Card} title="处理记录" sub=${`最近 ${fmt(d.total_items)} 条`} note=${(d.items_note ? d.items_note + '；' : '') + '点一行看提示词和模型返回'} bodyClass="flush">
-          <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="small" columns=${cols} dataSource=${d.items || []} rowKey="n" pagination=${false}
-            scroll=${{ y: h - 41 }} empty=${html`<${Empty} description=${d.items_note || '还没有处理记录'} />`} onRow=${(r) => ({ onClick: () => setCur(r.n), style: { cursor: 'pointer' } })} />`}</div>
+          <div className="fill" ref=${box}>${h > 0 && html`<${Table} size="middle" columns=${cols} dataSource=${d.items || []} rowKey="n" pagination=${false}
+            scroll=${{ y: h - 41 }} empty=${html`<${Empty} description=${d.items_note ? '服务重启过，之前的明细看不到；结果在「标注结果」里' : '还没有处理记录'} />`} onRow=${(r) => ({ onClick: () => setCur(r.n), style: { cursor: 'pointer' } })} />`}</div>
         <//>
         <${LogBox} lines=${t.log} live=${t.status === 'running'} title=${`任务 #${t.id} 日志`} style=${{ minHeight: 0 }} />
       </div>
@@ -1984,7 +2000,7 @@
       try {
         await patch(`/api/lt/tasks/${edit.id}`, { name, params: x.params });
         if (start) await post(`/api/lt/tasks/${edit.id}/start`);
-        say.ok(`任务 #${edit.id} 已修改`, start ? '已按新参数排队接着跑（本任务标过的不重标）' : edit.status === 'queued' ? '还在排队，轮到时按新参数跑' : '点「继续」按新参数接着跑');
+        say.ok(`任务 #${edit.id} 已修改`, start ? '已按新参数排队接着跑（本任务标过的不重标）' : edit.status === 'queued' ? '还在排队，轮到时按新参数跑' : `点「${edit.status === 'created' ? '开始' : '继续'}」按新参数跑`);
         onDone(edit.id);
       } catch (e) { say.err(e, '修改没成功'); }
       setBusy(false);
@@ -2589,9 +2605,7 @@
     const tid = Number(query.task || 0);
     const [meta, refreshMeta] = usePoll(() => api('/api/lt/meta'), 0);
     const [creating, setCreating] = useState(false);
-    const [editing, setEditing] = useState(null);
-    ltEdit = (t) => { refreshMeta(); setEditing(t); };
-    useEffect(() => { setEditing(null); setCreating(false); }, [ds]);  // 换数据集：关掉没提交的新建 / 编辑弹窗
+    useEffect(() => { setCreating(false); }, [ds]);  // 换数据集：关掉没提交的新建弹窗
     const [clr, setClr] = useState(null);
     const [tick, setTick] = useState(0);
     const info = meta && meta.datasets[ds];
@@ -2624,8 +2638,6 @@
             : html`<${LtTaskList} ds=${ds} tick=${tick} onOpen=${(id) => go('label', { ds, task: id })} />`}
       ${creating && meta && html`<${LtCreate} ds=${ds} meta=${meta} cities=${cities} onClose=${() => setCreating(false)}
         onDone=${(id) => { setCreating(false); setTick((x) => x + 1); refreshMeta(); go('label', id ? { ds, task: id } : { ds }); }} />`}
-      ${editing && meta && html`<${LtCreate} key=${editing.id} ds=${editing.dataset} edit=${editing} meta=${meta} cities=${cities} onClose=${() => setEditing(null)}
-        onDone=${() => { setEditing(null); setTick((x) => x + 1); }} />`}
       ${clr && html`<${LtClear} ds=${ds} scope=${clr} onClose=${() => setClr(null)} onDone=${() => { setClr(null); setTick((x) => x + 1); }} />`}
     </div>`;
   }
@@ -2739,11 +2751,11 @@
     const count = async () => { setCnt({ loading: true }); try { setCnt(await api(`/api/dm/count?${qs({ ds, name })}`)); } catch (e) { setCnt({ error: e.message }); } };
     const copy = async () => { try { await navigator.clipboard.writeText(d.ddl); say.ok('建表语句已复制'); } catch (e) { say.warn('没能复制', '浏览器不允许网页写剪贴板，手动选中复制'); } };
     const colCols = [
-      { title: '字段', dataIndex: 'name', width: 210, render: (v, r) => html`<span className="num nw">${v}</span>
+      { title: '字段', dataIndex: 'name', width: 250, render: (v, r) => html`<span className="num nw">${v}</span>
           ${d.pk.includes(v) && html` <${Tag} size="small" color="violet">主键<//>`}${r.generated && html` <${Tag} size="small" color="cyan">生成列<//>`}
           ${r.masked && html` <${Tag} size="small" color="amber" title="阅览时打码">${r.masked}<//>`}` },
-      { title: '类型', dataIndex: 'type', width: 170, render: (v, r) => html`<span className="num sm">${v}${r.nullable ? '' : ' NOT NULL'}</span>` },
-      { title: '默认', dataIndex: 'default', width: 110, render: (v, r) => html`<span className="sm muted ell" title=${(v ?? '') + ' ' + r.extra}>${v ?? (r.nullable ? 'NULL' : '—')}${r.extra && !r.generated ? ` · ${r.extra}` : ''}</span>` },
+      { title: '类型', dataIndex: 'type', width: 190, render: (v, r) => html`<div className="cell-2"><div className="num sm ell" title=${v}>${v}</div>${!r.nullable && html`<div className="d">NOT NULL</div>`}</div>` },
+      { title: '默认', dataIndex: 'default', width: 150, render: (v, r) => html`<div className="sm muted ell" title=${(v ?? '') + ' ' + r.extra}>${v ?? (r.nullable ? 'NULL' : '—')}${r.extra && !r.generated ? ` · ${r.extra}` : ''}</div>` },
       { title: '说明', dataIndex: 'comment', render: (v) => html`<span className="sm">${v || html`<span className="muted">—</span>`}</span>` },
     ];
     return html`<${SideSheet} visible=${!!name} onCancel=${onClose} closeOnEsc width=${1080} bodyStyle=${{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
@@ -2763,7 +2775,7 @@
               <span>建表 / 更新</span><div className="num">${fmtTs(d.created)} · ${fmtTs(d.updated)}</div>
               <span>索引</span><div>${d.indexes.map((i) => html`<span key=${i.name} className="dm-idx num"><b>${i.name}</b>${i.unique && i.name !== 'PRIMARY' ? ' 唯一' : ''}（${i.columns.join(', ')}）</span>`)}</div>
             </div>
-            <${Table} size="small" columns=${colCols} dataSource=${d.columns} rowKey="name" pagination=${false} style=${{ marginTop: 12 }} />
+            <${Table} size="middle" tableLayout="fixed" columns=${colCols} dataSource=${d.columns} rowKey="name" pagination=${false} style=${{ marginTop: 16 }} />
           <//>
           <${TabPane} tab="DDL" itemKey="ddl">
             <div style=${{ textAlign: 'right', marginBottom: 8 }}><${Button} size="small" icon=${html`<${Ic.IconCopy} />`} onClick=${copy}>复制<//></div>
@@ -3002,7 +3014,7 @@
           optionList=${(sources || []).map((s) => ({ value: s.id, label: dsLabel(s) }))} />
         <${Button} icon=${html`<${Ic.IconPlus} />`} onClick=${() => setEdit({})} title="新增数据源" aria-label="新增数据源" />
         ${sm && html`<span className="chip2">工作台的表 <b>${sm.total}</b> 张 · 这里有 <b>${sm.exists}</b>${sm.missing ? html` · 缺 <b>${sm.missing}</b>` : ''}</span>
-          <span className="chip2">约 <b>${fmt(sm.rows)}</b> 行 · <b>${fmtBytes(sm.bytes)}</b></span>`}
+          <span className="chip2 dm-sum2">约 <b>${fmt(sm.rows)}</b> 行 · <b>${fmtBytes(sm.bytes)}</b></span>`}
         <span className="grow" style=${{ flex: 1 }}></span>
         ${sm && sm.missing > 0 && html`<${Button} icon=${html`<${Ic.IconPlusCircle} />`} onClick=${() => setEnsure(true)}>补齐缺的表（${sm.missing}）<//>`}
         <${Button} icon=${html`<${Ic.IconEdit} />`} disabled=${!d} onClick=${() => setComments(true)}>同步注释<//>
@@ -3030,7 +3042,7 @@
                     <td onClick=${(e) => e.stopPropagation()}><${Checkbox} disabled=${!canSel(i)} checked=${sel.includes(i.name)} onChange=${(e) => toggle([i.name], e.target.checked)} /></td>
                     <td><div className="cell-2"><div className="t num">${i.name}${i.blocked && html` <${Tag} size="small" color="amber">不给阅览<//>`}${i.private && html` <${Tag} size="small" color="amber">评论人打码<//>`}</div>
                       <div className="d ell">${(i.desc || '').replace(/（.*$/, '')}${i.desc && html`<span onClick=${(e) => e.stopPropagation()}><${Help} text=${[i.desc, i.comment && i.comment !== i.desc ? i.comment : ''].filter(Boolean)} /></span>`}</div></div></td>
-                    <td>${i.exists ? html`<${Tag} size="small" color="green">有<//>` : html`<span title=${i.fill ? `补的时候：${i.fill.how}${i.fill.files || /建空表/.test(i.fill.how) ? '' : '（文件不在，建空表）'}` : ''}><${Tag} size="small">没有<//></span>`}</td>
+                    <td>${i.exists ? stTag('green', '有') : html`<span title=${i.fill ? `补的时候：${i.fill.how}${i.fill.files || /建空表/.test(i.fill.how) ? '' : '（文件不在，建空表）'}` : ''}>${stTag('grey', '没有')}</span>`}</td>
                     <td className="num" style=${{ textAlign: 'right' }}>${i.exists ? fmt(i.rows) : '—'}</td>
                     <td className="num" style=${{ textAlign: 'right' }}>${i.exists ? fmtBytes((i.data_bytes || 0) + (i.index_bytes || 0)) : '—'}</td>
                     <td className="num sm muted nw">${i.exists ? fmtTs(i.updated || i.created) : ''}</td>
@@ -3440,6 +3452,7 @@
           ${page}
         </div>
       </div>
+      <${LtEditHost} cities=${cities} />
       <${ReviewerModal} visible=${rv} current=${health && health.reviewer} onClose=${() => setRv(false)} onSaved=${refreshHealth} />
     </div>`;
   }
