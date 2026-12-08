@@ -24,15 +24,16 @@ REVIEW_LIKE = '%"needs_review": true%'
 COT_DS = {"cs": "cs_label", "eval": "ge_label", "narr": "nar_label"}
 
 
-def _cot_review(ds):
-    """思维链需复核的记录 ID（子查询）。"""
-    return f"SELECT record_id FROM {cot_store.TABLE} WHERE dataset = %s AND needs_review = 1", [COT_DS[ds.get("task") or "cs"]]
+def _cot_review(ds, cur=None, table=None, column=None):
+    """思维链需复核的记录 ID（子查询）。给了 cur 就把 record_id 转成目标列的排序规则（客户表和工作台表的排序规则可能不同，直接比会报 1267）。"""
+    col = db.same_as(cur, "record_id", table, column) if cur is not None else "record_id"
+    return f"SELECT {col} FROM {cot_store.TABLE} WHERE dataset = %s AND needs_review = 1", [COT_DS[ds.get("task") or "cs"]]
 
 
-def _cs_where(ds, scope):
+def _cs_where(ds, scope, cur=None):
     where, params = ["t.source LIKE %s"], [f'%"generate_method": "{ds["method"]}"%']
     if scope == "review":
-        sub, sp = _cot_review(ds)
+        sub, sp = _cot_review(ds, cur, cs_synth.SESSION_TABLE, "session_id")
         where.append(f"(t.source LIKE %s OR s.session_id IN ({sub}))")
         params += [REVIEW_LIKE, *sp]
     st, tt = db.ident(cs_synth.SESSION_TABLE), db.ident(cs_synth.TURN_TABLE)
@@ -48,11 +49,11 @@ def _key(ds_id, src):
     return watermark.key_from_source(WM[ds_id], src) or ""
 
 
-def _gd_where(ds, scope):
+def _gd_where(ds, scope, cur=None):
     if scope != "review":
         return "", []
-    sub, sp = _cot_review(ds)
     idc = "eval_task_id" if ds["task"] == "eval" else "request_id"
+    sub, sp = _cot_review(ds, cur, guide_synth.table(ds["task"]), idc)
     return f" WHERE (needs_review = 1 OR {idc} IN ({sub}))", sp
 
 
@@ -67,11 +68,11 @@ def count(datasets, scope="all"):
                     if not db.table_exists(cur, db.ident(cs_synth.SESSION_TABLE)):
                         out[ds_id] = 0
                         continue
-                    sql, params = _cs_where(ds, scope)
+                    sql, params = _cs_where(ds, scope, cur)
                     cur.execute(f"SELECT COUNT(*) n {sql}", params)
                 else:
                     cur.execute(guide_synth.ddl(ds["task"]))
-                    w, wp = _gd_where(ds, scope)
+                    w, wp = _gd_where(ds, scope, cur)
                     cur.execute(f"SELECT COUNT(*) n FROM {guide_synth.table(ds['task'])}{w}", wp)
                 out[ds_id] = int(cur.fetchone()["n"] or 0)
             except Exception as e:  # noqa: BLE001
@@ -116,7 +117,7 @@ def clear(datasets, scope="all", log=print, batch=2000):
                 if not db.table_exists(cur, db.ident(cs_synth.SESSION_TABLE)):
                     done[ds_id] = 0
                     continue
-                sql, params = _cs_where(ds, scope)
+                sql, params = _cs_where(ds, scope, cur)
                 st, tt = db.ident(cs_synth.SESSION_TABLE), db.ident(cs_synth.TURN_TABLE)
                 while True:
                     cur.execute(f"SELECT s.session_id, s.travel_date, t.source {sql} LIMIT {batch}", params)
@@ -141,7 +142,7 @@ def clear(datasets, scope="all", log=print, batch=2000):
                 idc = "eval_task_id" if ds["task"] == "eval" else "request_id"
                 cur.execute(guide_synth.ddl(ds["task"]))
                 while True:
-                    w, wp = _gd_where(ds, scope)
+                    w, wp = _gd_where(ds, scope, cur)
                     cur.execute(f"SELECT {idc} id, record_json FROM {t}{w} LIMIT {batch}", wp)
                     rows = cur.fetchall()
                     if not rows:

@@ -352,12 +352,14 @@ def _in(vals):
 
 
 def _img_counts(cur, runs):
+    from workbench.core import db
     from workbench.repositories import watermark
     from workbench.services.labeling import img_label
+    t = img_label._t(img_label.TASK_TABLE)
     cur.execute(f"""SELECT w.run_id, COUNT(*) labeled, SUM(t.needs_review = 1) review, SUM(t.label_result_type = 'match') `match`,
                     SUM(t.label_result_type = 'unsure') unsure, SUM(t.label_result_type = 'mismatch') mismatch, SUM(t.label_result_type = 'invalid') invalid,
                     SUM(t.is_consistent = 1) consistent, SUM(t.is_consistent = 0) inconsistent
-                    FROM {watermark.TABLE} w JOIN {img_label._t(img_label.TASK_TABLE)} t ON t.label_task_id = w.gen_key
+                    FROM {watermark.TABLE} w JOIN {t} t ON t.label_task_id = {db.same_as(cur, 'w.gen_key', t, 'label_task_id')}
                     WHERE w.dataset = 'img_label' AND w.run_id IN ({_in(runs)}) GROUP BY w.run_id""", runs)
     return cur.fetchall()
 
@@ -382,15 +384,16 @@ def _gen_counts(cur, ds, runs):
         st = db.ident(cs_synth.SESSION_TABLE)
         if not db.table_exists(cur, st):
             return []
-        exists = f"EXISTS (SELECT 1 FROM {st} s WHERE s.session_id = w.record_id)"
+        exists = f"EXISTS (SELECT 1 FROM {st} s WHERE s.session_id = {db.same_as(cur, 'w.record_id', st, 'session_id')})"
     else:
         task = "eval" if ds == "ge" else "narr"
         cur.execute(guide_synth.ddl(task))
-        exists = f"EXISTS (SELECT 1 FROM {guide_synth.table(task)} s WHERE s.{'eval_task_id' if task == 'eval' else 'request_id'} = w.record_id)"
+        gt, gk = guide_synth.table(task), 'eval_task_id' if task == 'eval' else 'request_id'
+        exists = f"EXISTS (SELECT 1 FROM {gt} s WHERE s.{gk} = {db.same_as(cur, 'w.record_id', gt, gk)})"
     sets = WM_DATASET[ds]
     cur.execute(f"""SELECT w.run_id, COUNT(*) labeled, SUM(w.needs_review = 1) review, SUM(c.status = 'ok') cot_ok, SUM(c.status = 'review') cot_review,
                     SUM(c.record_id IS NULL) no_cot
-                    FROM {watermark.TABLE} w LEFT JOIN {cot_store.TABLE} c ON c.dataset = %s AND c.record_id = w.record_id
+                    FROM {watermark.TABLE} w LEFT JOIN {cot_store.TABLE} c ON c.dataset = %s AND c.record_id = {db.same_as(cur, 'w.record_id', cot_store.TABLE, 'record_id')}
                     WHERE w.dataset IN ({_in(sets)}) AND w.status = 'done' AND w.record_id IS NOT NULL AND w.run_id IN ({_in(runs)}) AND {exists}
                     GROUP BY w.run_id""", [COT_DATASET[ds], *sets, *runs])
     return cur.fetchall()
@@ -456,11 +459,11 @@ def _unclaimed(cur, ds, claimed, sets):
         if not db.table_exists(cur, t):
             return out
         cur.execute(f"""SELECT w.run_id, MIN(t.labeled_at) start, COUNT(*) n FROM {t} t
-                        JOIN {watermark.TABLE} w ON w.dataset = 'img_label' AND w.gen_key = t.label_task_id
+                        JOIN {watermark.TABLE} w ON w.dataset = 'img_label' AND t.label_task_id = {db.same_as(cur, 'w.gen_key', t, 'label_task_id')}
                         WHERE w.run_id IS NOT NULL AND w.run_id NOT IN ('backfill', {_in(skip)}) GROUP BY w.run_id""", skip)
         out += [(r["run_id"], _ts(r["start"]), int(r["n"]), None) for r in cur.fetchall()]
         cur.execute(f"""SELECT t.label_task_id k, t.labeled_at start FROM {t} t
-                        LEFT JOIN {watermark.TABLE} w ON w.dataset = 'img_label' AND w.gen_key = t.label_task_id
+                        LEFT JOIN {watermark.TABLE} w ON w.dataset = 'img_label' AND t.label_task_id = {db.same_as(cur, 'w.gen_key', t, 'label_task_id')}
                         WHERE w.gen_key IS NULL OR w.run_id IS NULL OR w.run_id = 'backfill'""")
         out += [(None, _ts(r["start"]), 1, r["k"]) for r in cur.fetchall()]
     elif ds == "sen":

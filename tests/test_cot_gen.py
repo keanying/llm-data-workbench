@@ -477,3 +477,23 @@ def test_schema_sql_matches_store_ddl():
     body = cot_store.DDL.split("(", 1)[1]
     assert f"CREATE TABLE IF NOT EXISTS {settings.tables.cot_label} (" in sql
     assert all(line.strip() in sql for line in body.splitlines() if line.strip())
+
+
+def test_cs_turn_numbers_checked():
+    """推理里说「第 N 轮」要用 turn 值：引的原话、说的角色都要对得上；诉求轮次要是游客发言。"""
+    from workbench.services.labeling import cot_gen
+    turns = [dict(turn=1, role="user", text="在吗"), dict(turn=2, role="agent", text="您好"),
+             dict(turn=3, role="user", text="上午场的票下午能进吗"), dict(turn=4, role="agent", text="可以的"),
+             dict(turn=5, role="user", text="不用补票对吧？"), dict(turn=6, role="agent", text="是的")]
+
+    def std(content, summary="", turn=3):
+        return dict(raw=dict(turns=turns), reasoning=dict(steps=[dict(no=1, content=content)], summary=summary),
+                    output=dict(intents=[dict(no=1, turn=turn)]))
+    ok = std("第 3 轮游客问「上午场的票下午能进吗」，第 5 轮追问「不用补票对吧」；第 2、4、6 轮是客服", "客服第 4、6 轮答复")
+    assert cot_gen.turn_problems(ok) == []
+    bad = cot_gen.turn_problems(std("第 4 轮追问「不用补票对吧」；第 2、5 轮是客服", "游客第 7 轮", turn=4))
+    assert any("实际在第 5 轮" in p for p in bad)
+    assert any("第 5 轮是客服" in p for p in bad)
+    assert any("第 7 轮是游客" in p for p in bad)
+    assert any("turn = 4 不是游客" in p for p in bad)
+    assert "turns[].turn" in cot_gen.build_prompt("CS", dict(raw=dict(turns=turns), media=[], output=dict(intents=[], intent_class=None, no_business_intent=False)))
