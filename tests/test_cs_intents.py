@@ -144,3 +144,10 @@ def test_chitchat_is_rarest():
     chat = sum(n for s, n in c.items() if "聊" in s)
     assert 0 < chat < 1200 * 0.08
     assert "自然" in E.TOPICS["no_intent"]["rule"] and "不进意图训练集" not in I.TAXONOMY[I.NO_INTENT][3][1][0]
+
+
+def test_intent_table_doc_in_sync():
+    """docs/客服意图分类.md 和码表一致（改了分类 / 主题后运行 python docs/build_cs_intents.py）。"""
+    sys.path.insert(0, str(ROOT / "docs"))
+    import build_cs_intents
+    assert build_cs_intents.check()
