@@ -42,9 +42,13 @@ def test_every_level2_is_generated():
 
 def test_no_data_topics_generate_guidance_only():
     """景区表没有园内资料的主题照样能生成，资料里写明未收录，提示词带不编答案的规则。"""
-    have = E.available(ROW, E.ALL_TOPICS)
-    for t in ("inpark_transport", "facility_item", "facility_status", "inpark_guide", "service", "complaint", "no_intent", "mixed", "mixed_over"):
+    picked = ["inpark_transport", "facility_item", "facility_status", "inpark_guide", "service", "complaint", "no_intent", "mixed", "mixed_over"]
+    have = E.available(ROW, picked + ["ticket", "hours", "plan"])  # 单独勾选：不打折
+    for t in picked:
         assert t in have, t
+    rows = [dict(ROW, _id=f"S{i}") for i in range(400)]  # 选全部主题：资料里没有答案的主题约 3 成景区生成
+    n = sum("facility_status" in E.available(r, E.ALL_TOPICS) for r in rows)
+    assert 80 < n < 160 and all("complaint" in E.available(r, E.ALL_TOPICS) for r in rows[:20])
     p = plan("service")
     pr = E.build_prompt(ROW, p)
     assert "没有收录" in pr and "\n9. " in pr and "不能编" in pr
@@ -144,3 +148,37 @@ def test_chitchat_is_rarest():
     chat = sum(n for s, n in c.items() if "聊" in s)
     assert 0 < chat < 1200 * 0.08
     assert "自然" in E.TOPICS["no_intent"]["rule"] and "不进意图训练集" not in I.TAXONOMY[I.NO_INTENT][3][1][0]
+
+
+def test_intent_table_doc_in_sync():
+    """docs/客服意图分类.md 和码表一致（改了分类 / 主题后运行 python docs/build_cs_intents.py）。"""
+    sys.path.insert(0, str(ROOT / "docs"))
+    import build_cs_intents
+    assert build_cs_intents.check()
+
+
+
+def test_meaningful_content_only():
+    """资料占位值不当事实；资料单薄时用同景区真实问答补充；照抄资料要查出来；会话日期 / 季节写进设定。"""
+    assert E.fmt_value("scenic_desc", "暂无") is None and E.fmt_value("special_open_rule_desc", "详见官网") is None
+    assert E.fmt_value("is_free_flag", "0") == "否" and E.fmt_value("scenic_desc", "山水景区") == "山水景区"
+    thin_row = {"_id": "S9", "_name": "某某乐园", "is_free_flag": "0", "scenic_tel_consult": "010-1"}
+    f = E.topic_facts(thin_row, "ticket")
+    assert f and E.thin("ticket", f) and not E.thin("ticket", E.topic_facts(ROW, "ticket"))
+    qa = dict(id="q1", dataset="客服对话包", attraction_name="某某乐园", city="北京", intent="门票",
+              turns=[dict(role="游客", text="门票多少钱"), dict(role="客服", text="成人票 120 元，网上买便宜点")])
+    ctx = {"pool": {"门票": [qa]}, "woz": None}
+    ctx["qa"] = E.map_qa(ctx["pool"], [dict(thin_row, city_name="北京市")])
+    p = E.plan_job(thin_row, "ticket", 1, ctx, 7)
+    assert p["supp"] and not p["thin"] and "补充资料" in E.build_prompt(thin_row, p) and "成人票 120 元" in E.build_prompt(thin_row, p)
+    assert not E.useful_qa(dict(qa, turns=[dict(role="游客", text="医护有优惠吗"), dict(role="客服", text="景区介绍" * 50)]))
+    assert not E.useful_qa(dict(qa, turns=[dict(role="游客", text="几点开门"), dict(role="客服", text="不清楚哦，没去过")]))
+    p0 = E.plan_job(thin_row, "ticket", 1, {"pool": {}, "woz": None}, 7)
+    assert p0["thin"] and E.guided(p0)
+    rec = dict(turns=[dict(turn=1, role="user", text="景区怎么样"), dict(turn=2, role="agent", text="亲，" + ROW["scenic_desc"] * 1)])
+    pl = dict(plan("intro"), facts={"scenic_desc": "这是一段很长的景区简介，" * 5, "scenic_core_spots": "甲山、乙湖、丙寺、丁塔、戊桥、己园、庚亭"})
+    rec["turns"][1]["text"] = "亲，这是一段很长的景区简介，这是一段很长的景区简介，这是一段很长的景区简介，主要景点有甲山、乙湖、丙寺、丁塔、戊桥、己园"
+    flag = E.dump_flag(pl, rec)
+    assert flag and "照抄" in flag and "罗列" in flag
+    sp = cs_synth.plan_session(cs_synth._seeded("season", 1))
+    assert f"{sp['start'].month} 月" in cs_synth.plan_rules(sp)

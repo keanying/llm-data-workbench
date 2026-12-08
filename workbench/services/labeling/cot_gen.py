@@ -317,6 +317,40 @@ def _str(v):
     return v if isinstance(v, str) else ("" if v is None else str(v))
 
 
+_SEG = re.compile(r"[。！？；!?;…\n]+")
+
+
+def fix_quote(val, quote):
+    """引用原文没逐字摘对时就地修：多段拼在一起的取在原文里最长的一段；少字 / 多字 / 错字的取原文里最像的那一段（相似度 ≥ 0.85）。
+    修不了返回 None（照样留给校验报 MM4）。"""
+    import difflib
+    if not isinstance(val, str) or not isinstance(quote, str) or not quote.strip() or standard._quote_ok(val, quote):
+        return quote
+    segs = [x.strip("，, ") for x in _SEG.split(quote) if len(x.strip("，, ")) >= 4]
+    hit = [x for x in segs if standard._quote_ok(val, x)]
+    if len(segs) > 1 and hit:
+        return max(hit, key=len)
+    q, n = quote.strip(), len(quote.strip())
+    best, at = 0.0, None
+    for size in {n - 2, n - 1, n, n + 1, n + 2}:
+        for i in range(0, max(1, len(val) - size + 1)):
+            w = val[i:i + size]
+            if w and w[0] == q[0] or (w and w[-1] == q[-1]):
+                r = difflib.SequenceMatcher(None, q, w).ratio()
+                if r > best:
+                    best, at = r, w
+    return at if best >= 0.85 and at and standard._quote_ok(val, at) else None
+
+
+def trim_summary(t, hi=200, lo=80):
+    """总结超过 200 字（常见是多写了一两句）：在 200 字以内最后一个句末标点处截断；截完不足 80 字就不动（留给校验）。
+    按原始长度算（schema 的 maxLength 连空格一起数）。"""
+    if len(t) <= hi:
+        return t
+    cut = max((m.end() for m in re.finditer(r"[。！？；]", t) if m.end() <= hi), default=0)
+    return t[:cut] if cut and standard._chars(t[:cut]) >= lo else t
+
+
 def assemble(task, base, js):
     """模型返回 → 完整标准 JSON。返回 (std, 组装问题)。字符区间由程序按 quote 在原文里定位。"""
     std, problems = copy.deepcopy(base), []
@@ -341,7 +375,10 @@ def assemble(task, base, js):
             x["region"] = {"bbox": [int(v) for v in p["bbox"][:4]]}
         percs.append(x)
     remap = {x.pop("_was"): x["id"] for x in percs if "_was" in x}
+    if not std["media"]:  # 没有媒体：模型自己编的感知（如 raw_dialogue）去掉，推理里对它的引用一并去掉
+        percs, remap = [], {}
     std["perception"] = percs
+    pids = {x["id"] for x in percs}
     steps = []
     raw_steps = ((js.get("reasoning") or {}).get("steps") or [])[:5]
     for i, s in enumerate(raw_steps):
@@ -354,14 +391,21 @@ def assemble(task, base, js):
             ev = {"type": e["type"], "ref": _str(e.get("ref"))}
             if ev["type"] == "perception":
                 ev["ref"] = remap.get(ev["ref"], ev["ref"])
+                if not std["media"] and ev["ref"] not in pids:
+                    continue
             elif e.get("quote") not in (None, ""):
                 ev["quote"] = _str(e["quote"])
+                if ev["type"] in ("raw", "knowledge"):  # 没逐字摘对的就地修成原文
+                    val = standard.get_path(std["raw"], ev["ref"], None)
+                    fixed = fix_quote(val, ev["quote"])
+                    if fixed:
+                        ev["quote"] = fixed
             evs.append(ev)
         steps.append({"no": i + 1, "stage": standard.STAGES[i], "title": _str(s.get("title")) or standard.STAGE_HINT[task][i],
                       "content": _str(s.get("content")), "evidence": evs})
     if len(steps) != 5:
         problems.append(f"推理要固定 5 步（观察 → 提取 → 对照 → 排除 → 结论），现在是 {len(steps)} 步")
-    std["reasoning"] = {"steps": steps, "summary": _str((js.get("reasoning") or {}).get("summary"))}
+    std["reasoning"] = {"steps": steps, "summary": trim_summary(_str((js.get("reasoning") or {}).get("summary")))}
     o, got = std["output"], js.get("output") or {}
     if task == "CS":
         keep = ("no", "category", "subcategory", "intent", "item", "need", "slots", "answer", "turn")

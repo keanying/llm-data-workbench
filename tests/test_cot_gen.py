@@ -497,3 +497,21 @@ def test_cs_turn_numbers_checked():
     assert any("第 7 轮是游客" in p for p in bad)
     assert any("turn = 4 不是游客" in p for p in bad)
     assert "turns[].turn" in cot_gen.build_prompt("CS", dict(raw=dict(turns=turns), media=[], output=dict(intents=[], intent_class=None, no_business_intent=False)))
+
+
+
+def test_cot_auto_repairs():
+    """没有媒体时编的感知去掉；引用原文少字 / 拼接的就地修；总结略超 200 字在句末截断。"""
+    from workbench.services.labeling import cot_gen
+    t = "基本都问完了，就是觉得你们机器人回得太慢，催了半天才来人工，体验一般般，先这样吧，谢谢"
+    assert cot_gen.fix_quote(t, "就是觉得你们机器人回得太慢，催了半天才人工，体验一般般") == "就是觉得你们机器人回得太慢，催了半天才来人工，体验一般般"
+    assert cot_gen.fix_quote("甲乙丙丁戊己庚。辛壬癸子丑寅卯。", "甲乙丙丁戊己庚。辛壬癸子丑寅卯辰") == "甲乙丙丁戊己庚"
+    assert cot_gen.fix_quote(t, "完全不相干的一句话哈哈哈") is None
+    long = "这是第一句话，说明诉求和对象。" * 13 + "最后补一句。"
+    assert len(long) > 200 and 80 <= len(cot_gen.trim_summary(long)) <= 200 and cot_gen.trim_summary("短") == "短"
+    base = dict(raw=dict(turns=[dict(turn=1, role="user", text="在吗")]), media=[], perception=[], output=dict(intents=[], intent_class=None, no_business_intent=True))
+    js = dict(perception=[dict(id="p1", media="raw_dialogue", desc="x")],
+              reasoning=dict(steps=[dict(stage="观察", content="c", evidence=[dict(type="perception", ref="p1"), dict(type="raw", ref="turns[0].text", quote="在吗")])],
+                             summary="s"), output={})
+    std, _ = cot_gen.assemble("CS", base, js)
+    assert std["perception"] == [] and [e["type"] for e in std["reasoning"]["steps"][0]["evidence"]] == ["raw"]

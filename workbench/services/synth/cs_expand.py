@@ -24,6 +24,7 @@
 """
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -41,7 +42,7 @@ from workbench.services.synth import cs_intents, cs_sources
 from workbench.services.synth import cs_synth
 from workbench.services.synth.cs_synth import CHANNELS, MONEY_RE, PERSONAS, TIME_RE, _seeded
 
-PROMPT_VERSION = "cs_expand_v5"  # v5：闲聊进训练集，客服自然接话（多 2 种闲聊情境）；v4：资料有的要明确答、游客只问资料答得了的、条数按资料量封顶、推诿按设定限次（超了重写一次）
+PROMPT_VERSION = "cs_expand_v6"  # v6：先正面回答游客这条问题、不整段照抄资料；资料没有的给咨询电话等能落地的办法；季节和会话日期一致；v5：闲聊进训练集，客服自然接话（多 2 种闲聊情境）；v4：资料有的要明确答、游客只问资料答得了的、条数按资料量封顶、推诿按设定限次（超了重写一次）
 OUT_ROOT = cs_synth.OUT_ROOT
 
 # 主题：用到景区表哪些字段、至少要有哪个字段才生成、参考真实对话的哪些意图、游客情境（让同一景区同一主题的几版不重样）
@@ -65,7 +66,7 @@ PARK = _has("乐园", "游乐", "主题公园", "欢乐", "动物园", "海洋�
 P, B, T = "价格咨询", "票务办理", "票务政策"
 TOPICS = {
     "ticket": dict(name="门票价格", intent="门票价格", scene="售前咨询", cat=(P, "门票价格"),
-                   fields=["is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt", "ticket_preferential_amt",
+                   fields=["scenic_tel_consult", "is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt", "ticket_preferential_amt",
                            "ticket_transit_amt", "ticket_combo_amt", "has_online_ticket_flag"],
                    need=["is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt"], refs=["门票价格", "门票"],
                    situations=[S("一家人周末去，想知道一共要花多少", P, "门票价格"), S("带老人和小孩，想问有没有优惠", P, "优惠价格"),
@@ -79,7 +80,7 @@ TOPICS = {
                     situations=[S(x, T, "预约规则") for x in ["第一次去，不知道要不要提前预约", "下周想去，问最早能提前几天约", "节假日去，担心约不上",
                                                             "问在哪里能买票 / 预约", "不会用手机，问现场能不能买", "问免费景区还用不用预约"]]),
     "hours": dict(name="开放时间", intent="开放时间", scene="售前咨询", cat=("设施状态", "景区开放时间"),
-                  fields=["open_status_type", "open_time_peak", "close_time_peak", "open_time_low", "close_time_low", "last_entry_time", "special_open_rule_desc"],
+                  fields=["scenic_tel_consult", "open_status_type", "open_time_peak", "close_time_peak", "open_time_low", "close_time_low", "last_entry_time", "special_open_rule_desc"],
                   need=["open_time_peak", "special_open_rule_desc"], refs=["开放时间"],
                   situations=[S("下午才到，担心进不去", "设施状态", "景区开放时间"), S("冬天去，问开放时间有没有变", "设施状态", "临时调整"),
                               S("想一早去，问几点开门", "设施状态", "景区开放时间"), S("问最晚几点入园", "设施状态", "景区开放时间"),
@@ -135,10 +136,11 @@ TOPICS["booking"]["order_rate"] = 0.4
 # 景区表里没有园内数据的几类（园内交通、设施项目、项目实时状态、园内导览、厕所 / 寄存 / 母婴室 / 餐厅）：
 # 照样生成，资料里写明「未收录」，客服只用景区表里有的（交通票价、开放时间、主要景点…），其余引导到现场公告 / 导览图或转人工，不编时间、价格、位置。
 # 客户给了园内交通 / 项目 / 服务设施表后，把字段加进 fields、去掉 note 即可给出具体答案。
-NO_DATA_RULE = "资料里没有{what}：客服不能编{ban}，只能用资料里有的信息；其余说以景区现场公告、导览图为准，或帮游客转人工确认。"
+NO_DATA_RULE = ("资料里没有{what}：客服不能编{ban}。但不能只回一句「以公告为准」：先把资料里相关的信息答实（开放时间、特殊开放规则、主要景点等），"
+                "再给能落地的办法——资料里有咨询电话就报号码，让游客打电话确认；没有电话才说到游客中心 / 入口问工作人员或转人工。")
 TOPICS["inpark_transport"] = dict(
     name="园内交通（摆渡车 / 观光车 / 索道 / 游船）", intent="园内交通", scene="游中服务", cat=("园内交通", "观光车"),
-    fields=["ticket_transit_amt", "ticket_combo_amt", "scenic_core_spots", "scenic_mountain_river", "open_time_peak", "close_time_peak"], need=[],
+    fields=["scenic_tel_consult", "ticket_transit_amt", "ticket_combo_amt", "scenic_core_spots", "scenic_mountain_river", "open_time_peak", "close_time_peak"], need=[],
     refs=["交通", "游玩建议"],
     note=("园内交通资料", "资料里没有收录园内摆渡车、观光车、索道、游船的线路、班次、上车点和单独票价；「景区交通票」如有，是景区交通票的价格，不能说成某一种交通工具的价格"),
     rule=NO_DATA_RULE.format(what="园内交通的线路、班次、上车点和单独票价", ban="运营时间、站点、码头、单程往返价格"),
@@ -148,7 +150,7 @@ TOPICS["inpark_transport"] = dict(
                 S("想坐船游湖，问游船多少钱、航线怎么走", "园内交通", "游船", when=WATER), S("问游船码头在哪、末班几点", "园内交通", "游船", when=WATER)])
 TOPICS["facility_item"] = dict(
     name="设施项目（介绍 / 收费 / 身高年龄限制 / 适合人群）", intent="游玩项目", scene="售前咨询", cat=("设施项目", "项目介绍"),
-    fields=["scenic_core_spots", "scenic_feature_tags", "scenic_main_type", "scenic_sub_type", "ticket_combo_amt"], need=[], refs=["游玩建议", "门票"],
+    fields=["scenic_tel_consult", "scenic_core_spots", "scenic_feature_tags", "scenic_main_type", "scenic_sub_type", "ticket_combo_amt"], need=[], refs=["游玩建议", "门票"],
     note=("项目资料", "资料里没有收录园内各项目的介绍、是否单独收费、身高年龄限制和适合人群"),
     rule=NO_DATA_RULE.format(what="各项目的介绍、单独收费、身高年龄限制", ban="项目名称、价格、身高年龄限制、时长"),
     situations=[S("问园里有什么好玩的体验项目", "设施项目", "项目介绍"), S("问热门项目玩一次要多久、刺不刺激", "设施项目", "项目介绍", when=PARK),
@@ -157,7 +159,7 @@ TOPICS["facility_item"] = dict(
                 S("带 70 岁的老人，问哪些项目老人能玩", "设施项目", "适合人群"), S("怀孕了，问有没有不能玩的项目", "设施项目", "适合人群", when=PARK)])
 TOPICS["facility_status"] = dict(
     name="设施状态（是否开放 / 排队 / 维修）", intent="开放时间", scene="游中服务", cat=("设施状态", "是否开放"),
-    fields=["open_status_type", "special_open_rule_desc", "daily_capacity_max_qty", "scenic_core_spots", "open_time_peak", "close_time_peak"], need=[],
+    fields=["scenic_tel_consult", "open_status_type", "special_open_rule_desc", "daily_capacity_max_qty", "scenic_core_spots", "open_time_peak", "close_time_peak"], need=[],
     refs=["开放时间", "其他"],
     note=("实时状态", "资料里没有各景点 / 项目当天是否开放、实时排队人数和维修停运信息"),
     rule=NO_DATA_RULE.format(what="各景点 / 项目的实时开放、排队和维修信息", ban="排队时长、在园人数、维修原因和恢复日期"),
@@ -166,7 +168,7 @@ TOPICS["facility_status"] = dict(
                 S("听说有个景点在维修，问什么时候恢复", "设施状态", "维修停运"), S("下过雨，问有没有项目停了", "设施状态", "维修停运")])
 TOPICS["inpark_guide"] = dict(
     name="园内导览（位置 / 路线 / 出入口）", intent="交通", scene="游中服务", cat=("导览路径", "位置"),
-    fields=["scenic_core_spots", "scenic_address", "has_parking_flag", "suggest_duration_desc"], need=[], refs=["交通", "游玩建议"],
+    fields=["scenic_tel_consult", "scenic_core_spots", "scenic_address", "has_parking_flag", "suggest_duration_desc"], need=[], refs=["交通", "游玩建议"],
     note=("园内导览资料", "资料里没有收录园内地图、各景点位置、出入口和园内路线"),
     rule=NO_DATA_RULE.format(what="园内地图、景点位置、出入口和路线", ban="几号门、方位、步行时间、路线顺序"),
     situations=[S("问游客中心在哪", "导览路径", "位置"), S("问某个主要景点在园里哪个位置", "导览路径", "位置"),
@@ -236,11 +238,16 @@ def _num(v):
     return s[:-2] if s.endswith(".0") else s
 
 
+PLACEHOLDER_RE = re.compile(r"^(?:暂无|无|不详|未知|待定|待补充|空|null|none|n/?a|[-—/\\.。、0]+|详见.{0,12}|以.{0,12}为准|请咨询.{0,12})$", re.I)
+
+
 def fmt_value(col, v):
     """景区表原值 → 给模型看的文字（不改数字，只加单位 / 把 0/1 变成是 / 否）。空值返回 None。"""
     if _blank(v):
         return None
     s = str(v).strip()
+    if not col.endswith(("_flag", "_type", "_amt", "_qty")) and PLACEHOLDER_RE.match(s):  # 「暂无」「详见官网」「-」这类占位：不当事实
+        return None
     if col.endswith("_flag"):
         return {"1": "是", "0": "否"}.get(_num(s), s)
     if col.endswith("_amt"):
@@ -325,12 +332,34 @@ def topic_facts(row, topic):
     return out
 
 
+# 主题的核心资料：门票价格要有票价（免费景区除外），开放时间要有具体时间或特殊规则。没有核心资料的照样生成，用同景区的真实问答补充（见 thin）
+CORE = {"ticket": ("ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt", "ticket_preferential_amt", "ticket_combo_amt"),
+        "hours": ("open_time_peak", "close_time_peak", "open_time_low", "close_time_low", "last_entry_time", "special_open_rule_desc")}
+
+
+def thin(topic, facts):
+    """资料单薄：只有「是否免费：否」「开放状态：正常开放」这类答不到点上的资料。"""
+    core = CORE.get(topic)
+    return bool(core) and not any(c in facts for c in core) and not (topic == "ticket" and facts.get("is_free_flag") == "是")
+
+
 MIX_TOPICS = [k for k, t in TOPICS.items() if not t.get("note")]  # 综合咨询只组合事实类主题（政策 / 办理类单独生成）
 
 
+NO_DATA_TOPICS = ("policy", "transact", "inpark_transport", "facility_item", "facility_status", "inpark_guide", "service")
+NO_DATA_RATE = 0.3  # 资料里没有答案的主题（客服只能引导）：选「全部主题」时只在 3 成景区生成，免得大量对话都答不上来；单独勾选这些主题时不打折
+
+
+def _thin_pick(row, topic, rate=NO_DATA_RATE):
+    """按景区 + 主题定一个 0~1 的数（同一景区每次一样），小于 rate 才生成。"""
+    return int(hashlib.sha1(f"{row['_id']}|{topic}".encode()).hexdigest()[:8], 16) / 0xFFFFFFFF < rate
+
+
 def available(row, topics, ctx=None):
-    """这个景区能生成哪些主题（综合咨询要有至少 2 个主题有资料；景点讲解每条讲解资料一个，记作 culture@<单元ID>）。"""
-    have = [t for t in topics if t in TOPICS and topic_facts(row, t)]
+    """这个景区能生成哪些主题（综合咨询要有至少 2 个主题有资料；景点讲解每条讲解资料一个，记作 culture@<单元ID>）。
+    选了全部主题时，资料里没有答案的主题（NO_DATA_TOPICS）只在约 3 成景区生成。"""
+    thin = set(TOPICS) <= set(topics)
+    have = [t for t in topics if t in TOPICS and topic_facts(row, t) and not (thin and t in NO_DATA_TOPICS and not _thin_pick(row, t))]
     n_mix = len([t for t in MIX_TOPICS if topic_facts(row, t)])
     if "mixed" in topics and n_mix >= 2:
         have.append("mixed")
@@ -344,6 +373,9 @@ def available(row, topics, ctx=None):
 def load_context(args, rows, log=print):
     """真实问法（包里客服对话 + RiSAWOZ / CrossWOZ 景点轮次）和讲解资料（景区讲解包 + RedAttractionQA）。"""
     pool = ref_pool(args.data_dir, log)
+    qa = map_qa(pool, rows)
+    if qa:
+        log(f"真实问答能对到本次景区的：{len(qa)} 个景区、{sum(len(v) for v in qa.values())} 通（资料单薄时当补充资料）")
     cs_sources.build_cache(args.data_dir, REF_CACHE, log)
     woz = {}
     for r in cs_sources.load_woz_refs(REF_CACHE):
@@ -361,7 +393,7 @@ def load_context(args, rows, log=print):
         if n_red:
             log(f"RedAttractionQA：能唯一对到景区的资料整理成 {n_red} 个讲解单元")
     by_id = {u["unit_id"]: u for us in units.values() for u in us}
-    return dict(pool=pool, woz=woz, red_q=[x["q"] for x in red if x["q"] and not re.match(r"^(该|此|这|其)", x["q"])], units=units, by_id=by_id,
+    return dict(pool=pool, qa=qa, woz=woz, red_q=[x["q"] for x in red if x["q"] and not re.match(r"^(该|此|这|其)", x["q"])], units=units, by_id=by_id,
                 stats=dict(woz={k: len(v) for k, v in woz.items()}, red=len(red), guide_units=sum(1 for u in by_id.values() if u["kind"] == "guide"),
                            red_units=sum(1 for u in by_id.values() if u["kind"] == "redqa"), culture_scenics=len(units)))
 
@@ -395,9 +427,9 @@ def load_scenics(args, log=print):
 
 
 # ---------------------------------------------------------------- 参考对话（真实问法）
-def ref_pool(data_dir, log=print):
+def ref_pool(data_dir, log=print, src=None):
     """包里的真实客服对话（只用 真实 + train），按意图分组；问机票 / 火车票之类的不要。"""
-    src = cs_synth.load_source(data_dir, log)
+    src = src if src is not None else cs_synth.load_source(data_dir, log)
     pool = {}
     for s in src:
         if s["data_type"] != "真实" or s["split"] != "train" or not s["turns"] or cs_synth.off_topic(s, None):
@@ -406,6 +438,38 @@ def ref_pool(data_dir, log=print):
         pool.setdefault(s["intent"] or "其他", []).append(s)
     log("参考对话（真实 · train）按意图：" + "、".join(f"{k} {len(v)}" for k, v in sorted(pool.items(), key=lambda x: -len(x[1]))))
     return pool
+
+
+def map_qa(pool, rows):
+    """真实问答（pool 里的）→ 我们的景区：景点名的核心词和景区名 / 别名一致，同名多个时再按城市挑，唯一的才要。{景区ID: [问答…]}"""
+    names = {}
+    for r in rows:
+        for n in [r.get("_name") or ""] + re.split(r"[,，、;；/]", str(r.get("scenic_alias") or "")):
+            c = cs_synth._core(n.strip())
+            if len(c) >= 3:
+                names.setdefault(c, {})[r["_id"]] = r
+    out = {}
+    for s in (x for v in pool.values() for x in v):
+        if s.get("dataset") != "客服对话包":
+            continue
+        cand = list(names.get(cs_synth._core(s["attraction_name"] or ""), {}).values())
+        if len(cand) > 1:
+            cand = [r for r in cand if cs_sources._place(r.get("city_name") or r.get("_city")) and cs_sources._place(r.get("city_name") or r.get("_city")) in (s["city"] or "")]
+        if len(cand) == 1:
+            out.setdefault(cand[0]["_id"], []).append(s)
+    return out
+
+
+def useful_qa(s):
+    """有意义的问答才当补充资料：回答 4~150 字（太长的多是贴来的景区介绍，没答到点上），不是「不知道 / 不清楚」这类空话。"""
+    ans = " ".join(t["text"] or "" for t in s["turns"] if t["role"] != "游客").strip()
+    return 4 <= len(ans) <= 150 and not re.search(r"不知道|不清楚|没去过|不太了解|不记得|自己查", ans)
+
+
+def pick_supp(ctx, row, intents, rnd, n=3):
+    """本景区同类意图的真实问答（补充资料），最多 n 通。"""
+    qa = [s for s in (ctx.get("qa") or {}).get(row["_id"], []) if s["intent"] in intents and useful_qa(s)]
+    return rnd.sample(qa, min(n, len(qa))) if qa else []
 
 
 def pick_refs(pool, intents, rnd, n=2, woz=None, topics=()):
@@ -472,8 +536,11 @@ def plan_job(row, topic, variant, ctx, seed):
                               ("ticket_combo_amt", "联票 / 套票")) if c in facts] or ["门票"]
     tickets = [t for i, t in enumerate(tickets) if t not in tickets[:i]]
     session = cs_synth.plan_session(_seeded(seed, "plan", row["_id"], topic, variant), order, _snap(row), tickets, max_n=cs_synth.facts_cap(len(facts)))
-    return dict(rnd=rnd, topic=topic, parts=parts, meta=meta, facts=facts, persona=rnd.choice(PERSONAS), channel=rnd.choice(CHANNELS),
-                situation=sit, refs=pick_refs(pool, refs_intents, rnd, 2, woz, parts), session=session)
+    out = dict(rnd=rnd, topic=topic, parts=parts, meta=meta, facts=facts, persona=rnd.choice(PERSONAS), channel=rnd.choice(CHANNELS),
+               situation=sit, refs=pick_refs(pool, refs_intents, rnd, 2, woz, parts), session=session)
+    out["supp"] = pick_supp(ctx, row, refs_intents, _seeded(seed, "supp", row["_id"], topic, variant))  # 单独的随机数：不影响上面已定的情境 / 人设
+    out["thin"] = any(thin(p, topic_facts(row, p) or {}) for p in parts) and not out["supp"]
+    return out
 
 
 def _snap(row):
@@ -500,6 +567,10 @@ def build_prompt(row, plan):
                  "资料里的口径（「约」「五百多」「相传」）原样保留，不要改成确数，不要补充资料外的年代、尺寸、人物。")
     else:
         head, facts_hd, extra, rule8 = f"本次主题：{plan['meta']['name']}（游客意图：{plan['meta']['intent']}）", "【景区资料】（来自景区基础数据表，客服回答只能用这里的信息）", "", ""
+    supp = plan.get("supp") or []
+    supp_txt = ("\n\n【补充资料】（本景区的真实游客问答，回答来自其他游客 / 平台，口吻不是客服。可以用里面的具体信息补充上面景区资料没有的部分，"
+                "改成客服口吻；和景区资料冲突时以景区资料为准；问答里提到的其他景区信息不用）\n"
+                + "\n\n".join(f"问答 {i}（{s['intent'] or '其他'}）：\n{_ref_text(s, 4, 200)}" for i, s in enumerate(supp, 1))) if supp else ""
     rule9 = ""
     if plan["meta"].get("rule"):  # 资料里「未收录」的主题、投诉、无业务意图、多意图超限各有一条专门的要求
         rule9 = "\n9. " + plan["meta"]["rule"] + ("办理类要先核对订单号、票种、张数、日期，再说明下一步。" if plan["meta"].get("order") else "")
@@ -511,13 +582,16 @@ def build_prompt(row, plan):
 游客情境：{plan['situation']}
 
 {facts_hd}
-{facts}{extra}
+{facts}{extra}{supp_txt}
 
 【参考对话】（其他景区的真实客服对话，只学游客怎么问、怎么追问，客服怎么接话；里面的景区名、价格、时间、政策一律不能用）
 {refs}
 
 要求：
 1. 客服说的每个事实（价格、时间、电话、地址、政策、设施、景点名、年代、尺寸…）都必须来自上面的资料，数字原样使用，不要编；资料里有的要明确、具体地答，不要说「没有详细信息」「以公告为准」「需要进一步确认」。
+   每条回复先正面回答游客这一句问的（问「适合老人吗」先说适不适合、为什么；问「玩多久」先给时长），再从资料里挑 1～3 个和问题相关的细节，结合游客人设给具体建议；
+   不要把资料整段照抄、不要把所有景点 / 标签罗列一遍，不要答非所问（问某个景点开没开，不要只回整个景区几点开门）。像真人客服一样说话，不要像在念资料。
+   资料答不全的，可以给通用的出行建议（如带老人多安排休息、穿舒适的鞋、提前在官方渠道购票），让回答有用；但具体的价格、时间、电话、位置、规定只能来自资料。
 2. 游客的问题围绕本次主题，只问资料答得了的：可以拆开问、换说法、追问资料里的细节、复述确认；不要为了凑条数加资料答不了的问题，条数不够就用寒暄、催促、确认、致谢、客服问「还有其他问题吗」补。不要问别的景区。
    推诿话术（「以景区官方公告为准」「帮您转人工」「暂时提供不了」「需要进一步确认」「到现场咨询」）：{cs_synth.deflect_rule(plan["session"], guided(plan))}
 3. 游客口语化、贴合人设和情境，可以拆成多条消息、追问、催促（如「在吗」）、发表情；不要照抄参考对话的原句。
@@ -538,7 +612,8 @@ PHONE_RE = re.compile(r"\d{3,4}-?\d{7,8}|1\d{10}|400-?\d{3}-?\d{4}")
 
 def quality_flags(row, plan, rec):
     """客服说的金额 / 时间 / 电话，景区资料里没有 → 可能是编的；提到参考对话里的景区名 → 串了别的景区。"""
-    facts_text = " ".join(str(v) for v in plan["facts"].values()) + " " + " ".join(str(row.get(c) or "") for c in plan["facts"])
+    facts_text = (" ".join(str(v) for v in plan["facts"].values()) + " " + " ".join(str(row.get(c) or "") for c in plan["facts"])
+                  + " " + " ".join(t["text"] or "" for s in plan.get("supp") or [] for t in s["turns"] if t["role"] != "游客"))
     norm = lambda s: re.sub(r"\s|¥|￥|元", "", s)  # noqa: E731
     nums = set(re.findall(r"\d+(?:\.\d+)?", facts_text))
     times = {m.replace("：", ":") for m in TIME_RE.findall(facts_text)}
@@ -577,11 +652,39 @@ def quality_flags(row, plan, rec):
 
 def guided(plan):
     """这个主题资料里本来就没有（政策、园内交通 / 设施 / 导览、投诉…，meta 带 note）：按规定引导算正常答复。"""
-    return any(bool((TOPICS.get(p) or {}).get("note")) for p in plan.get("parts") or []) or bool(plan["meta"].get("note"))
+    return (any(bool((TOPICS.get(p) or {}).get("note")) for p in plan.get("parts") or []) or bool(plan["meta"].get("note"))
+            or bool(plan.get("thin")))  # 资料单薄又没有真实问答可补：答不到点上的部分按引导处理
 
 
 def deflect_flag(plan, rec):
     return cs_synth.deflect_flag(rec, plan["session"], guided(plan))
+
+
+_LIST_SPLIT = re.compile(r"[、,，;；/]+")
+
+
+def dump_flag(plan, rec):
+    """客服照抄资料：一条回复里原样搬了资料的一大段（≥ 36 字连续相同），或把资料里的清单罗列了 6 项以上。讲解类（资料就是要讲的内容）不查。"""
+    if plan.get("unit"):
+        return None
+    vals = [str(v) for v in plan["facts"].values() if isinstance(v, str)]
+    hits = []
+    for t in rec["turns"]:
+        if t["role"] != "agent":
+            continue
+        txt = t["text"]
+        for v in vals:
+            items = [x.strip() for x in _LIST_SPLIT.split(v) if len(x.strip()) >= 2]
+            if len(v) >= 36 and any(v[i:i + 36] in txt for i in range(0, len(v) - 35, 6)):
+                hits.append(f"第 {t['turn']} 条照抄了资料「{v[:16]}…」")
+            elif len(items) >= 6 and sum(x in txt for x in items) >= 6:
+                hits.append(f"第 {t['turn']} 条把资料「{v[:12]}…」罗列了 {sum(x in txt for x in items)} 项")
+    return ("客服照抄资料：" + "；".join(dict.fromkeys(hits))) if hits else None
+
+
+def bad_flags(plan, rec):
+    """推诿超标 / 照抄资料：先交回模型重写一次，还不合格的不入库、不进标注。"""
+    return [f for f in (deflect_flag(plan, rec), dump_flag(plan, rec)) if f]
 
 
 def assemble(row, plan, variant, js, cfg, table):
@@ -589,9 +692,7 @@ def assemble(row, plan, variant, js, cfg, table):
     rec = cs_synth.build_session(js, plan["rnd"], f"expand|{row['_id']}|{plan['topic']}|{variant}", bool(sp["order"]), row["_id"], row["_name"],
                                  id_digits=10, plan=sp)
     flags = cs_synth.session_checks(sp, rec, js.get("coref")) + quality_flags(row, plan, rec)
-    df = deflect_flag(plan, rec)
-    if df:
-        flags.append(df)
+    flags += bad_flags(plan, rec)
     rec["source"] = dict(generate_method="llm_expand", scenic_table=table, scenic_id=row["_id"], scenic_name=row["_name"], scenic_city=row["_city"],
                          scenic_update_time=str(row.get("update_time") or "") or None, topic=plan["topic"], topic_name=meta["name"],
                          intent_type=meta["intent"], scene_type=meta["scene"], fact_fields=list(plan["facts"]),
@@ -602,7 +703,9 @@ def assemble(row, plan, variant, js, cfg, table):
                          variant=variant, model=cfg.get("ai_model"), prompt_version=PROMPT_VERSION,
                          generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), is_resolved=sp["resolved"],
                          needs_review=bool(flags), check_flags=sorted(set(flags)), session_plan=cs_synth.plan_meta(sp, js.get("coref")),
-                         fact_conflicts_excluded=row_conflicts(row) or None)
+                         fact_conflicts_excluded=row_conflicts(row) or None,
+                         supplement_refs=[dict(dialogue_id=x["id"], intent_type=x["intent"]) for x in plan.get("supp") or []] or None,
+                         thin_facts=bool(plan.get("thin")) or None)
     u = plan.get("unit")
     if u:  # 讲解类：用的是哪条讲解资料、哪几条事实、出处网址
         rec["source"].update(topic="culture", fact_fields=[f["seq"] for f in u["facts"]],
@@ -774,22 +877,26 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         try:
             rnd_state = plan["rnd"].getstate()
             rec = assemble(row, plan, v, js, cfg, table)
-            df = deflect_flag(plan, rec)
-            if df and not should_stop():  # 推诿超标：把问题交回模型重写一次，取推诿少的那版
-                fix = (f"\n\n【上一版没通过：{df}】\n资料里有的要明确答；游客不要问资料答不了的；推诿话术{cs_synth.deflect_rule(plan['session'], guided(plan))}"
-                       "请按要求重写，输出完整 JSON。")
+            bad = bad_flags(plan, rec)
+            if bad and not should_stop():  # 推诿超标 / 照抄资料：把问题交回模型重写一次，取问题少的那版
+                fix = (f"\n\n【上一版没通过：{'；'.join(bad)}】\n每条回复先正面回答游客这句问的，从资料里挑和问题相关的细节、用自己的话说，不要整段照抄或罗列资料；"
+                       f"游客不要问资料答不了的；推诿话术{cs_synth.deflect_rule(plan['session'], guided(plan))}请按要求重写，输出完整 JSON。")
                 try:
                     text2, el2, meta2, js2 = llm.call_json(cfg, prompt + fix)
                     st2 = plan["rnd"].getstate()
                     plan["rnd"].setstate(rnd_state)
                     rec2 = assemble(row, plan, v, js2, cfg, table)
                     ex_.update(retry_response=text2, retry_elapsed=el2)
-                    if len(cs_synth.deflections(rec2)) < len(cs_synth.deflections(rec)):
+                    score = lambda r: (len(bad_flags(plan, r)), len(cs_synth.deflections(r)))  # noqa: E731
+                    if score(rec2) < score(rec):
                         rec, text, meta = rec2, text2, meta2
                     else:
                         plan["rnd"].setstate(st2)
                 except (llm.AIError, ValueError) as e:
                     ex_.update(retry_error=f"{type(e).__name__}: {e}")
+                bad = bad_flags(plan, rec)
+                if bad:  # 重写后还不合格：不入库、不写思维链（下次跑任务会重新生成）
+                    return ("rejected", row, topic, v, plan, dict(error="重写后仍不合格：" + "；".join(bad), raw=text[:2000]), ex_)
             watermark.stamp(rec["source"], "cs_expand", f"{row['_id']}|{topic}|{v}", run_id)
             rec["channel"] = plan["channel"]
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",
