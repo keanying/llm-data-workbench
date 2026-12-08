@@ -64,6 +64,97 @@ MOUNTAIN, WATER = _has("山", "峰", "岭", "崖"), _has("湖", "河", "江", "�
 PARK = _has("乐园", "游乐", "主题公园", "欢乐", "动物园", "海洋馆", "水上")
 
 P, B, T = "价格咨询", "票务办理", "票务政策"
+
+
+# ---------------------------------------------------------------- 景区票种价格（用户补充的资料）
+# 资料目录下「景区票价*.csv / .xlsx」（模板 docs/模板/景区票价补充模板.csv）：一行一个票种。按景区ID 对，没填 ID 的按景区名对。
+# 有了它，门票价格 / 预约购票 / 票务政策 / 综合咨询里客服能直接报价、推荐票型（团体票、亲子票、年卡…），不用再让游客打电话。
+TICKET_COLS = {"scenic_id": ("景区ID", "景区id", "scenic_id"), "scenic_name": ("景区名称", "景区名", "scenic_name"), "name": ("票种", "票种名称", "ticket_name"),
+               "price": ("价格", "售价", "价格（元）", "price"), "list_price": ("门市价", "原价", "门市价（元）", "list_price"),
+               "who": ("适用人群", "适用条件", "适用人群 / 条件"), "min_people": ("最少人数", "起订人数"), "channel": ("购买渠道", "购买方式"),
+               "advance": ("提前预约天数", "提前几天预约"), "include": ("包含项目", "包含内容"), "note": ("使用说明", "备注", "说明"),
+               "updated": ("更新日期", "价格日期", "updated")}
+TICKET_TOPICS = ("ticket", "booking", "policy")
+
+
+def _cell(row, key):
+    for k in TICKET_COLS[key]:
+        v = row.get(k)
+        if v is not None and str(v).strip() not in ("", "None", "nan"):
+            return str(v).strip()
+    return ""
+
+
+def load_tickets(data_dir, log=print):
+    """读补充的票种价格 → [{scenic_id, scenic_name, name, price, …}]；没有文件返回 []。"""
+    d = Path(data_dir) if data_dir else None
+    if not d or not d.exists():
+        return []
+    files = sorted({*d.rglob("景区票价*.csv"), *d.rglob("景区票价*.xlsx")})
+    out = []
+    for f in files:
+        if f.suffix == ".csv":
+            rows = list(csv.DictReader(f.open(encoding="utf-8-sig")))
+        else:
+            try:
+                from openpyxl import load_workbook
+            except ImportError:
+                log(f"读 {f.name} 要 openpyxl（pip install openpyxl），先跳过；也可以另存为 CSV")
+                continue
+            ws = load_workbook(f, read_only=True, data_only=True).active
+            it = ws.iter_rows(values_only=True)
+            head = [str(h or "").strip() for h in next(it, [])]
+            rows = [dict(zip(head, r)) for r in it]
+        for r in rows:
+            x = {k: _cell(r, k) for k in TICKET_COLS}
+            if x["name"] and x["price"] and (x["scenic_id"] or x["scenic_name"]):
+                x["price"] = _num(re.sub(r"[元¥￥\s]", "", x["price"]))
+                x["list_price"] = _num(re.sub(r"[元¥￥\s]", "", x["list_price"])) if x["list_price"] else ""
+                out.append(x)
+    if files:
+        log(f"补充票价：{len(files)} 个文件、{len(out)} 个票种（{'、'.join(f.name for f in files[:3])}）")
+    return out
+
+
+def attach_tickets(rows, tickets, log=print):
+    """票种挂到景区行上（row["_tickets"]）：先按景区ID，没有 ID 的按景区名（核心词）唯一对上。"""
+    by_id = {r["_id"]: r for r in rows}
+    by_name = {}
+    for r in rows:
+        by_name.setdefault(cs_synth._core(r.get("_name") or ""), []).append(r)
+    n, miss = 0, set()
+    for t in tickets:
+        r = by_id.get(t["scenic_id"]) or (lambda c: c[0] if len(c) == 1 else None)(by_name.get(cs_synth._core(t["scenic_name"]), []))
+        if r is None:
+            miss.add(t["scenic_id"] or t["scenic_name"])
+            continue
+        r.setdefault("_tickets", []).append(t)
+        n += 1
+    if tickets:
+        log(f"补充票价对上 {len({id(r) for r in rows if r.get('_tickets')})} 个景区、{n} 个票种" + (f"；对不上的景区 {len(miss)} 个（如 {'、'.join(list(miss)[:3])}）" if miss else ""))
+
+
+def ticket_text(tks):
+    """票种 → 给模型看的一段资料（一行一个票种）。"""
+    lines = []
+    for t in tks:
+        extra = [f"门市价 {t['list_price']} 元" if t["list_price"] and t["list_price"] != t["price"] else "", t["who"],
+                 f"{t['min_people']} 人起" if t["min_people"] else "", f"购买：{t['channel']}" if t["channel"] else "",
+                 f"需提前 {t['advance']} 天预约" if t["advance"] and _num(t["advance"]) not in ("0", "") else "",
+                 f"含 {t['include']}" if t["include"] else "", t["note"]]
+        extra = [x for x in extra if x]
+        lines.append(f"{t['name']} {t['price']} 元" + (f"（{'；'.join(extra)}）" if extra else ""))
+    return "\n  · " + "\n  · ".join(lines)
+
+
+def _tk(pattern):
+    """情境适用条件：补充的票种里有这类票（如 团体票）。"""
+    rx = re.compile(pattern)
+    return lambda row: any(rx.search(t["name"] + t["who"]) for t in row.get("_tickets") or [])
+
+
+def _tk_many(row):
+    return len(row.get("_tickets") or []) >= 3
 TOPICS = {
     "ticket": dict(name="门票价格", intent="门票价格", scene="售前咨询", cat=(P, "门票价格"),
                    fields=["scenic_tel_consult", "is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt", "ticket_preferential_amt",
@@ -72,7 +163,10 @@ TOPICS = {
                    situations=[S("一家人周末去，想知道一共要花多少", P, "门票价格"), S("带老人和小孩，想问有没有优惠", P, "优惠价格"),
                                S("学生，想问学生能不能便宜", P, "优惠价格"), S("想问旺季淡季价格差多少", P, "门票价格"),
                                S("问网上买票和现场买票是不是一个价", P, "门票价格"), S("问门票里包不包含园内交通", T, "门票包含范围"),
-                               S("朋友推荐来的，先问问票价", P, "门票价格"), S("问有没有联票 / 套票，买哪个划算", P, "联票套票")]),
+                               S("朋友推荐来的，先问问票价", P, "门票价格"), S("问有没有联票 / 套票，买哪个划算", P, "联票套票"),
+                               S("公司团建 / 学校组织二三十人来，问有没有团体票、怎么买", P, "优惠价格", when=_tk("团体|团队")),
+                               S("一家人带老人小孩一起去，问买哪几种票最划算、一共多少钱", P, "门票价格", when=_tk_many),
+                               S("常来的本地人，问有没有年卡 / 亲子票 / 夜场票", P, "联票套票", when=_tk("年卡|亲子|家庭|夜场|套票|联票"))]),
     "booking": dict(name="预约购票", intent="预约购票", scene="预订购票", cat=(T, "预约规则"),
                     fields=["has_online_ticket_flag", "ticket_advance_days_qty", "is_free_flag", "daily_capacity_max_qty", "scenic_official_appid",
                             "scenic_website_url"],
@@ -214,7 +308,7 @@ CULTURE = dict(name="景点讲解", intent="游玩建议", scene="售前咨询",
 ALL_TOPICS = list(TOPICS) + ["mixed", "mixed_over", "culture"]
 REF_CACHE = cs_synth.OUT_ROOT / "cs_refs_cache"
 
-LABELS = dict(is_free_flag="是否免费", ticket_adult_weekday_amt="成人票（平日）", ticket_adult_peak_amt="成人票（旺季）", ticket_adult_low_amt="成人票（淡季）",
+LABELS = dict(ticket_products="票种与价格", is_free_flag="是否免费", ticket_adult_weekday_amt="成人票（平日）", ticket_adult_peak_amt="成人票（旺季）", ticket_adult_low_amt="成人票（淡季）",
               ticket_preferential_amt="优惠票", ticket_transit_amt="景区交通票", ticket_combo_amt="联票 / 套票", has_online_ticket_flag="能否线上购票",
               ticket_advance_days_qty="可提前预约天数", daily_capacity_max_qty="每日最大承载量", scenic_official_appid="官方小程序", scenic_website_url="官网",
               open_status_type="开放状态", open_time_peak="旺季开门", close_time_peak="旺季关门", open_time_low="淡季开门", close_time_low="淡季关门",
@@ -312,7 +406,8 @@ def row_conflicts(row):
 def topic_facts(row, topic):
     """某个景区某个主题的资料 {字段: 文字}；必需字段全空 → None（这个景区不生成这个主题）。自相矛盾的字段不用。"""
     t = TOPICS[topic]
-    if t["need"] and all(_blank(row.get(c)) for c in t["need"]):  # need 为空 = 景区表本来就没有这类资料，靠 note 生成「引导型」对话
+    tks = row.get("_tickets") if topic in TICKET_TOPICS else None
+    if t["need"] and all(_blank(row.get(c)) for c in t["need"]) and not tks:  # need 为空 = 景区表本来就没有这类资料，靠 note 生成「引导型」对话
         return None
     if t.get("require") and fmt_value(t["require"][0], row.get(t["require"][0])) != t["require"][1]:
         return None
@@ -325,6 +420,8 @@ def topic_facts(row, topic):
         v = fmt_value(c, row.get(c))
         if v is not None:
             out[c] = v
+    if tks:
+        out["ticket_products"] = ticket_text(tks)
     if not out and not t.get("note"):
         return None
     if t.get("note"):
@@ -333,7 +430,7 @@ def topic_facts(row, topic):
 
 
 # 主题的核心资料：门票价格要有票价（免费景区除外），开放时间要有具体时间或特殊规则。没有核心资料的照样生成，用同景区的真实问答补充（见 thin）
-CORE = {"ticket": ("ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt", "ticket_preferential_amt", "ticket_combo_amt"),
+CORE = {"ticket": ("ticket_products", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt", "ticket_preferential_amt", "ticket_combo_amt"),
         "hours": ("open_time_peak", "close_time_peak", "open_time_low", "close_time_low", "last_entry_time", "special_open_rule_desc")}
 
 
@@ -372,6 +469,7 @@ def available(row, topics, ctx=None):
 
 def load_context(args, rows, log=print):
     """真实问法（包里客服对话 + RiSAWOZ / CrossWOZ 景点轮次）和讲解资料（景区讲解包 + RedAttractionQA）。"""
+    attach_tickets(rows, load_tickets(args.data_dir, log), log)
     pool = ref_pool(args.data_dir, log)
     qa = map_qa(pool, rows)
     if qa:
@@ -545,7 +643,8 @@ def plan_job(row, topic, variant, ctx, seed):
 
 def _snap(row):
     """景区资料的快照日（update_time）：会话不能早于它（校验报告 P2-4）。"""
-    return cs_synth._parse_day(row.get("update_time"))
+    days = [cs_synth._parse_day(row.get("update_time"))] + [cs_synth._parse_day(t["updated"]) for t in row.get("_tickets") or []]
+    return max(filter(None, days), default=None)
 
 
 def build_prompt(row, plan):
@@ -591,6 +690,8 @@ def build_prompt(row, plan):
 1. 客服说的每个事实（价格、时间、电话、地址、政策、设施、景点名、年代、尺寸…）都必须来自上面的资料，数字原样使用，不要编；资料里有的要明确、具体地答，不要说「没有详细信息」「以公告为准」「需要进一步确认」。
    每条回复先正面回答游客这一句问的（问「适合老人吗」先说适不适合、为什么；问「玩多久」先给时长），再从资料里挑 1～3 个和问题相关的细节，结合游客人设给具体建议；
    不要把资料整段照抄、不要把所有景点 / 标签罗列一遍，不要答非所问（问某个景点开没开，不要只回整个景区几点开门）。像真人客服一样说话，不要像在念资料。
+   资料里有「票种与价格」时，问价就直接报对应票种的价格，不要让游客打电话；有多种票时按游客的人数、年龄、需求推荐最合适的（团体票看起订人数、亲子 / 家庭票看人员构成），
+   说清为什么推荐；要算总价就按资料单价算清楚（如「成人票 120 元 × 2 + 儿童票 60 元 = 300 元」）。
    资料答不全的，可以给通用的出行建议（如带老人多安排休息、穿舒适的鞋、提前在官方渠道购票），让回答有用；但具体的价格、时间、电话、位置、规定只能来自资料。
 2. 游客的问题围绕本次主题，只问资料答得了的：可以拆开问、换说法、追问资料里的细节、复述确认；不要为了凑条数加资料答不了的问题，条数不够就用寒暄、催促、确认、致谢、客服问「还有其他问题吗」补。不要问别的景区。
    推诿话术（「以景区官方公告为准」「帮您转人工」「暂时提供不了」「需要进一步确认」「到现场咨询」）：{cs_synth.deflect_rule(plan["session"], guided(plan))}
@@ -610,12 +711,28 @@ NUM_UNIT_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:年|米|平方米|平方公里|亩
 PHONE_RE = re.compile(r"\d{3,4}-?\d{7,8}|1\d{10}|400-?\d{3}-?\d{4}")
 
 
+def _computed(m, prices, k_max=60):
+    """金额是资料单价算出来的（推荐票型时算总价）：单价 × 张数，或两种票各若干张相加。"""
+    try:
+        v = float(m)
+    except ValueError:
+        return False
+    for i, p in enumerate(prices):
+        if p and v % p == 0 and v / p <= k_max:
+            return True
+        for q in prices[i + 1:]:
+            if any(abs(v - p * a - q * b) < 0.01 for a in range(1, 21) for b in range(1, 21)):
+                return True
+    return False
+
+
 def quality_flags(row, plan, rec):
     """客服说的金额 / 时间 / 电话，景区资料里没有 → 可能是编的；提到参考对话里的景区名 → 串了别的景区。"""
     facts_text = (" ".join(str(v) for v in plan["facts"].values()) + " " + " ".join(str(row.get(c) or "") for c in plan["facts"])
                   + " " + " ".join(t["text"] or "" for s in plan.get("supp") or [] for t in s["turns"] if t["role"] != "游客"))
     norm = lambda s: re.sub(r"\s|¥|￥|元", "", s)  # noqa: E731
     nums = set(re.findall(r"\d+(?:\.\d+)?", facts_text))
+    prices = sorted({float(m) for m in re.findall(r"(\d+(?:\.\d+)?)\s*元", facts_text)})[:12]
     times = {m.replace("：", ":") for m in TIME_RE.findall(facts_text)}
     flags = []
     own = (row["_name"] or "") + " " + " ".join(str(v) for v in plan["facts"].values())
@@ -633,7 +750,7 @@ def quality_flags(row, plan, rec):
         if t["role"] != "agent":
             continue
         for m in MONEY_RE.findall(t["text"]):
-            if norm(m) not in nums:
+            if norm(m) not in nums and not _computed(norm(m), prices):
                 flags.append(f"金额「{m.strip()}」资料里没有")
         for m in TIME_RE.findall(t["text"]):
             mm = m.replace("：", ":")
@@ -667,7 +784,7 @@ def dump_flag(plan, rec):
     """客服照抄资料：一条回复里原样搬了资料的一大段（≥ 36 字连续相同），或把资料里的清单罗列了 6 项以上。讲解类（资料就是要讲的内容）不查。"""
     if plan.get("unit"):
         return None
-    vals = [str(v) for v in plan["facts"].values() if isinstance(v, str)]
+    vals = [str(v) for k, v in plan["facts"].items() if isinstance(v, str) and k != "ticket_products"]  # 报票价本来就要照资料说
     hits = []
     for t in rec["turns"]:
         if t["role"] != "agent":
@@ -705,7 +822,8 @@ def assemble(row, plan, variant, js, cfg, table):
                          needs_review=bool(flags), check_flags=sorted(set(flags)), session_plan=cs_synth.plan_meta(sp, js.get("coref")),
                          fact_conflicts_excluded=row_conflicts(row) or None,
                          supplement_refs=[dict(dialogue_id=x["id"], intent_type=x["intent"]) for x in plan.get("supp") or []] or None,
-                         thin_facts=bool(plan.get("thin")) or None)
+                         thin_facts=bool(plan.get("thin")) or None,
+                         ticket_products=[t["name"] for t in row.get("_tickets") or []] if "ticket_products" in plan["facts"] else None)
     u = plan.get("unit")
     if u:  # 讲解类：用的是哪条讲解资料、哪几条事实、出处网址
         rec["source"].update(topic="culture", fact_fields=[f["seq"] for f in u["facts"]],

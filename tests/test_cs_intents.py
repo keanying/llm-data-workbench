@@ -182,3 +182,26 @@ def test_meaningful_content_only():
     assert flag and "照抄" in flag and "罗列" in flag
     sp = cs_synth.plan_session(cs_synth._seeded("season", 1))
     assert f"{sp['start'].month} 月" in cs_synth.plan_rules(sp)
+
+
+def test_ticket_supplement(tmp_path):
+    """补充票种价格：读模板、按景区ID 挂上，门票主题直接报价、出团体票 / 套票情境，算出来的总价不算编。"""
+    import shutil
+    shutil.copy(ROOT / "docs" / "模板" / "景区票价补充模板.csv", tmp_path / "景区票价_示例.csv")
+    tks = E.load_tickets(tmp_path, log=lambda *a: None)
+    assert len(tks) == 6 and tks[0]["price"] == "120"
+    row = {"_id": "PFTSC_EXAMPLE", "_name": "示例山水景区", "scenic_tel_consult": "010-1"}  # 景区表里没有票价
+    E.attach_tickets([row], tks, log=lambda *a: None)
+    f = E.topic_facts(row, "ticket")
+    assert "团体票 90 元" in f["ticket_products"] and "20 人起" in f["ticket_products"] and not E.thin("ticket", f)
+    assert "ticket_products" in E.topic_facts(row, "booking") and "ticket" in E.available(row, ["ticket"])
+    sits = {E.plan_job(row, "ticket", v, {"pool": {}, "woz": None}, 7)["situation"] for v in range(1, 120)}
+    assert any("团体票" in x for x in sits) and any("年卡" in x for x in sits)
+    assert not any("团体票" in x for x in {plan("ticket", v)["situation"] for v in range(1, 60)})  # 没补充票种的景区不出这类情境
+    p = E.plan_job(row, "ticket", 1, {"pool": {}, "woz": None}, 7)
+    assert "票种与价格" in E.build_prompt(row, p) and "推荐最合适的" in E.build_prompt(row, p)
+    rec = dict(turns=[dict(turn=1, role="user", text="两大一小多少钱"), dict(turn=2, role="agent", text="成人票 120 元 × 2 + 儿童票 60 元 = 300 元，买家庭套票 280 元更划算")])
+    assert not [x for x in E.quality_flags(row, p, rec) if "金额" in x] and E.dump_flag(p, rec) is None
+    rec["turns"][1]["text"] = "一共 333 元"
+    assert any("333" in x for x in E.quality_flags(row, p, rec))
+    assert E._snap(row).strftime("%Y-%m-%d") == "2026-11-01"
