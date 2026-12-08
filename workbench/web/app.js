@@ -1728,7 +1728,7 @@
     topics: '主题', kb: '知识来源', limit: '本次最多', recheck: '按当前口径复查', file: '图片来源', per_poi: '每个 POI 最多', variants: '每张几版', retry: '质检没过重写',
     workers: '并发', ai_model: '模型', ai_web_search: '联网搜索', data_dir: '数据目录', scope: '范围', channel: '渠道', date_from: '发布起', date_to: '发布止' };
   const ltSplit = (v) => (Array.isArray(v) ? v : String(v || '').split(',').filter(Boolean));
-  const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）', invalid: '标成无效的重标（flag 4、6，情感为「无效」）' };
+  const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）', discarded: '按旧口径剔除的重标（工作台标成剔除类别的，flag 4、6）' };
   const ltVal = (k, v) => (v === true ? '是' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : k === 'channel' ? senCh(v) : Array.isArray(v) ? v.join('、') : String(v));
 
   /** 任务的条数：标注表里数出来的（t.table：删了就少）优先，没有的（失败、调用次数等）用运行时的累计（t.stats） */
@@ -1843,7 +1843,8 @@
       { title: '评论', dataIndex: 'content', render: (v, r) => html`<div className="cell-2"><div className="ell sm" title=${v}>${v || html`<span className="muted">（正文为空）</span>`}</div>
         <div className="d ell">${[r.scenic_name, senCh(r.channel), r.images ? `${r.images} 张图` : ''].filter(Boolean).join(' · ')}</div></div>` },
       { title: '结果', dataIndex: 'sentiment', width: 170, render: (v, r) => (r.kind === 'failed' ? html`<${Tag} size="small" color="red">失败<//>`
-        : r.discard && r.discard !== '正常标注' ? html`<${Tag} size="small" color="grey">剔除 · ${r.discard}<//>`
+        : r.discard && r.discard !== '正常标注' && !v ? html`<${Tag} size="small" color="grey">剔除 · ${r.discard}<//>`
+        : r.discard && r.discard !== '正常标注' ? html`<span><${Tag} size="small" color=${SEN_POL[v] || 'grey'}>${v}<//> <${Tag} size="small" color="grey">${r.discard}<//></span>`
           : html`<span><${Tag} size="small" color=${SEN_POL[v] || 'grey'}>${v || '—'}<//> <span className="muted sm">${r.feedbacks} 个评价点</span></span>`) },
       { title: '说明', dataIndex: 'flags', render: (v, r) => html`<div className="ell sm" style=${{ color: r.error ? '#c62828' : r.needs_review ? '#9a5b00' : undefined }} title=${r.error || (v || []).join('；')}>${r.error || (v || []).join('；') || '—'}</div>` },
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
@@ -2111,7 +2112,9 @@
   /** SEN 标注结果：整体情感 + 实体 + 评价点（维度 / 极性 / 关键词 / 归因） */
   function SenOutput({ out }) {
     const o = out || {};
-    if (o.discard && o.discard !== '正常标注') return html`<div className="sm"><${Tag} color="grey">剔除 · ${o.discard}<//> <span className="muted">不出实体和评价点，写回情感标签「无效」</span></div>`;
+    if (o.discard && o.discard !== '正常标注' && !o.sentiment) return html`<div className="sm"><${Tag} color="grey">剔除 · ${o.discard}<//> <span className="muted">不出实体和评价点，写回情感标签「无效」</span></div>`;
+    if (o.discard && o.discard !== '正常标注' && !(o.entities || []).length && !(o.feedbacks || []).length) return html`<div className="sm">
+      整体情感 <${Tag} size="small" color=${SEN_POL[o.sentiment] || 'grey'}>${o.sentiment}<//> <${Tag} size="small" color="grey">${o.discard}<//> <span className="muted">不移除，没有评价对象，不出实体和评价点</span></div>`;
     return html`<div className="sm">
       <div style=${{ marginBottom: 6 }}>整体情感 <${Tag} size="small" color=${SEN_POL[o.sentiment] || 'grey'}>${o.sentiment || '—'}<//></div>
       <div style=${{ marginBottom: 6 }}>实体 ${(o.entities || []).map((e, i) => html`<${Tag} key=${i} size="small" color="blue" style=${{ marginRight: 4 }}>${e.type}${e.subtype ? ' / ' + e.subtype : ''} · ${e.value}<//>`)}</div>
@@ -2275,26 +2278,26 @@
   }
 
   function CotResults({ ds, meta, query, tick }) {
-    const f = { ds, review: query.review || '', run_id: query.run_id || '', q: query.q || '' };
-    const setQ = (patch) => go('label', { ds, view: 'results', review: f.review, run_id: f.run_id, q: f.q, ...patch });
+    const f = { ds, review: query.review || '', run_id: query.run_id || '', q: query.q || '', discard: ds === 'sen' ? query.discard || '' : '' };
+    const setQ = (patch) => go('label', { ds, view: 'results', review: f.review, run_id: f.run_id, q: f.q, discard: f.discard, ...patch });
     const list = useInfinite('/api/lt/results', { ...f, tick }, 50);
     const [sumTick, setSumTick] = useState(0);
     const [sum] = usePoll(() => api(`/api/lt/results/summary?ds=${ds}`).catch((e) => ({ error: e.message })), 0, [ds, tick, sumTick]);
     const [cur, setCur] = useState(-1);
-    const dsel = useResultDelete(ds, list, (x) => x.record_id, `${ds}|${f.review}|${f.run_id}|${f.q}|${tick}`, () => { setCur(-1); setSumTick((n) => n + 1); });
+    const dsel = useResultDelete(ds, list, (x) => x.record_id, `${ds}|${f.review}|${f.run_id}|${f.q}|${f.discard}|${tick}`, () => { setCur(-1); setSumTick((n) => n + 1); });
     const [kw, setKw] = useState(f.q);
     const [rid, setRid] = useState(f.run_id);
     useEffect(() => { setKw(f.q); setRid(f.run_id); setCur(-1); }, [ds, f.q, f.run_id, f.review]);
     const row = cur >= 0 ? list.items[cur] : null;
     const go2 = (i) => { if (i < 0) return; if (i < list.items.length) setCur(i); else if (list.hasMore) { list.loadMore(); say.info('正在加载下一页', '稍后再按一次'); } };
-    const filtered = f.review || f.run_id || f.q;
+    const filtered = f.review || f.run_id || f.q || f.discard;
     const cols = [
       ds === 'sen'
         ? { title: '评论', dataIndex: 'record_id', width: 300, render: (v, r) => html`<div className="cell-2 clip"><div className="ell sm" title=${r.text}>${r.text || html`<span className="muted">（无文字）</span>`}</div>
             <div className="d ell" title=${v}>${r.where}${r.where ? ' · ' : ''}<span className="num">${v}</span></div></div>` }
         : { title: '记录 ID', dataIndex: 'record_id', width: 230, render: (v) => html`<div className="num sm ell" title=${v}>${v}</div>` },
       { title: '标注结果', dataIndex: 'summary', render: (v, r) => html`<div className="cell-2 clip">
-        ${ds === 'sen' ? html`<div className="ell sm" title=${r.dims}><${Tag} size="small" color=${r.lead === '剔除' ? 'grey' : SEN_POL[r.lead] || 'grey'} style=${{ marginRight: 6 }}>${r.lead}<//>${r.dims}</div>`
+        ${ds === 'sen' ? html`<div className="ell sm" title=${r.dims}><${Tag} size="small" color=${r.lead === '剔除' ? 'grey' : SEN_POL[r.lead] || 'grey'} style=${{ marginRight: 6 }}>${r.lead}<//>${r.old ? html`<${Tag} size="small" color="orange" style=${{ marginRight: 6 }} title="用旧版提示词标的剔除类别：新口径只有广告引流才剔除，建「按旧口径剔除的重标」任务重标">旧口径<//>` : ''}${r.dims}</div>`
           : html`<div className="ell sm" title=${v}>${v || '—'}</div>`}
         <div className="d ell" title=${r.conclusion}>${r.conclusion}</div></div>` },
       { title: '感知 / 推理', dataIndex: 'steps', width: 96, render: (v, r) => html`<span className="num sm" style=${{ whiteSpace: 'nowrap' }}>${r.perception} / ${v} 步</span>` },
@@ -2312,11 +2315,14 @@
           <${ExportButton} name=${`${LT_NAME[ds]} · 标注结果`} total=${list.total} sftTotal=${filtered ? null : s.ok} filtered=${filtered} disabled=${!list.total}
             fullFmt="std_jsonl" fullNote=${`一行一条 ai-label/2.0 多模态思维链：${LT_TD[ds] ? '生成样本原文（raw）' : '原始记录（raw）'} + 感知 + 五步推理 + 结果 + 质检`}
             styles=${{ think: 'sft_jsonl', swift: 'swift_jsonl', sharegpt: 'sharegpt_jsonl', alpaca: 'alpaca_jsonl' }}
-            urlOf=${(k) => `/api/lt/export?${qs({ ds, fmt: k, review: f.review, run_id: f.run_id, q: f.q })}`} />
+            urlOf=${(k) => `/api/lt/export?${qs({ ds, fmt: k, review: f.review, run_id: f.run_id, q: f.q, discard: f.discard })}`} />
         </span>`}>
       <div className="td-bar" style=${{ padding: '0 18px 10px' }}>
         <${Select} value=${f.review} onChange=${(v) => setQ({ review: v || '' })} style=${{ width: 120 }}
           optionList=${[{ value: '', label: '全部质检' }, { value: 'ok', label: '质检通过' }, { value: 'review', label: '需复核' }]} />
+        ${ds === 'sen' && html`<${Select} value=${f.discard} onChange=${(v) => setQ({ discard: v || '' })} style=${{ width: 170 }}
+          optionList=${[{ value: '', label: '全部类别' }, { value: 'any', label: '非正常标注（含剔除）' },
+            ...['广告/竞品引流', '纯情绪无实体', '与景区无关', '评论已删除', '只有评分无文字', '多景区串味', '外语评论'].map((x) => ({ value: x, label: x }))]} />`}
         <${Input} value=${kw} onChange=${setKw} onEnterPress=${() => setQ({ q: kw.trim() })} onClear=${() => setQ({ q: '' })} showClear
           placeholder=${ds === 'sen' ? 'comment_uk，回车' : '记录 ID，回车'} prefix=${html`<${Ic.IconSearch} />`} style=${{ width: 220 }} />
         <${Input} value=${rid} onChange=${setRid} onEnterPress=${() => setQ({ run_id: rid.trim() })} onClear=${() => setQ({ run_id: '' })} showClear

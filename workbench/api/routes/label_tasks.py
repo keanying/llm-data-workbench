@@ -448,10 +448,10 @@ def register(app, svc, store=None):
                     no_cot=max(0, num(gen_all) - s["total"]))
 
     @app.get("/api/lt/results")
-    def lt_results(ds: str, review: str = "", run_id: str = "", q: str = "", offset: int = 0, limit: int = 50):
+    def lt_results(ds: str, review: str = "", run_id: str = "", q: str = "", discard: str = "", offset: int = 0, limit: int = 50):
         from workbench.repositories import cot_store
         try:
-            r = cot_store.page(cot_ds(ds), dict(review=review, run_id=run_id, q=q.strip()), offset, min(limit, 200))
+            r = cot_store.page(cot_ds(ds), dict(review=review, run_id=run_id, q=q.strip(), discard=discard if ds == "sen" else ""), offset, min(limit, 200))
         except HTTPException:
             raise
         except Exception as e:  # noqa: BLE001
@@ -474,7 +474,7 @@ def register(app, svc, store=None):
         return dict(std=std, record=rec, sft=cot_gen.export_line(std, "sft_jsonl"), **(sen_writeback(std) if ds == "sen" else {}))
 
     @app.get("/api/lt/export")
-    def lt_export(ds: str, fmt: str = "std_jsonl", review: str = "", run_id: str = "", q: str = ""):
+    def lt_export(ds: str, fmt: str = "std_jsonl", review: str = "", run_id: str = "", q: str = "", discard: str = ""):
         from workbench.repositories import cot_store
         if fmt not in cot_gen.EXPORT_FORMATS:
             raise HTTPException(400, f"不支持的格式 {fmt}")
@@ -482,7 +482,7 @@ def register(app, svc, store=None):
 
         def gen():
             buf = []
-            for std in cot_store.iter_std(dataset, dict(review=review, run_id=run_id, q=q.strip())):
+            for std in cot_store.iter_std(dataset, dict(review=review, run_id=run_id, q=q.strip(), discard=discard if ds == "sen" else "")):
                 line = cot_gen.export_line(std, fmt)
                 if line:
                     buf.append(line)

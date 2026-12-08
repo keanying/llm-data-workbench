@@ -136,7 +136,7 @@ def normalize(ds, action, p, data_dir_default=""):
         a = sen_label.args(p)
         if a.date_from and a.date_to and a.date_from > a.date_to:
             raise ValueError("发布日期的开始晚于结束")
-        return "label", vars(a)
+        return "label", {k: v for k, v in vars(a).items() if k in sen_label.DEFAULTS}
     if action == "fill":
         return "fill", vars(fill_args(p))
     a = gen_args(dict(p, mode=gen_mode(ds, p)), data_dir_default)
@@ -367,7 +367,8 @@ def _sen_counts(cur, runs, detail):
     extra = (""", SUM(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.sentiment')) = '正面') s_正面,
                 SUM(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.sentiment')) = '中性') s_中性,
                 SUM(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.sentiment')) = '负面') s_负面,
-                SUM(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.discard')), '正常标注') NOT IN ('正常标注', 'null')) s_剔除""" if detail else "")
+                SUM(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.discard')), '正常标注') NOT IN ('正常标注', 'null')
+                    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(std_json, '$.output.sentiment')), 'null') = 'null') s_剔除""" if detail else "")
     cur.execute(f"""SELECT run_id, COUNT(*) labeled, SUM(status = 'ok') ok, SUM(status = 'review') review{extra}
                     FROM {cot_store.TABLE} WHERE dataset = %s AND run_id IN ({_in(runs)}) GROUP BY run_id""", [COT_DATASET["sen"], *runs])
     return cur.fetchall()
@@ -716,17 +717,26 @@ def result_summary(ds, std):
     return ""
 
 
+def _sen_version():
+    from workbench.services.labeling import sen_label
+    return sen_label.PROMPT_VERSION
+
+
 def result_light(ds, r):
     std = r.pop("std", None) or {}
     steps = ((std.get("reasoning") or {}).get("steps")) or []
     extra = {}
     if ds == "sen":  # 列表上直接看出是哪条评论：正文开头 + 景区 · 渠道；情感单独给（页面上着色），维度另起
         raw, out = std.get("raw") or {}, std.get("output") or {}
+        from workbench.services.labeling import sen_codes
         disc = out.get("discard") not in (None, "正常标注")
+        removed = disc and out.get("sentiment") is None  # 写回「无效」的（新口径只有广告/竞品引流；旧口径剔除的也是 null）
         fbs = out.get("feedbacks") or []
-        extra = dict(text=re.sub(r"\s+", " ", raw.get("content") or "")[:120], where=" · ".join(x for x in (raw.get("scenic_name"), raw.get("channel")) if x),
-                     lead="剔除" if disc else (out.get("sentiment") or "—"),
-                     dims=out["discard"] if disc else ("；".join(f"{f.get('dim2')}{'/' + f['dim3'] if f.get('dim3') else ''} {f.get('polarity')}" for f in fbs[:4])
+        extra = dict(text=re.sub(r"\s+", " ", raw.get("content") or "")[:120],
+                     where=" · ".join(x for x in (raw.get("scenic_name"), sen_codes.channel_text(raw.get("channel"))) if x),
+                     lead="剔除" if removed else (out.get("sentiment") or "—"), discard=out.get("discard") if disc else None,
+                     old=bool(disc and (std.get("meta") or {}).get("prompt_version") not in (None, "", _sen_version())),
+                     dims=f"{out['discard']}（{'剔除，写回无效' if removed else '不移除'}）" if disc else ("；".join(f"{f.get('dim2')}{'/' + f['dim3'] if f.get('dim3') else ''} {f.get('polarity')}" for f in fbs[:4])
                                                       + (f" 等 {len(fbs)} 条" if len(fbs) > 4 else "") or "无评价点"))
     return dict(r, summary=result_summary(ds, std), perception=len(std.get("perception") or []), steps=len(steps),
                 conclusion=((std.get("reasoning") or {}).get("summary") or "")[:200], **extra)

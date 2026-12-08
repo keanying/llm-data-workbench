@@ -28,10 +28,11 @@ PROMPT_VERSION = "sen_label_v5"  # v5：只有广告/推销/纯链接/引流剔�
 MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="")
 SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）",
-          "invalid": "标成无效的重标（flag 4、6，情感为「无效」）"}  # 口径改过（2026-12-08 只有广告引流才剔除）：之前剔除的按新口径重标
+          "discarded": "按旧口径剔除的重标（工作台标成剔除类别的，flag 4、6）"}
+# 口径改过（2026-12-08 只有广告引流才剔除）：工作台用旧版提示词标成剔除类别（纯情绪无实体等）的，按新口径重标；用当前版本标过的不再选
 # flag 4 / 6 也包括客户自己的 AI 已经标过的行：重标时已有标注照表取，写回前的原值备份在思维链表里，清理时原样还原
 SCOPE_FLAGS = {"todo": (sen_codes.FLAG_NONE,), "review": (sen_codes.FLAG_AI_REVIEW,), "redo": (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW),
-               "invalid": (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW)}
+               "discarded": (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW)}
 AI_COLS = ["sentiment_label", "sentiment_score", "dimension_tags", "entity_tags", "keyword_tags", "aggregation_keyword_tags", "attribution_details"]
 EXAMPLE_ID = "senl_ctrip_684170023_v1"  # 提示词里的示例：图文评论，感知 + 推理 + 结果都有
 
@@ -101,9 +102,10 @@ def where(a, flags=None):
     """选行条件：范围对应的 flag + 景区（ID 或名字）/ 渠道 / 发布日期。人工复核过的 flag 永远排除。"""
     flags = [f for f in (flags or SCOPE_FLAGS[a.scope]) if f not in sen_codes.FLAG_HUMAN]
     sql, ps = [f"label_review_flag IN ({','.join(['%s'] * len(flags))})"], list(flags)
-    if a.scope == "invalid":
-        sql.append("sentiment_label = %s")
-        ps.append(sen_codes.INVALID_LABEL)
+    if a.scope == "discarded":
+        uks = old_discarded(a)
+        sql.append(f"comment_uk IN ({','.join(['%s'] * len(uks))})" if uks else "1 = 0")
+        ps += uks
     if a.scenic:
         sql.append("(scenic_id = %s OR scenic_name = %s)")
         ps += [a.scenic, a.scenic]
@@ -118,6 +120,14 @@ def where(a, flags=None):
         sql.append("publish_time <= %s")
         ps.append(a.date_to[:10] + " 23:59:59")
     return " AND ".join(sql), ps
+
+
+def old_discarded(a):
+    """工作台按旧口径标成剔除类别的 comment_uk（思维链里 discard 不是正常标注、提示词不是当前版本）。一个任务里只查一次。"""
+    from workbench.repositories import cot_store
+    if getattr(a, "_old_discarded", None) is None:
+        a._old_discarded = cot_store.discarded_ids(DATASET, PROMPT_VERSION)
+    return a._old_discarded
 
 
 def count(a, cur=None):
