@@ -304,7 +304,7 @@
         "content": {"type": "string"},
         "likes": {"type": ["integer", "null"]},
         "sub_comment_count": {"type": ["integer", "null"]},
-        "sentiment_label": {"enum": ["正向", "中性", "负向", "无效", null], "description": "文本已有的 AI 整体情感（单值）：正向 / 中性 / 负向（剔除的为 无效）；表里没值为 null"},
+        "sentiment_label": {"enum": ["正向", "中性", "负向", "无效", null], "description": "文本已有的 AI 整体情感（单值）：正向 / 中性 / 负向（剔除即广告/竞品引流的为 无效）；表里没值为 null"},
         "sentiment_score": {"enum": [1, 0, -1, null], "description": "文本已有的 AI 情感分（单值）：1 / 0 / -1；表里没值为 null"},
         "dimension_tags": {"type": "array", "items": {"type": "object"}, "description": "文本已有的 AI 维度标签 [{dim1, dim2, dim3, sentiment}]；表里没值为 []"},
         "entity_tags": {"type": "array", "items": {"type": "object"}, "description": "文本已有的 AI 实体标签 [{type, value, subtype}]；表里没值为 []"},
@@ -410,7 +410,7 @@
             "负面",
             null
           ],
-          "description": "整体情感（以文字为准）；写回 sentiment_label 正向 / 中性 / 负向、sentiment_score 1 / 0 / -1；剔除的评论为 null（纯情绪无实体除外）"
+          "description": "整体情感（以文字为准）；写回 sentiment_label 正向 / 中性 / 负向、sentiment_score 1 / 0 / -1；只有剔除（广告/竞品引流）为 null；纯情绪无实体、多景区串味、外语评论按文字判，与景区无关、评论已删除、只有评分无文字为中性（客户 2026-12-08 定：只有广告 / 推销 / 纯链接 / 引流剔除）"
         },
         "entities": {
           "type": "array",

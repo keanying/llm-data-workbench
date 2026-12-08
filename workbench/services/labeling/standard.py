@@ -421,6 +421,10 @@ def validate(std):
 
 
 SEN_UNRELATED = "与景区无关"  # 客户 2026-12-07 定：不移除，整体情感默认中性
+# 客户 2026-12-08 定：只有广告 / 推销 / 纯链接 / 引流才剔除（写回无效）；其余类别只是标记，不移除，照常写整体情感
+SEN_REMOVE = ("广告/竞品引流",)
+SEN_NEUTRAL = (SEN_UNRELATED, "只有评分无文字", "评论已删除")  # 不移除、看不出对景区的情感：默认中性
+SEN_NO_POINTS = (*SEN_NEUTRAL, "纯情绪无实体", *SEN_REMOVE)  # 没有评价对象：不出实体和评价点
 
 
 def _sen_problems(raw, out):
@@ -430,18 +434,17 @@ def _sen_problems(raw, out):
     has_img = bool(raw.get("image_list"))
     disc, senti = out.get("discard"), out.get("sentiment")
     ents, fbs = out.get("entities") or [], out.get("feedbacks") or []
-    if disc == SEN_UNRELATED:  # 与景区无关：不移除，整体情感默认中性（写回 中性 / 0），不出实体和评价点
-        if fbs or ents:
-            P.append(f"SEN {SEN_UNRELATED}的评论不出实体和评价点（评价对象不是景区）")
-        if senti != "中性":
-            P.append(f"SEN {SEN_UNRELATED}的评论不移除，sentiment 默认写「中性」（写回 sentiment_label 中性、sentiment_score 0），现在是 {senti}")
-    elif disc and disc != "正常标注":
-        if fbs or ents:
-            P.append(f"SEN 剔除（{disc}）的评论不出实体和评价点")
-        if senti is not None and disc != "纯情绪无实体":
+    if disc in SEN_NO_POINTS and (fbs or ents):
+        P.append(f"SEN {disc}的评论没有评价对象，不出实体和评价点")
+    if disc in SEN_REMOVE:  # 只有广告 / 推销 / 纯链接 / 引流剔除：sentiment 为 null，写回无效
+        if senti is not None:
             P.append(f"SEN 剔除（{disc}）的评论 sentiment 为 null（写回 sentiment_label「{sen_codes.INVALID_LABEL}」）")
+    elif disc in SEN_NEUTRAL:
+        if senti != "中性":
+            P.append(f"SEN {disc}的评论不移除，sentiment 默认写「中性」（写回 sentiment_label 中性、sentiment_score 0），现在是 {senti}")
     elif senti is None:
-        P.append("SEN 正常标注的评论要给整体情感（正面 / 中性 / 负面）")
+        P.append(("SEN 正常标注" if disc in (None, "", "正常标注") else f"SEN {disc}的评论不移除（只有广告/推销/纯链接/引流才剔除）")
+                 + "，要给整体情感（正面 / 中性 / 负面，按文字判断）")
     values = set()
     for i, e in enumerate(ents):
         if not sen_codes.entity_ok(e.get("type"), e.get("subtype")):

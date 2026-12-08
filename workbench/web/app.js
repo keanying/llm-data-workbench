@@ -1728,7 +1728,7 @@
     topics: '主题', kb: '知识来源', limit: '本次最多', recheck: '按当前口径复查', file: '图片来源', per_poi: '每个 POI 最多', variants: '每张几版', retry: '质检没过重写',
     workers: '并发', ai_model: '模型', ai_web_search: '联网搜索', data_dir: '数据目录', scope: '范围', channel: '渠道', date_from: '发布起', date_to: '发布止' };
   const ltSplit = (v) => (Array.isArray(v) ? v : String(v || '').split(',').filter(Boolean));
-  const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）' };
+  const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）', invalid: '标成无效的重标（flag 4、6，情感为「无效」）' };
   const ltVal = (k, v) => (v === true ? '是' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : k === 'channel' ? senCh(v) : Array.isArray(v) ? v.join('、') : String(v));
 
   /** 任务的条数：标注表里数出来的（t.table：删了就少）优先，没有的（失败、调用次数等）用运行时的累计（t.stats） */

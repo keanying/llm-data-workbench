@@ -85,14 +85,15 @@ def test_empty_content_no_model():
     x = BY_ID["senl_ctrip_804326447_v1"]
     res = sen_label.label_one(table_row(x, content=""), {"ai_model": "m"}, call=lambda t: 1 / 0)
     assert res["status"] == "ok", res["problems"]
-    assert res["std"]["output"]["discard"] == "只有评分无文字"
-    assert standard.sen_writeback(res["std"]["output"])["sentiment_label"] == sen_codes.INVALID_LABEL
+    assert res["std"]["output"] == {"discard": "只有评分无文字", "sentiment": "中性", "entities": [], "feedbacks": []}  # 不移除，默认中性
+    w = standard.sen_writeback(res["std"]["output"])
+    assert (w["sentiment_label"], w["sentiment_score"]) == ("中性", 0)
 
 
-@pytest.mark.parametrize("content,discard", [("😀😀👍[微笑]！！", "纯情绪无实体"), ("https://t.cn/abc123 戳", "广告/竞品引流"),
+@pytest.mark.parametrize("content,discard", [("https://t.cn/abc123 戳", "广告/竞品引流"),
                                              ("需要门票的加我微信 abc12345 优惠", "广告/竞品引流"), ("门票折扣票找我 13812345678", "广告/竞品引流")])
 def test_obvious_junk_discarded_without_model(content, discard):
-    """纯表情、只有链接、留联系方式拉客的：规则直接剔除，不调模型；推理、结论齐全，过校验，写回「无效」。"""
+    """只有链接、留联系方式拉客的：规则直接剔除，不调模型；推理、结论齐全，过校验，写回「无效」。纯表情不再规则剔除（要判情感，交给模型）。"""
     x = BY_ID["senl_ctrip_804326447_v1"]
     res = sen_label.label_one(table_row(x, content=content), {"ai_model": "m"}, call=lambda t: 1 / 0)
     assert res["status"] == "ok", res["problems"]
@@ -104,14 +105,15 @@ def test_obvious_junk_discarded_without_model(content, discard):
 
 @pytest.mark.parametrize("content,has_media", [("天池很美，湖水清澈，观光车排队半小时，工作人员态度好，有问题打景区电话13812345678", False),
                                                ("景色很美，就是排队太久了，大家可以看看攻略 https://a.com/x", False),
-                                               ("[微笑]", True), ("哈哈哈哈", False), ("好", False)])
+                                               ("[微笑]", True), ("哈哈哈哈", False), ("好", False), ("😀😀👍[微笑]！！", False)])
 def test_prefilter_leaves_real_reviews_to_model(content, has_media):
     """有正经评价、顺带留了电话 / 链接的，配图可能是表情包的，纯情绪词：规则不判，交给模型按 T4-剔除 判断。"""
     assert sen_label.prefilter(content, has_media) is None
 
 
 def test_rules_tell_model_new_discards():
-    assert "T4-剔除(3) 纯表情 / 符号 → 剔除为「纯情绪无实体」" in sen_label.RULES and "剔除为「广告/竞品引流」" in sen_label.RULES
+    assert "T4-剔除(3) 纯情绪无实体" in sen_label.RULES and "不移除" in sen_label.RULES and "剔除为「广告/竞品引流」" in sen_label.RULES
+    assert "只有「广告/竞品引流」写 null" in sen_label.MODEL_OUTPUT
     assert "纯表情/符号" not in sen_label.MODEL_OUTPUT and "链接/联系方式" not in sen_label.MODEL_OUTPUT  # 剔除取值以字段手册为准，不新增
 
 
@@ -260,7 +262,7 @@ def test_unrelated_not_removed_neutral():
     assert (w["sentiment_label"], w["sentiment_score"], w["dimension_tags"]) == ("中性", 0, None)
     std["output"]["sentiment"] = None  # 按旧口径剔除：退回
     assert any("默认写「中性」" in p for p in standard.validate(std))
-    assert "T4-剔除(1) 与景区无关" in sen_label.RULES and "不移除" in sen_label.MODEL_OUTPUT
+    assert "T4-剔除(1) 与景区无关" in sen_label.RULES and "与景区无关、评论已删除、只有评分无文字写「中性」" in sen_label.MODEL_OUTPUT
 
 
 def test_original_labels_kept_on_redo_and_restored_on_clear(monkeypatch):
@@ -444,3 +446,37 @@ def test_channel_multi_select():
     assert sen_codes.channel_text("ctrip,douyin,meituan") == "携程、抖音、meituan"
     action, p = lt.normalize("sen", "label", {"channel": "xiaohongshu,weibo", "limit": 10})
     assert p["channel"] == "xiaohongshu,weibo" and "小红书、微博" in lt.default_name("sen", action, p)
+
+
+@pytest.mark.parametrize("disc,senti,ok", [
+    ("纯情绪无实体", "正面", True), ("纯情绪无实体", None, False),  # 「非常NG值得」：不移除，按文字判正面
+    ("外语评论", "负面", True), ("多景区串味", None, False), ("评论已删除", "中性", True), ("评论已删除", "正面", False),
+    ("广告/竞品引流", None, True), ("广告/竞品引流", "正面", False)])
+def test_only_ads_removed(disc, senti, ok):
+    """2026-12-08 客户定：只有广告 / 推销 / 纯链接 / 引流剔除（写回无效）；其余类别只标记、不移除，要给整体情感。"""
+    x = copy.deepcopy(BY_ID["senl_ctrip_804326447_v1"])
+    out = {"discard": disc, "sentiment": senti, "entities": [], "feedbacks": []}
+    probs = standard._sen_problems(x["raw"], out)
+    assert (not [p for p in probs if "sentiment" in p or "整体情感" in p]) == ok, probs
+    w = standard.sen_writeback(out)
+    if ok:
+        assert w["sentiment_label"] == (sen_codes.INVALID_LABEL if disc == "广告/竞品引流" else sen_codes.POLARITY[senti][0])
+
+
+def test_no_image_perception_dropped():
+    """没有配图：模型写的「无配图」感知和引用它的证据去掉，不算 MM2 不过。"""
+    x = BY_ID["senl_ctrip_804326447_v1"]
+    base = sen_label.skeleton(standard.sen_raw(table_row(x)), "r")
+    assert not base["media"]
+    js = {"perception": [{"id": "p1", "media": "无配图", "aspect": "画面质量", "desc": "没有配图", "region": {"whole": True}, "clarity": "清晰"}],
+          "reasoning": {"steps": [{"no": 1, "stage": "观察", "title": "t", "content": "c", "evidence": [{"type": "perception", "ref": "p1"}, {"type": "raw", "ref": "content", "quote": "x"}]}],
+                        "summary": "s"}, "output": {"discard": "纯情绪无实体", "sentiment": "正面", "entities": [], "feedbacks": []}}
+    std, _ = sen_label.assemble(base, js)
+    assert std["perception"] == [] and std["reasoning"]["steps"][0]["evidence"] == [{"type": "raw", "ref": "content", "quote": "x"}]
+
+
+def test_invalid_scope_relabels_removed_rows():
+    """口径改了：「标成无效的重标」选 flag 4 / 6 且情感为「无效」的行。"""
+    w, ps = sen_label.where(sen_label.args({"scope": "invalid"}))
+    assert "label_review_flag IN (%s,%s)" in w and "sentiment_label = %s" in w and ps[:3] == [4, 6, "无效"]
+    assert "sentiment_label" not in sen_label.where(sen_label.args({"scope": "redo"}))[0]
