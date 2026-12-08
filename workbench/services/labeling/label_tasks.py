@@ -679,7 +679,13 @@ def _sen(p, cfg, ctx):
         have = cnt()
         ctx.log(f"目标 {a.limit} 条，标注表里本任务已有 {have} 条，待标注 {max(0, int(a.limit) - have)} 条")
         kw = dict(labeled=cnt, progress=lambda d, t: ctx.progress(min(cnt(), int(a.limit)), int(a.limit)))
-    st = sen_label.run(a, cfg, run_id=run_id, log=ctx.log, should_stop=ctx.should_stop, on_item=on_item, **({"progress": ctx.progress} | kw))
+    from workbench.repositories import cot_store
+
+    def done_ids(uks):  # 本任务所有批次已经标过的（续跑、服务重启后跳过，不重复调模型）
+        runs = [x for x in str(ctx.stats.get("run_id") or "").split(",") if x]
+        return cot_store.ids_in_runs(COT_DATASET["sen"], uks, runs)
+    st = sen_label.run(a, cfg, run_id=run_id, log=ctx.log, should_stop=ctx.should_stop, on_item=on_item, done_ids=done_ids,
+                       **({"progress": ctx.progress} | kw))
     ctx.stats.update({k: v for k, v in st.items() if k not in ctx.stats or k in ("total", "written")})
     return ctx.stats
 

@@ -153,7 +153,7 @@ def test_sen_execute(monkeypatch):
     from workbench.services.labeling import sen_label
     seen = {}
 
-    def fake_run(a, cfg, run_id="", log=print, should_stop=None, progress=None, on_item=None, label=None, labeled=None):
+    def fake_run(a, cfg, run_id="", log=print, should_stop=None, progress=None, on_item=None, label=None, labeled=None, done_ids=None):
         seen.update(a=a, cfg=cfg)
         for out, review in ((dict(discard="正常标注", sentiment="负面"), False), (dict(discard="广告/竞品引流", sentiment=None), True)):
             on_item(dict(kind="review" if review else "ok", result=dict(std=dict(output=out, quality=dict(needs_review=review)))))
