@@ -635,3 +635,14 @@ def test_page_truncated_to_want_does_not_skip_rows(monkeypatch):
         return dict(std={"x": 1}, uk=r["comment_uk"], status="ok", problems=[], elapsed=0, attempts=1)
     sen_label.run(sen_label.args({"scope": "todo", "limit": 3, "workers": 1}), {"ai_model": "m"}, log=lambda m: None, labeled=lambda: len(done), label=label)
     assert called == ["uk1", "uk2", "uk3", "uk4"] and len(done) == 3
+
+
+def test_scope_counts_per_scope(monkeypatch):
+    """新建任务的范围下拉：每个范围按当前筛选数条数，工作台已标过的单独列出（默认跳过），旧口径剔除的不算「已标过」。"""
+    monkeypatch.setattr(sen_label, "plan", lambda a, cur=None: (100, 30 if a.scope != "discarded" else 7, 70 if a.scope != "discarded" else 7)
+                        if a.scope != "todo" else (50, 0, 50))
+    got = sen_label.scope_counts({"channel": "ctrip"}, Cur())
+    assert set(got) == set(sen_label.SCOPES) == set(sen_label.SCOPE_DESC)
+    assert got["todo"] == dict(available=50, labeled_before=0, fresh=50)
+    assert got["redo"] == dict(available=100, labeled_before=30, fresh=70)
+    assert got["discarded"]["labeled_before"] == 0

@@ -721,3 +721,10 @@ details.raw summary { cursor: pointer; color: var(--ink-3); font-size: 12.5px; u
 .face-stats .on { background: #f3efff; } .face-stats .on b { color: #6c4dff; }
 .face-stats .todo b { color: #e0703a; }
 .viewer .stage .vimg img { max-width: none; max-height: none; box-shadow: none; border-radius: 0; }
+
+/* 下拉选项：名字 + 条数一行，下面一行灰色说明 */
+.opt2-dd { width: 480px; }
+.opt2 { padding: 2px 0; line-height: 1.5; min-width: 0; }
+.opt2 .t { display: flex; gap: 12px; align-items: baseline; font-weight: 500; }
+.opt2 .t .n { margin-left: auto; color: var(--ink-3); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.opt2 .d { color: var(--ink-3); font-size: 12px; white-space: normal; }

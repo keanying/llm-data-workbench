@@ -29,8 +29,15 @@ MAX_IMAGES = 4  # 一条评论最多送几张图（其余只留在 raw）
 DEFAULTS = dict(scenic="", channel="", date_from="", date_to="", scope="todo", limit=50, workers=3, retry=1, ai_model="", relabel=False)
 # relabel：工作台之前（任何任务）标过的也重标。默认 False：有思维链的跳过、沿用已有结果，不重复调模型；
 # 「按旧口径剔除的重标」本身就是要重标工作台标过的，不看这个开关
-SCOPES = {"todo": "未标注（flag 0）", "review": "AI 需复核的重标（flag 6）", "redo": "AI 已标的全部重标（flag 4、6）",
-          "discarded": "按旧口径剔除的重标（工作台标成剔除类别的，flag 4、6）"}
+SCOPES = {"todo": "新评论：还没标过的（flag 0）", "review": "复核件重标：AI 拿不准的（flag 6）", "redo": "全部重标：AI 标过的（flag 4、6）",
+          "discarded": "口径修正：旧规则标成剔除的"}
+# 新建任务时下拉里每个范围下面那行说明（页面上的 ⓘ 也用它）
+SCOPE_DESC = {"todo": "评论表里还没有 AI 标注的新评论，第一次标",
+              "review": "flag 6 的：客户自己 AI 标成需复核的 + 工作台之前标成需复核的；工作台标过的（思维链表有记录）默认跳过，只标客户的",
+              "redo": "flag 4、6 的：客户自己 AI 标的 + 工作台之前标的；工作台标过的（思维链表有记录）默认跳过，只标客户的",
+              "discarded": "工作台用旧规则（12-08 前）标成「纯情绪无实体」等剔除类别的，按新规则（只剔除广告）重标"}
+# flag 4 / 6 是评论表自己的字段：客户 AI 标的、工作台写回的都是 4 / 6，单看 flag 分不出来。
+# 区分靠思维链表 dwd_ai_cot_label_di：工作台标过的每一条都记了 comment_uk（record_id）和任务批次（run_id），客户自己 AI 标的没有记录。
 # 口径改过（2026-12-08 只有广告引流才剔除）：工作台用旧版提示词标成剔除类别（纯情绪无实体等）的，按新口径重标；用当前版本标过的不再选
 # flag 4 / 6 也包括客户自己的 AI 已经标过的行：重标时已有标注照表取，写回前的原值备份在思维链表里，清理时原样还原
 SCOPE_FLAGS = {"todo": (sen_codes.FLAG_NONE,), "review": (sen_codes.FLAG_AI_REVIEW,), "redo": (sen_codes.FLAG_AI_OK, sen_codes.FLAG_AI_REVIEW),
@@ -187,6 +194,20 @@ def plan(a, cur=None):
     h = count_labeled(a, cur) if a.scope != "discarded" else n
     fresh = n - h if skip_history(a) else n
     return n, h, min(fresh, a.limit) if a.limit else fresh
+
+
+def scope_counts(p, cur=None):
+    """新建任务的范围下拉：按当前筛选（景区 / 渠道 / 日期），每个范围有多少条、其中工作台已标过多少（默认跳过）、实际会标多少。"""
+    from workbench.core import db
+    if cur is None:
+        with db.cursor() as c:
+            return scope_counts(p, c)
+    out = {}
+    for k in SCOPES:
+        a = args(dict(p or {}, scope=k, relabel=False, limit=0))
+        n, h, fresh = plan(a, cur)
+        out[k] = dict(available=n, labeled_before=0 if k == "discarded" else h, fresh=fresh)
+    return out
 
 
 def fetch(cur, a, after_id=0, n=200):

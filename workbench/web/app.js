@@ -1729,7 +1729,12 @@
     topics: '主题', kb: '知识来源', limit: '本次最多', recheck: '按当前口径复查', file: '图片来源', per_poi: '每个 POI 最多', variants: '每张几版', retry: '质检没过重写',
     workers: '并发', ai_model: '模型', ai_web_search: '联网搜索', data_dir: '数据目录', scope: '范围', channel: '渠道', date_from: '发布起', date_to: '发布止', relabel: '已标过的也重标' };
   const ltSplit = (v) => (Array.isArray(v) ? v : String(v || '').split(',').filter(Boolean));
-  const SEN_SCOPE = { todo: '未标注（flag 0）', review: 'AI 需复核的重标（flag 6）', redo: 'AI 已标的全部重标（flag 4、6）', discarded: '按旧口径剔除的重标（工作台标成剔除类别的，flag 4、6）' };
+  // SEN 范围：名字说人话，下拉里每项下面一行说明（和 sen_label.SCOPES / SCOPE_DESC 一致；页面元数据里有就用后端的）
+  const SEN_SCOPE = { todo: '新评论：还没标过的（flag 0）', review: '复核件重标：AI 拿不准的（flag 6）', redo: '全部重标：AI 标过的（flag 4、6）', discarded: '口径修正：旧规则标成剔除的' };
+  const SEN_SCOPE_DESC = { todo: '评论表里还没有 AI 标注的新评论，第一次标',
+    review: 'flag 6 的：客户自己 AI 标成需复核的 + 工作台之前标成需复核的；工作台标过的（思维链表有记录）默认跳过，只标客户的',
+    redo: 'flag 4、6 的：客户自己 AI 标的 + 工作台之前标的；工作台标过的（思维链表有记录）默认跳过，只标客户的',
+    discarded: '工作台用旧规则（12-08 前）标成「纯情绪无实体」等剔除类别的，按新规则（只剔除广告）重标' };
   const ltVal = (k, v) => (v === true ? '是' : v === false ? '否' : k === 'mode' || k === 'method' ? (LT_CS_MODE[v] || v) : k === 'scope' ? (SEN_SCOPE[v] || v) : k === 'channel' ? senCh(v) : Array.isArray(v) ? v.join('、') : String(v));
 
   /** 任务的条数：标注表里数出来的（t.table：删了就少）优先，没有的（失败、调用次数等）用运行时的累计（t.stats） */
@@ -1938,6 +1943,20 @@
     const [im, setIm] = useState(() => ({ ...LB_DEF, ...(saved['img:label'] || {}) }));
     const [sn, setSn] = useState(() => ({ ...SEN_DEF, ...(saved['sen:label'] || {}) }));
     const setS = (f) => (v) => setSn((o) => ({ ...o, [f]: v }));
+    // 范围下拉里每项的条数：按当前筛选现数（改筛选后 0.5 秒再数），不调模型
+    const [scn, setScn] = useState(null);
+    const scopeKey = ds === 'sen' ? [sn.scenic, sn.channel, sn.date_from, sn.date_to].join('|') : '';
+    useEffect(() => {
+      if (ds !== 'sen') return undefined;
+      setScn(null);
+      const t = setTimeout(() => post('/api/lt/sen/scopes', { params: { scenic: sn.scenic, channel: sn.channel, date_from: sn.date_from, date_to: sn.date_to } })
+        .then((r) => setScn(r.counts)).catch(() => setScn({})), 500);
+      return () => clearTimeout(t);
+    }, [scopeKey]); // eslint-disable-line
+    const scopeNames = (meta && meta.sen_scopes) || SEN_SCOPE, scopeDesc = (meta && meta.sen_scope_desc) || SEN_SCOPE_DESC;
+    const scopeCnt = (k) => { const c = scn && scn[k]; if (!scn) return '…'; if (!c) return ''; return k === 'review' || k === 'redo' ? `客户的 ${fmt(c.available - c.labeled_before)} · 工作台已标 ${fmt(c.labeled_before)}` : `${fmt(c.available)} 条`; };
+    const scopeOpts = Object.entries(scopeNames).map(([value, name]) => ({ value, name,
+      label: html`<div className="opt2"><div className="t"><span>${name}</span><span className="n num">${scopeCnt(value)}</span></div><div className="d">${scopeDesc[value] || ''}</div></div>` }));
     const [name, setName] = useState(edit ? edit.name || '' : '');
     const [pv, setPv] = useState({});
     const [busy, setBusy] = useState(false);
@@ -2012,8 +2031,11 @@
           <${Radio} value="generate">生成 + 思维链<//><${Radio} value="fill">给已有数据补写 / 复查思维链<//><//><//>`}
         ${ds === 'sen' ? html`
           <${Field} label="评论表" help=${['直接读这张表', '结果写回同一行的 AI 结果列：情感、维度、实体、关键词、归集关键字、归因、label_review_flag']}><span className="num sm">${(meta && meta.sen_table) || ''}</span><//>
-          <${Field} label="范围" help="人工复核过的（flag 1 / 2 / 3 / 5）不选、不改">
-            <${Select} value=${sn.scope} onChange=${setS('scope')} style=${{ width: 230 }} optionList=${Object.entries(SEN_SCOPE).map(([value, label]) => ({ value, label }))} />
+          <${Field} label="范围" help=${[scopeDesc[sn.scope], 'flag 4 / 6 是评论表自己的字段，客户 AI 标的和工作台写回的都是 4 / 6；工作台标过哪条靠思维链表区分（每条都记了评论和任务批次）',
+            '条数按当前筛选数；人工复核过的（flag 1 / 2 / 3 / 5）永远不选、不改']}>
+            <${Select} value=${sn.scope} onChange=${setS('scope')} style=${{ width: 280 }} optionList=${scopeOpts} renderSelectedItem=${(o) => o.name}
+              dropdownMatchSelectWidth=${false} dropdownClassName="opt2-dd" />
+            <span className="muted sm num">${scopeCnt(sn.scope)}</span>
           <//>
           <${Field} label="筛选">
             <${Input} value=${sn.scenic} onChange=${setS('scenic')} placeholder="景区 ID 或名称（空 = 全部）" style=${{ width: 200 }} showClear />
@@ -2038,7 +2060,7 @@
           <//>
           ${spv && (spv.error ? html`<${Notice} title="预估失败" err=${spv.error} style=${{ gridColumn: '1 / -1' }} />`
             : html`<div className="cs-pv" style=${{ gridColumn: '1 / -1' }}><div className="hd2">预估：符合条件 <b>${fmt(spv.available)}</b> 条${spv.labeled_before
-              ? html`，其中工作台之前已标过 <b>${fmt(spv.labeled_before)}</b> 条（${spv.skip_history ? '跳过、沿用' : '也重标'}）` : ''}，本次标 <b>${fmt(spv.planned)}</b> 条</div></div>`)}`
+              ? html`：客户的 <b>${fmt(spv.available - spv.labeled_before)}</b> 条 + 工作台之前已标的 <b>${fmt(spv.labeled_before)}</b> 条（${spv.skip_history ? '跳过、沿用' : '也重标'}）` : ''}，本次标 <b>${fmt(spv.planned)}</b> 条</div></div>`)}`
         : gen && tab === 'generate' ? html`
           <${Field} label="数据集 / 条数"><div style=${{ flex: 1 }}>${LT_GEN.map(genRow)}</div><//>
           <${Field} label="景区范围">
