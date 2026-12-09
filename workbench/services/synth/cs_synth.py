@@ -653,7 +653,7 @@ def split_delivery(rec):
 
 
 def _export_sql(f):
-    """筛选条件 → (FROM ... WHERE ..., 参数)。f：method(llm_rewrite/llm_expand) scenic city review(ok/review) date_from date_to。"""
+    """筛选条件 → (FROM ... WHERE ..., 参数)。f：method(llm_rewrite/llm_expand) scenic city review(ok/review) self_fix(none) date_from date_to sid。"""
     from workbench.core import db
     from workbench.repositories import schema
     st, tt = db.ident(SESSION_TABLE), db.ident(TURN_TABLE)
@@ -671,6 +671,9 @@ def _export_sql(f):
     if f.get("review") in ("ok", "review"):
         where.append("t.source LIKE %s")
         params.append(f'%"needs_review": {"true" if f["review"] == "review" else "false"}%')
+    if f.get("self_fix") == "none":  # 还没做过自检自修的（历史需复核自动修复用）
+        where.append("t.source NOT LIKE %s")
+        params.append('%"self_fix":%')
     if f.get("scenic"):
         names = [x.strip() for x in re.split(r"[,，]", f["scenic"]) if x.strip()]
         if names:

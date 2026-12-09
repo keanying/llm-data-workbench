@@ -229,6 +229,8 @@ def client(monkeypatch, request):
         return out
     monkeypatch.setattr(lt, "task_counts", fake_counts)
     monkeypatch.setattr(lt, "adopt_runs", lambda ds, tasks, add, log=None: {})  # 归老结果要连库，这里不归
+    from workbench.services.labeling import review_fix
+    monkeypatch.setattr(review_fix, "pending", lambda ds: dict(samples=0, cot=0))  # 启动时查历史需复核要连库：默认没有
 
     rids = itertools.count(1)  # 并行跑时批次号也不重复
 
@@ -606,3 +608,32 @@ def test_gen_light_carries_cot_problem_text():
     assert row["cot"] == "review" and row["cot_problems"] == ["甲", "乙"] and row["cot_n"] == 2 and row["flags"][0].startswith("消息条数")
     row = lt.gen_light(dict(n=2, time="", kind="ok", record=rec))
     assert row["cot_problems"] == [] and row["cot_n"] == 2
+
+
+# ---------------------------------------------------------------- 启动后自动自检修复历史需复核
+def test_normalize_fix_action():
+    a, p = lt.normalize("cs", "fix", {})
+    assert a == "fix" and p["limit"] == 0 and p["workers"] == 4
+    assert [k for k, _ in lt.stages_of("cs", "fix")] == ["fix_samples", "fix_cot"]
+    assert [k for k, _ in lt.stages_of("ge", "fix")] == ["fix_cot"]  # GE / NAR 没有样本自修，只修思维链
+
+
+def test_startup_auto_fix_creates_queued_tasks(client, monkeypatch):
+    """服务启动：有历史需复核的数据集自动建「自检修复」任务排队跑；没有的不建；已有排队的不重复建。"""
+    from workbench.services.labeling import review_fix
+    monkeypatch.setattr(review_fix, "pending", lambda ds: dict(cs=dict(samples=3, cot=2), ge=dict(samples=0, cot=4)).get(ds, dict(samples=0, cot=0)))
+    st = client.store
+    client.portal.call(client.svc.label_kick)
+    assert wait(client, lambda: len(st.rows) == 2 and all(x["status"] == "done" for x in st.rows.values()))
+    rows = sorted(st.rows.values(), key=lambda x: x["dataset"])
+    assert [(x["dataset"], x["action"], x["created_by"]) for x in rows] == [("cs", "fix", "启动时自动"), ("ge", "fix", "启动时自动")]
+    assert rows[0]["params"]["auto"] is True and "自检修复" in rows[0]["name"]
+
+
+def test_startup_auto_fix_off_by_pref(client, monkeypatch):
+    from workbench.services.labeling import review_fix
+    monkeypatch.setattr(review_fix, "pending", lambda ds: dict(samples=1, cot=1))
+    client.svc.prefs["lt_auto_fix"] = False
+    client.portal.call(client.svc.label_kick)
+    time.sleep(0.3)
+    assert not client.store.rows

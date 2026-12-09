@@ -1416,7 +1416,7 @@
         const body = {};
         for (const k of [...AI_FIELDS, 'reviewer', 'throttle_ms', 'auto_search', 'auto_keep_similar', 'auto_approve', 'auto_approve_delay_ms', 'idle_skip',
           'idle_skip_sec', 'search_more', 'search_core_spots', 'max_extra', 'auto_address', 'auto_collect', 'collect_max_pages', 'collect_max_images',
-          'collect_empty_pages', 'collect_limit_streak', 'collect_cooldown_min', 'collect_daily_poi_cap', 'browser_restart_min', 'face_auto', 'face_label', 'label_parallel']) body[k] = st[k];
+          'collect_empty_pages', 'collect_limit_streak', 'collect_cooldown_min', 'collect_daily_poi_cap', 'browser_restart_min', 'face_auto', 'face_label', 'label_parallel', 'lt_auto_fix']) body[k] = st[k];
         if (key.trim()) body.ai_api_key = key.trim();
         const r = await post('/api/settings', body);
         setSt(r); setOrig(r); setKey('');
@@ -1466,6 +1466,9 @@
             <${Field} label="超时" help="单次请求最多等多久没返回算超时；连接被断开（10054）调大超时没用，调下面的重试"><${InputNumber} hideButtons value=${st.ai_timeout_s} onChange=${set('ai_timeout_s')} min=${10} max=${600} style=${{ width: 100 }} suffix="秒" /><//>
             <${Field} label="失败重试" help=${['连接被断开（10054）/ 超时 / 限流 / 服务端 5xx 自动重试', '间隔 2、4、8、16、30 秒', '全部失败才记为这条失败']}><${InputNumber} hideButtons value=${st.ai_retries} onChange=${set('ai_retries')} min=${0} max=${10} style=${{ width: 100 }} suffix="次" /><//>
             <${Field} label="标注任务并行" help=${['AI 标注任务同时最多跑几个，默认 3', '不同数据集（CS / GE / NAR / SEN / IMG）并行；同一个数据集的任务一个一个跑，避免重复标同一批数据', '每个任务里还有自己的「并发」：总的同时调用数 ≈ 并行任务数 × 每个任务的并发，模型限流时调小', '改了立即生效：在跑的不受影响，排队的按新的上限开']}><${InputNumber} hideButtons value=${st.label_parallel} onChange=${set('label_parallel')} min=${1} max=${5} style=${{ width: 100 }} suffix="个" /><//>
+            <${Field} label="启动时自检修复" help=${['服务启动后，库里以前生成、标了需复核的数据自动建「自检修复历史需复核」任务排队跑（CS / GE / NAR 各一个）',
+              'CS 样本：会话设定改成实际 → 模型自查自修 → 复检；会话改了思维链跟着重写', '思维链：程序改对轮次、槽位类型 → 带着校验问题让模型自修',
+              '每条只自动修一次；修不好的仍是需复核，留给人工', '要用模型、会占同一数据集的排队，不想跑就关掉；在跑的任务可以直接停止']}>${sw('lt_auto_fix')}<//>
             <${Field} label="">
               <${Button} onClick=${runTest} loading=${test && test.loading} icon=${html`<${Ic.IconPulse} />`}>测试连接<//>
               <${Help} text="用当前填的（还没保存的也算）试一次" />
@@ -1722,7 +1725,7 @@
   const LT_NAME = Object.fromEntries(LT_DS);
   const LT_ST = { created: ['grey', '未开始'], queued: ['light-blue', '排队中'], running: ['blue', '运行中'], done: ['green', '完成'], failed: ['red', '失败'], cancelled: ['grey', '已停止'], interrupted: ['orange', '中断'] };
   const ltTag = (s) => { const [c, t] = LT_ST[s] || ['grey', s]; return stTag(c, t, { created: 'IconMinusCircle', cancelled: 'IconStop', interrupted: 'IconPause' }[s]); };
-  const LT_ACT = { generate: '生成 + 思维链', fill: '补写 / 复查思维链', label: '直接标注' };
+  const LT_ACT = { generate: '生成 + 思维链', fill: '补写 / 复查思维链', label: '直接标注', fix: '自检修复历史需复核' };
   const LT_CS_MODE = { rewrite: '改写真实对话', expand: '按景区数据扩展' };
   const LT_TD = { cs: 'cs', ge: 'eval', nar: 'narr' };
   const LT_GEN_DEF = { on: false, count: 100, mode: 'rewrite', topics: [], kb: [] };
@@ -1762,6 +1765,8 @@
       + (c && c['s_正面'] == null ? `通过 ${n('ok')}` : `正面 ${n('s_正面')} · 中性 ${n('s_中性')} · 负面 ${n('s_负面')} · 剔除 ${n('s_剔除')}`)
       + ` · 需复核 ${n('review')}${s.failed ? ` · 失败 ${fmt(s.failed)}` : ''}`);
     if (t.dataset === 'img') return head(`选中 ${n('match')} · 无法判断 ${n('unsure')} · 错配 ${n('mismatch')} · 无效 ${n('invalid')} · 需复核 ${n('review')}${s.fail ? ` · 失败 ${fmt(s.fail)}` : ''}`);
+    if (t.action === 'fix') return `${t.dataset === 'cs' ? `样本 修好 ${fmt(s.self_fixed || 0)}${s.samples != null ? ` / ${fmt(s.samples)}` : ''} · 仍需复核 ${fmt(s.still_review || 0)} · ` : ''}`
+      + `思维链${s.cot_todo != null ? ` ${fmt(s.cot_todo)} 条` : ''} 通过 ${fmt(s.cot_ok || 0)} · 需复核 ${fmt(s.cot_review || 0)} · 失败 ${fmt(s.cot_failed || 0)}`;
     if (t.action === 'fill') return `补写 ${fmt(s.total || 0)}${s.todo != null ? ` / ${fmt(s.todo)}` : ''} · 通过 ${fmt(s.cot_ok || 0)} · 需复核 ${fmt(s.cot_review || 0)} · 失败 ${fmt(s.cot_failed || 0)}${s.outdated ? ` · 不符口径 ${fmt(s.outdated)}` : ''}`;
     const target = (t.params || {}).count;
     return (c ? ltTableLine(t) : `生成 ${n('ok')}${target ? ` / ${fmt(target)}` : ''}`)
@@ -1803,7 +1808,7 @@
           onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/start`), '已排队')}>${t.status === 'created' ? '开始' : '继续'}<//><//>`
         : t.table && t.table.pending > 0 && html`<${Tooltip} content=${`跑完后审核删了一些：标注表里本任务还差 ${fmt(t.table.pending)} 条。点这里排队接着标，补满到 ${fmt(t.table.target)} 条（不是从头再标一批）`}>
           <${Button} size=${size} icon=${html`<${Ic.IconPlay} />`} onClick=${() => act(() => post(`/api/lt/tasks/${t.id}/start`), '已排队，接着补满')}>补满<//><//>`}
-      ${t.status !== 'running' && html`<${Tooltip} content="修改任务名称、参数（数据集和任务类型不能改）；改完点「继续」按新参数接着跑，本任务已标过的不重标">
+      ${t.status !== 'running' && t.action !== 'fix' && html`<${Tooltip} content="修改任务名称、参数（数据集和任务类型不能改）；改完点「继续」按新参数接着跑，本任务已标过的不重标">
         <${Button} size=${size} theme="borderless" type="tertiary" icon=${html`<${Ic.IconEdit} />`} onClick=${() => ltEdit && ltEdit(t)}>${size === 'small' ? '' : '编辑'}<//><//>`}
       ${t.status !== 'running' && html`<${Button} size=${size} theme="borderless" type="tertiary" icon=${html`<${Ic.IconDelete} />`}
         onClick=${() => confirmBox({ title: `删除任务记录 #${t.id}`, danger: true, okText: '删除',
@@ -1862,6 +1867,9 @@
       chip('正面', v('s_正面')), chip('中性', v('s_中性')), chip('负面', v('s_负面')), chip('剔除', v('s_剔除')), chip('写回评论表', s.written || 0)]
       : img ? [chip('选中', v('match')), chip('与来源一致', v('consistent')), chip('不一致', v('inconsistent'), 'warn'), chip('无法判断', v('unsure')),
       chip('错配', v('mismatch')), chip('预检无效', v('invalid')), chip('需复核', v('review'), 'warn'), chip('失败', s.fail || 0, 'bad')]
+      : t.action === 'fix' ? [...(t.dataset === 'cs' ? [chip('要修的样本', s.samples ?? '—'), chip('样本修好', s.self_fixed || 0), chip('样本仍需复核', s.still_review || 0, 'warn')] : []),
+        chip('要修的思维链', s.cot_todo ?? '—'), chip('思维链通过', s.cot_ok || 0), chip('思维链需复核', s.cot_review || 0, 'warn'), chip('思维链失败', s.cot_failed || 0, 'bad'),
+        ...(s.cot_fixed ? [chip('程序改对', s.cot_fixed)] : [])]
       : t.action === 'fill' ? [chip('要补写', s.todo ?? '—'), chip('已补写', s.total || 0), chip('通过', s.cot_ok || 0), chip('需复核', s.cot_review || 0, 'warn'),
         chip('失败', s.cot_failed || 0, 'bad'), chip('已有跳过', s.skipped || 0), chip('不符口径', s.outdated || 0)]
         : [...(c ? [] : [chip('目标', p.count || 0), chip('已生成', s.ok || 0)]), chip('样本需复核', v('review'), 'warn'), ...(s.self_fixed ? [chip('自检自修好', s.self_fixed)] : []), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
@@ -1940,7 +1948,7 @@
           ${running && last && html`<div className="lt-last muted sm ell" title=${last}>最新：${last}</div>`}
         </div>
         <div className="lt-tiles">${chips}</div>
-        ${t.action !== 'fill' && !sen && html`<${WatermarkLine} ds=${img ? 'img_label' : t.dataset === 'cs' ? (p.mode === 'expand' ? 'cs_expand' : 'cs_rewrite') : t.dataset === 'ge' ? 'guide_eval' : 'guide_narr'} tick=${t.status} />`}
+        ${t.action !== 'fill' && t.action !== 'fix' && !sen && html`<${WatermarkLine} ds=${img ? 'img_label' : t.dataset === 'cs' ? (p.mode === 'expand' ? 'cs_expand' : 'cs_rewrite') : t.dataset === 'ge' ? 'guide_eval' : 'guide_narr'} tick=${t.status} />`}
         ${t.error && html`<${Notice} title=${t.status === 'failed' ? '任务失败' : '出过错'} err=${t.error} style=${{ marginTop: 10 }} />`}
       </div>
       <div className="row2 lt-row fill">

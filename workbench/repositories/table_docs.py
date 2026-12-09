@@ -202,7 +202,7 @@ DOCS = {
         "record_json": "完整样本 JSON：请求 + reference_narration + source", "travel_date": "生成日期，格式 YYYYMMDD", "created_at": "入库时间",
     }),
     "watermark": ("训练数据生成水印（一个生成单元一行）：已完成的不再调模型，断点续跑", {
-        "dataset": "数据集：cs_rewrite / cs_expand / guide_eval / guide_narr / img_label", "gen_key": "生成单元：哪份资料的第几版",
+        "dataset": "数据集：cs_rewrite / cs_expand / guide_eval / guide_narr / img_label / review_fix（历史需复核的思维链自检修复过）", "gen_key": "生成单元：哪份资料的第几版（review_fix：思维链数据集|记录ID|修复规则版本）",
         "status": "状态：done-已生成入库 skipped-模型判定不生成（不再调用）", "record_id": "产出的样本ID（session_id / eval_task_id / request_id / label_task_id）",
         "run_id": "产出它的任务（开始时间 + 随机串）；backfill = 从已有数据补的", "model": "生成用的模型", "needs_review": "产出时是否需复核：0-否 1-是",
         "note": "备注（跳过原因等）", "created_at": "首次写入时间", "updated_at": "最后更新时间",
@@ -216,7 +216,7 @@ DOCS = {
         "created_at": "首次写入时间", "updated_at": "最后更新时间",
     }),
     "label_run": ("AI 标注任务（一个任务一行：参数、状态、进度、统计、日志）", {
-        "id": "任务ID（自增）", "dataset": "数据集：img / cs / ge / nar / sen", "action": "做什么：generate-生成 + 思维链 fill-给已有数据补思维链 label-已有语料直接标注",
+        "id": "任务ID（自增）", "dataset": "数据集：img / cs / ge / nar / sen", "action": "做什么：generate-生成 + 思维链 fill-给已有数据补思维链 label-已有语料直接标注 fix-自检修复历史需复核",
         "name": "任务名称", "params": "任务参数（JSON）", "status": "状态：created-未开始 queued-排队 running-运行中 done-完成 failed-失败 cancelled-已取消 interrupted-被中断",
         "stage": "当前阶段", "done": "已完成条数", "total": "计划条数", "stats": "统计（JSON：成功 / 需复核 / 失败…）", "log": "最近的日志（JSON 数组）",
         "error": "失败原因", "created_by": "创建人", "created_at": "创建时间", "started_at": "开始时间", "finished_at": "结束时间", "updated_at": "最后更新时间",

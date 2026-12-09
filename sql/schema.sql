@@ -384,8 +384,8 @@ CREATE TABLE IF NOT EXISTS dwd_guide_narration_sample_di (
 ) DEFAULT CHARSET=utf8mb4 COMMENT='NAR 子景点个性化讲解样本（一行一个样本：请求 + 参考讲解词）';
 
 CREATE TABLE IF NOT EXISTS gen_watermark (
-  dataset VARCHAR(32) NOT NULL COMMENT '数据集：cs_rewrite / cs_expand / guide_eval / guide_narr / img_label',
-  gen_key VARCHAR(255) NOT NULL COMMENT '生成单元：哪份资料的第几版',
+  dataset VARCHAR(32) NOT NULL COMMENT '数据集：cs_rewrite / cs_expand / guide_eval / guide_narr / img_label / review_fix（历史需复核的思维链自检修复过）',
+  gen_key VARCHAR(255) NOT NULL COMMENT '生成单元：哪份资料的第几版（review_fix：思维链数据集|记录ID|修复规则版本）',
   status VARCHAR(16) NOT NULL DEFAULT 'done' COMMENT '状态：done-已生成入库 skipped-模型判定不生成（不再调用）',
   record_id VARCHAR(96) NULL COMMENT '产出的样本ID（session_id / eval_task_id / request_id / label_task_id）',
   run_id VARCHAR(40) NULL COMMENT '产出它的任务（开始时间 + 随机串）；backfill = 从已有数据补的',
@@ -471,7 +471,7 @@ CREATE TABLE IF NOT EXISTS dwd_ai_cot_label_di (
 CREATE TABLE IF NOT EXISTS dwd_ai_label_run (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '任务ID（自增）',
   dataset VARCHAR(16) NOT NULL COMMENT '数据集：img / cs / ge / nar / sen',
-  action VARCHAR(16) NOT NULL COMMENT '做什么：generate-生成 + 思维链 fill-给已有数据补思维链 label-已有语料直接标注',
+  action VARCHAR(16) NOT NULL COMMENT '做什么：generate-生成 + 思维链 fill-给已有数据补思维链 label-已有语料直接标注 fix-自检修复历史需复核',
   name VARCHAR(200) NULL COMMENT '任务名称',
   params TEXT NULL COMMENT '任务参数（JSON）',
   status VARCHAR(16) NOT NULL DEFAULT 'created' COMMENT '状态：created-未开始 queued-排队 running-运行中 done-完成 failed-失败 cancelled-已取消 interrupted-被中断',

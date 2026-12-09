@@ -105,3 +105,32 @@ def test_fix_turn_refs_corrects_turn_numbers():
     assert std["reasoning"]["steps"][0]["content"] == "第 3 轮「门票多少钱」是诉求" and std["reasoning"]["summary"] == "游客第 1 轮「几点关门」"
     assert std["output"]["intents"][0]["turn"] == 3 and len(fixes) == 2
     assert cot_gen.turn_problems(std) == []
+
+
+# ---------------------------------------------------------------- 历史需复核：启动后自动修
+def test_review_fix_run_order_and_stats(monkeypatch):
+    from workbench.services.labeling import review_fix
+    seen = []
+    monkeypatch.setattr(review_fix, "fix_samples", lambda cfg, *a: seen.append("samples") or dict(samples=2, self_fixed=1, still_review=1, cot_ok=1))
+    monkeypatch.setattr(review_fix, "fix_cots", lambda ds, cfg, *a: seen.append("cot:" + ds) or dict(cot_todo=3, cot_ok=2, cot_review=1))
+    stages, logs = [], []
+    st = review_fix.run("cs", {}, log=logs.append, stage=stages.append)
+    assert seen == ["samples", "cot:cs"] and stages == ["fix_samples", "fix_cot"]
+    assert st["self_fixed"] == 1 and st["cot_ok"] == 3 and st["cot_review"] == 1 and st["run_id"]
+    assert "样本修好 1" in logs[-1]
+    seen.clear()
+    st = review_fix.run("ge", {}, log=logs.append, stage=stages.append)
+    assert seen == ["cot:ge"] and "self_fixed" not in st  # GE 只修思维链
+
+
+def test_review_fix_checks_without_source():
+    """改写样本找不到原始对话：只复检会话设定，复检不了的老问题照旧留着。"""
+    from workbench.services.labeling import review_fix
+
+    class NoSrc:
+        def get(self, rec):
+            return None
+    rec = dict(turns=[dict(role="user", text="门票多少钱"), dict(role="agent", text="成人票 80 元")],
+               source=dict(generate_method="llm_rewrite", session_plan=dict(n=2), check_flags=["消息条数 2 条，和会话设定的 8 条差太多（最多允许差 2 条）", "客服回复里出现原文没有的金额"]))
+    checks, ref = review_fix.cs_checks(rec, NoSrc())
+    assert ref == "" and checks(rec) == ["客服回复里出现原文没有的金额"]

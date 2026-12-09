@@ -15,7 +15,7 @@ TABLE = ident(settings.tables.label_run)
 DDL = commented(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   id BIGINT NOT NULL AUTO_INCREMENT,
   dataset VARCHAR(16) NOT NULL COMMENT 'img / cs / ge / nar / sen',
-  action VARCHAR(16) NOT NULL COMMENT 'generate 生成 + 思维链 / fill 补写思维链 / label 已有语料直接标注',
+  action VARCHAR(16) NOT NULL COMMENT 'generate 生成 + 思维链 / fill 补写思维链 / label 已有语料直接标注 / fix 自检修复历史需复核',
   name VARCHAR(200) NULL,
   params TEXT NULL COMMENT '任务参数（JSON）',
   status VARCHAR(16) NOT NULL DEFAULT 'created' COMMENT 'created 未开始 / queued 排队 / running / done / failed / cancelled / interrupted',
