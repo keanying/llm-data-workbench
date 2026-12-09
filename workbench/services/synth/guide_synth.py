@@ -26,9 +26,7 @@ import hashlib
 import json
 import os
 import re
-import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -38,7 +36,7 @@ from workbench.repositories import watermark
 from workbench.services.labeling import cot_gen
 from workbench.services.synth import cs_expand
 from workbench.services.synth import cs_sources
-from workbench.services.synth import cs_synth, scenic_ctrip
+from workbench.services.synth import cs_synth, refill, scenic_ctrip
 from workbench.services.synth.cs_synth import _seeded
 
 PROMPT_VERSION = {"eval": "guide_eval_v1", "narr": "guide_narr_v1"}
@@ -881,10 +879,10 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     plan_keys = [(sid, units[sid][k], v) for v in range(1, variants + 1) for k in range(width) for sid in order if k < len(units[sid])]
     todo = [(sid, u, v) for sid, u, v in plan_keys if f"{u['unit_id']}|{v}" not in done]
     n_left = len(todo)
-    if args.limit:
-        todo = todo[: args.limit]
+    target = int(args.limit or 0)  # 目标条数：不合格的用后面的候选补，补到条数为止
+    total = min(target, len(todo)) if target else len(todo)
     log(f"{TASK_NAME[task]}：知识单元 {sum(len(x) for x in units.values())} 个（{len(units)} 个景区）× {variants} 版 = {len(plan_keys)} 条，"
-        f"已生成 {len(plan_keys) - n_left} 条，本次 {len(todo)} 条，并发 {args.workers}，输出到 {out}")
+        f"已生成 {len(plan_keys) - n_left} 条，本次目标 {total} 条（不合格的自动补），并发 {args.workers}，输出到 {out}")
     f_dlg, f_rej, f_done, f_kn = out / "dialogs.jsonl", out / "rejected.jsonl", out / "done_keys.txt", out / "knowledge_extract.jsonl"
     f_map = out / "mapping.csv"
     have_kn = {json.loads(x)["unit_id"] for x in f_kn.read_text(encoding="utf-8").splitlines() if x.strip()} if f_kn.exists() else set()
@@ -921,8 +919,8 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 if attempt == 2:
                     return f"{type(e).__name__}: {e}"
 
-    stats = dict(ok=0, review=0, rejected=0, failed=0, cancelled=0, total=len(todo), out=str(out), mode="guide_" + task)
-    progress(0, len(todo))
+    stats = dict(ok=0, review=0, rejected=0, failed=0, cancelled=0, total=total, out=str(out), mode="guide_" + task)
+    progress(0, total)
 
     def one(sid, u, v):
         if should_stop():
@@ -968,7 +966,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         kind, sid, u, v, plan, rec, ex_ = res
         if kind == "cancelled":
             stats["cancelled"] += 1
-            return
+            return kind
         cot_res = cot_gen.take(rec)
         row = byid[sid]
         key = f"{u['unit_id']}|{v}"
@@ -1006,7 +1004,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             with f_rej.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(dict(key=key, scenic_id=sid, unit_id=u["unit_id"], variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")
             stats[kind] += 1
-            log(f"  [{n}/{len(todo)}] {row['_name']} {u['spot']} 第 {v} 版 {'调用失败' if kind == 'failed' else '不合格'}：{rec.get('error')}")
+            log(f"  [{n}] {row['_name']} {u['spot']} 第 {v} 版 {'调用失败' if kind == 'failed' else '不合格'}：{rec.get('error')}")
         facts = {f["attr"] if list(x["attr"] for x in u["facts"]).count(f["attr"]) == 1 else f"{f['attr']}（{f['seq']}）": f["value"] for f in u["facts"]}
         src_view = dict(mode="guide_" + task, scenic_id=sid, scenic_name=row["_name"], city=row["_city"], topic=u["kind"], topic_name=f"{TASK_NAME[task]} · {u['spot']}",
                         facts=facts, refs=[], knowledge=dict(spot=u["spot"], title=u.get("title"), sources=u["sources"]),
@@ -1014,34 +1012,21 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                         intent=KB_NAME[u["kind"]].split("（")[0])
         on_item(dict(kind=kind, variant=v, source=src_view, exchange=ex_, record=rec if kind == "ok" else None,
                      error=None if kind == "ok" else rec.get("error"), mysql=bool(args.mysql)))
+        return kind
 
-    workers = max(1, int(args.workers or 1))
-    it = iter(todo)
-    n = 0
-    lock = threading.Lock()
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        pending = set()
+    def handle_one(n, res):  # 在主线程里依次处理，不用加锁
+        kind = handle(n, res)
+        progress(min(stats["ok"], total) if target else n, total)
+        if n % 20 == 0:
+            cs_expand.write_stats(out, stats)
+        if n % 50 == 0:
+            log(f"  进度：处理 {n} 条，成功 {stats['ok']}（需复核 {stats['review']}），不合格 {stats['rejected']}，调用失败 {stats['failed']}")
+        return kind
 
-        def fill():
-            while len(pending) < workers * 2 and not should_stop():
-                j = next(it, None)
-                if j is None:
-                    return
-                pending.add(ex.submit(one, *j))
-        fill()
-        while pending:
-            finished, pending = wait(pending, return_when=FIRST_COMPLETED)
-            for fut in finished:
-                n += 1
-                with lock:
-                    handle(n, fut.result())
-                    progress(n, len(todo))
-                    if n % 20 == 0 or n == len(todo):
-                        cs_expand.write_stats(out, stats)
-                    if n % 50 == 0:
-                        log(f"  进度 {n}/{len(todo)}：成功 {stats['ok']}（需复核 {stats['review']}），不合格 {stats['rejected']}，调用失败 {stats['failed']}")
-            fill()
-    stats["cancelled"] += len(todo) - n
+    r = refill.until(todo, one, handle_one, target=target, workers=args.workers, should_stop=should_stop, log=log)
+    if should_stop() and target:
+        stats["cancelled"] = max(stats["cancelled"], total - stats["ok"])
+    stats["tried"] = r["tried"]
     fm.close()
     if conn is not None:
         conn.close()
@@ -1062,7 +1047,7 @@ def main(argv=None):
     ap.add_argument("--grade", default="")
     ap.add_argument("--only-approved", action="store_true")
     ap.add_argument("--variants", type=int, default=1, help="每个知识单元生成几版（讲解评价：不同问题组合；个性化：不同游客）")
-    ap.add_argument("--limit", type=int, default=20, help="本次最多几条（0 = 不限）")
+    ap.add_argument("--limit", type=int, default=20, help="本次目标生成几条（不合格的自动换后面的资料补到条数；0 = 全部）")
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--mysql", action="store_true", help=f"同时写进 MySQL（{EVAL_TABLE} / {NARR_TABLE}，自动建表）")
     ap.add_argument("--preview", action="store_true")

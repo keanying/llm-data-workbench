@@ -42,14 +42,13 @@ import re
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from workbench.core import llm
 from workbench.repositories import watermark
 from workbench.services.labeling import cot_gen
-from workbench.services.synth import cs_intents
+from workbench.services.synth import cs_intents, refill
 from workbench.config import settings
 
 DATA_DIR = settings.path("data_dir")  # 仓库里带的数据（客服对话包、景区表、讲解包、RedAttractionQA、对话数据集提取）；不填资料目录时用它
@@ -825,7 +824,7 @@ def main(argv=None):
     ap.add_argument("--intent", default="", help="意图，逗号分隔，如 门票,预约购票,退改规则")
     ap.add_argument("--scenic", default="", help="只要这些我们的景区（景区ID 或名称，逗号分隔）")
     ap.add_argument("--scenic-city", default="", help="只要这些城市的我们的景区（客户表城市名，如 北京市）")
-    ap.add_argument("--limit", type=int, default=20, help="最多用几通原始对话（0=不限），默认 20")
+    ap.add_argument("--limit", type=int, default=20, help="取几通原始对话（目标条数 = 通数 × 版数；不合格 / 跳过的自动换后面的对话补到条数；0 = 全部），默认 20")
     ap.add_argument("--variants", type=int, default=1, help="每通原始对话改写几个版本，默认 1")
     ap.add_argument("--workers", type=int, default=3, help="并发请求数，默认 3")
     ap.add_argument("--allow-unmapped", action="store_true", help="对不到客户景区的也生成（scenic_id 为空，景区名用原始的）")
@@ -1013,9 +1012,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     src, picked = select(args, log)
     total_mapped = len(picked)
     random.Random(args.seed).shuffle(picked)
-    if args.limit:
-        picked = picked[: args.limit]
-    log(f"筛选后 {len(src)} 通，其中能对到我们景区 {total_mapped} 通（本次取 {len(picked)} 通 × {args.variants} 个版本）")
+    target = int(args.limit or 0) * args.variants  # 目标条数：取 limit 通 × 每通几版；不合格 / 跳过的用后面的对话补，补到条数为止
+    log(f"筛选后 {len(src)} 通，其中能对到我们景区 {total_mapped} 通（本次" + (f"目标 {target} 条：{args.limit} 通 × {args.variants} 版，不合格的换别的对话补"
+                                                                         if target else f"全部 × {args.variants} 版") + "）")
 
     out = Path(args.out) if args.out else OUT_ROOT / f"cs_synth_{time.strftime('%Y%m%d')}"
     out.mkdir(parents=True, exist_ok=True)
@@ -1075,10 +1074,13 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 done.add((a, int(b)))
         log(f"断点续跑：水印表里客服对话（改写）已完成 / 跳过 {len(done)} 个生成单元，本次任务 {run_id}")
 
-    jobs = [(s, sc, hits, v) for s, sc, hits in picked for v in range(1, args.variants + 1) if (s["id"], v) not in done]
-    log(f"待生成 {len(jobs)} 条（已生成的 {len(done)} 条跳过），输出到 {out}")
-    stats = dict(ok=0, review=0, skipped=0, rejected=0, failed=0, cancelled=0, total=len(jobs), out=str(out))
-    progress(0, len(jobs))
+    # 候选：先是取到的 limit 通（各出第 1 版、再第 2 版……），后面的对话当备用，前面有不合格 / 跳过的才轮到
+    head, rest = (picked[: args.limit], picked[args.limit:]) if args.limit else (picked, [])
+    jobs = [(s, sc, hits, v) for block in (head, rest) for v in range(1, args.variants + 1) for s, sc, hits in block if (s["id"], v) not in done]
+    total = min(target, len(jobs)) if target else len(jobs)
+    log(f"可生成 {len(jobs)} 条（已生成 / 已跳过的 {len(done)} 条不再调用），本次目标 {total} 条，输出到 {out}")
+    stats = dict(ok=0, review=0, skipped=0, rejected=0, failed=0, cancelled=0, total=total, out=str(out))
+    progress(0, total)
 
     def one(s, sc, hits, v):
         if should_stop():
@@ -1131,70 +1133,73 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
         except Exception as e:  # noqa: BLE001
             return ("rejected", s, v, dict(error=f"{type(e).__name__}: {e}", raw=text[:2000]), ex_)
 
-    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
-        futs = [ex.submit(one, *j) for j in jobs]
-        for n, fut in enumerate(as_completed(futs), 1):
-            kind, s, v, rec, ex_ = fut.result()
-            cot_res = cot_gen.take(rec)
-            with lock:
-                if kind == "cancelled":
-                    stats["cancelled"] += 1
-                    progress(n, len(jobs))
-                    continue
-                if kind == "ok" and sql:  # 先写库；只写库模式下写库失败算调用失败，下次重跑
-                    try:
-                        with sql.cursor() as cur:
-                            mysql_write(cur, rec)
-                            g = rec["source"]  # 样本写进去之后紧跟着记水印
-                            watermark.mark(cur, "cs_rewrite", g["watermark"]["key"], rec["session_id"], run_id, model=g.get("model"),
-                                           needs_review=g.get("needs_review"))
-                            cot_gen.save(cot_res, cur=cur, run_id=run_id)
-                    except Exception as e:  # noqa: BLE001
-                        log(f"  写 MySQL 失败 {rec['session_id']}：{type(e).__name__}: {e}")
-                        if not files:
-                            kind, rec = "failed", dict(error=f"写 MySQL 失败：{type(e).__name__}: {e}")
-                if kind == "skipped" and sql:  # 模型判定不是在问这个景区：记成 skipped，以后不再调用
-                    try:
-                        with sql.cursor() as cur:
-                            watermark.mark(cur, "cs_rewrite", f"{s['id']}|{v}", None, run_id, status="skipped", model=cfg.get("ai_model"),
-                                           note=str(rec.get("error") or "")[:200])
-                    except Exception as e:  # noqa: BLE001
-                        log(f"  记水印失败 {s['id']}：{type(e).__name__}: {e}")
-                if files and s["id"] not in have_src:  # 原始数据：原表整行 + 逐轮发言，每通只写一次
-                    with f_src.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps(dict(dialogue_id=s["id"], row=s["row"], turns=s["turns"]), ensure_ascii=False) + "\n")
-                    have_src.add(s["id"])
-                if kind == "ok":
-                    with f_done.open("a", encoding="utf-8") as f:  # 进度（断点续跑用）
-                        f.write(f"{s['id']}|{v}\n")
-                if kind == "ok" and files:
-                    with f_dlg.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                    cot_gen.save(cot_res, out_dir=out)
-                    g = rec["source"]
-                    mw.writerow([rec["session_id"], s["id"], v, rec["scenic_id"] or "", rec["scenic_name"], s["attraction_id"], s["attraction_name"],
-                                 s["intent"], s["scene"], len(rec["turns"]), int(g["needs_review"]), "；".join(g["check_flags"]), g["model"], g["generated_at"],
-                                 *_ic_cols(g)])
-                    fm.flush()
-                if kind == "ok":
-                    g = rec["source"]
-                    stats["ok"] += 1
-                    stats["review"] += int(g["needs_review"])
-                    cot_gen.count(stats, cot_res)
-                    if cot_res and ex_ is not None:
-                        ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"))
-                else:
-                    with f_rej.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps(dict(source_dialogue_id=s["id"], variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")
-                    stats[kind] += 1
-                    log(f"  [{n}/{len(jobs)}] {s['id']} 第 {v} 版 {dict(failed='调用失败', skipped='跳过（不是在问这个景区）').get(kind, '不合格')}：{rec.get('error')}")
-                src_view = dict(dialogue_id=s["id"], data_type=s["data_type"], split=s["split"], city=s["city"], attraction_id=s["attraction_id"],
-                                attraction_name=s["attraction_name"], intent=s["intent"], scene=s["scene"], url=s["url"], turns=s["turns"], full=s["full"])
-                on_item(dict(kind=kind, variant=v, source=src_view, exchange=ex_, record=rec if kind == "ok" else None,
-                             error=None if kind == "ok" else rec.get("error"), mysql=bool(sql)))
-                progress(n, len(jobs))
-                if n % 10 == 0 or n == len(jobs):
-                    log(f"  进度 {n}/{len(jobs)}：成功 {stats['ok']}（需复核 {stats['review']}），跳过 {stats['skipped']}，不合格 {stats['rejected']}，调用失败 {stats['failed']}")
+    def handle(n, res):
+        kind, s, v, rec, ex_ = res
+        cot_res = cot_gen.take(rec)
+        with lock:
+            if kind == "cancelled":
+                stats["cancelled"] += 1
+                return kind
+            if kind == "ok" and sql:  # 先写库；只写库模式下写库失败算调用失败，下次重跑
+                try:
+                    with sql.cursor() as cur:
+                        mysql_write(cur, rec)
+                        g = rec["source"]  # 样本写进去之后紧跟着记水印
+                        watermark.mark(cur, "cs_rewrite", g["watermark"]["key"], rec["session_id"], run_id, model=g.get("model"),
+                                       needs_review=g.get("needs_review"))
+                        cot_gen.save(cot_res, cur=cur, run_id=run_id)
+                except Exception as e:  # noqa: BLE001
+                    log(f"  写 MySQL 失败 {rec['session_id']}：{type(e).__name__}: {e}")
+                    if not files:
+                        kind, rec = "failed", dict(error=f"写 MySQL 失败：{type(e).__name__}: {e}")
+            if kind == "skipped" and sql:  # 模型判定不是在问这个景区：记成 skipped，以后不再调用
+                try:
+                    with sql.cursor() as cur:
+                        watermark.mark(cur, "cs_rewrite", f"{s['id']}|{v}", None, run_id, status="skipped", model=cfg.get("ai_model"),
+                                       note=str(rec.get("error") or "")[:200])
+                except Exception as e:  # noqa: BLE001
+                    log(f"  记水印失败 {s['id']}：{type(e).__name__}: {e}")
+            if files and s["id"] not in have_src:  # 原始数据：原表整行 + 逐轮发言，每通只写一次
+                with f_src.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(dict(dialogue_id=s["id"], row=s["row"], turns=s["turns"]), ensure_ascii=False) + "\n")
+                have_src.add(s["id"])
+            if kind == "ok":
+                with f_done.open("a", encoding="utf-8") as f:  # 进度（断点续跑用）
+                    f.write(f"{s['id']}|{v}\n")
+            if kind == "ok" and files:
+                with f_dlg.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                cot_gen.save(cot_res, out_dir=out)
+                g = rec["source"]
+                mw.writerow([rec["session_id"], s["id"], v, rec["scenic_id"] or "", rec["scenic_name"], s["attraction_id"], s["attraction_name"],
+                             s["intent"], s["scene"], len(rec["turns"]), int(g["needs_review"]), "；".join(g["check_flags"]), g["model"], g["generated_at"],
+                             *_ic_cols(g)])
+                fm.flush()
+            if kind == "ok":
+                g = rec["source"]
+                stats["ok"] += 1
+                stats["review"] += int(g["needs_review"])
+                cot_gen.count(stats, cot_res)
+                if cot_res and ex_ is not None:
+                    ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"))
+            else:
+                with f_rej.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(dict(source_dialogue_id=s["id"], variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")
+                stats[kind] += 1
+                log(f"  [{n}] {s['id']} 第 {v} 版 {dict(failed='调用失败', skipped='跳过（不是在问这个景区）').get(kind, '不合格')}：{rec.get('error')}")
+            src_view = dict(dialogue_id=s["id"], data_type=s["data_type"], split=s["split"], city=s["city"], attraction_id=s["attraction_id"],
+                            attraction_name=s["attraction_name"], intent=s["intent"], scene=s["scene"], url=s["url"], turns=s["turns"], full=s["full"])
+            on_item(dict(kind=kind, variant=v, source=src_view, exchange=ex_, record=rec if kind == "ok" else None,
+                         error=None if kind == "ok" else rec.get("error"), mysql=bool(sql)))
+            progress(min(stats["ok"], total) if target else n, total)
+            if n % 10 == 0:
+                log(f"  进度：处理 {n} 条，成功 {stats['ok']}（需复核 {stats['review']}），跳过 {stats['skipped']}，不合格 {stats['rejected']}，调用失败 {stats['failed']}")
+            return kind
+
+    r = refill.until(jobs, one, handle, target=target, workers=args.workers, should_stop=should_stop, log=log)
+    if should_stop() and target:
+        stats["cancelled"] = max(stats["cancelled"], total - stats["ok"])
+    stats["tried"] = r["tried"]
     fm.close()
     log(f"完成：成功 {stats['ok']}（其中需复核 {stats['review']}），非本景区跳过 {stats['skipped']}，不合格 {stats['rejected']}，调用失败 {stats['failed']}"
         + (f"，停止前未处理 {stats['cancelled']}" if stats["cancelled"] else "") + "。" + cot_gen.summary(stats) + "\n"

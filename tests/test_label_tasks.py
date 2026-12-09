@@ -22,12 +22,10 @@ def _no_history(monkeypatch):
 def test_auto_plan_rewrite_and_growth():
     p = lt.auto_plan("rewrite", units=500, done=0, need=120)
     assert p == dict(limit=120, variants=1)
-    p = lt.auto_plan("rewrite", units=500, done=900, need=300)  # 已生成 900，还要 300 → 3 版，每版 400 通
-    assert p == dict(limit=400, variants=3)
+    p = lt.auto_plan("rewrite", units=500, done=900, need=300)  # 已生成 900，还要 300 → 3 版，取 100 通 × 3 版 = 目标 300 条（不够的生成时补）
+    assert p == dict(limit=100, variants=3)
     assert lt.auto_plan("rewrite", units=50, done=0, need=10_000)["variants"] == 10  # 上限 10 版
-    grow = lt.auto_plan("rewrite", 500, 0, 50, prev=dict(limit=100, variants=1))  # 上一轮一条没出：放大通数
-    assert grow["limit"] > 100 and grow["variants"] == 1
-    assert lt.auto_plan("rewrite", 500, 0, 50, prev=dict(limit=500, variants=2)) == dict(limit=500, variants=3)  # 通数到顶加版数
+    assert lt.auto_plan("rewrite", 500, 0, 50, prev=dict(limit=50, variants=1)) == dict(limit=25, variants=2)  # 上一轮一条没出：加版数
     assert lt.auto_plan("rewrite", 500, 0, 50, prev=dict(limit=500, variants=10)) is None  # 都到顶：用完了
     assert lt.auto_plan("rewrite", 0, 0, 50) is None
 
