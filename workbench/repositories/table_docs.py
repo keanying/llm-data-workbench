@@ -1,4 +1,4 @@
-"""数据访问层 · 表和字段注释：工作台用到的全部 37 张表的表注释、字段注释（唯一口径），以及 6 张客户表的建表语句。
+"""数据访问层 · 表和字段注释：工作台用到的全部 38 张表的表注释、字段注释（唯一口径），以及 6 张客户表的建表语句。
 
     commented(ddl)   给一条 CREATE TABLE 套上这里的注释（已有注释的字段以这里为准，这里没写的保留原注释），一列一行输出
     columns(ddl)     从 CREATE TABLE 里拆出 [(列名, 列定义)]、表注释
@@ -104,6 +104,28 @@ DOCS = {
         "district_name": "区县", "business_area_name": "商圈 / 片区", "attraction_address": "景区地址",
         "poi_type": "POI 类型：景点 / 玩乐 / 娱乐 / 购物 / 校园 / 美食街区", "attraction_level": "景区等级：5A / 4A / 空-无等级",
         "gcj02_lng": "经度（GCJ02）", "gcj02_lat": "纬度（GCJ02）", "ctrip_url": "携程景区页链接",
+    }),
+    "ticket_price": ("景区 OTA 门票价格与热度宽表（一景区一行，非分区全量；目前是携程采集。客服「按景区数据扩展」报价、推荐票型用，python run.py import-ticket-price 导入）", {
+        "scenic_id": "景区ID，景区内部唯一主键，对应客户景区表 scenic_id", "scenic_name": "景区全称，官方注册全称", "scenic_alias": "景区简称 / 别名，大众熟知的称呼",
+        "province_name": "省份 / 直辖市，如：浙江省", "city_name": "城市 / 地级市，如：杭州市", "district_name": "区 / 县，如：西湖区",
+        "scenic_grade_level": "景区表 A 级景区等级。枚举：5A,4A,3A,2A,1A,0-未定级",
+        "scenic_main_type": "景区主类型（9 类）：自然风光 / 历史文化 / 文化场馆 / 主题乐园 / 城市休闲 / 乡村农业 / 度假康养 / 工业旅游 / 综合景区",
+        "scenic_sub_type": "景区子类型，归一化后的细类", "open_status_type": "全年开放状态。枚举：all-全年开放,seasonal-季节性开放,closed-当前关闭 / 停业",
+        "is_free_flag": "景区表是否免费。枚举：0-收费,1-免费", "ticket_adult_weekday_amt": "景区表成人票平日参考价（元）",
+        "ticket_adult_peak_amt": "景区表成人票旺季价格（元）", "ticket_adult_low_amt": "景区表成人票淡季价格（元）",
+        "ticket_preferential_amt": "景区表优待票 / 半价票价格（元）", "ticket_transit_amt": "景区表内部交通票价格（元）", "ticket_combo_amt": "景区表内部子景点联票价格（元）",
+        "ota_platform_code": "OTA 平台代码。枚举：ctrip-携程",
+        "ota_match_type": "景区与 OTA 景点的匹配方式。枚举：poi_id_exact-按景区表 POI ID 精确匹配,name_geo_match-名称与经纬度匹配,name_exact_match-名称精确匹配,name_city_match-名称与城市匹配,unmatched-未匹配",
+        "ota_poi_id": "OTA 景点 POI 主键 ID（携程 poiId）", "ota_business_id": "OTA 业务景点 ID（携程 businessId，部分为 16 位长整型）", "ota_poi_name": "OTA 页面展示的景点名称",
+        "ota_district_name": "OTA 标注的景点所属城市或区县名", "ota_grade_level": "OTA 展示的景区等级（仅标注 5A / 4A，其余为空）",
+        "ota_is_free_flag": "OTA 是否标注免费。枚举：0-收费或未标注免费,1-免费，NULL-未匹配",
+        "ota_price_type": "OTA 价格类型。枚举：门票-线上最低起售价,门市价-参考门市价,免费-免费开放,免费预约-免费但需预约,限时免费-限时免费；空-无报价",
+        "ota_ticket_price_amt": "OTA 当前最低门票起售价或公示门市价（元，含义看 ota_price_type）；无线上报价且未标免费时为空",
+        "ota_market_price_amt": "OTA 划线原价 / 参考门市原价（元）", "ota_discount_amt": "OTA 立减 / 优惠金额（元）",
+        "ota_comment_score": "OTA 用户评分（5 分制，如 4.6）", "ota_comment_qty": "OTA 累计用户点评总数", "ota_heat_score": "OTA 景点热度分（10 分制，如 8.5）",
+        "ota_booking_tag_desc": "OTA 购票服务标签，多个用英文逗号分隔，如：随买随用,可订今日,随时退",
+        "ota_distance_km": "景区表坐标（GCJ-02）与 OTA 景点坐标的球面距离（公里），用于匹配质检", "ota_detail_url": "OTA 移动端景点详情页 URL",
+        "ota_fetch_time": "本次 OTA 数据采集时间（UTC，格式 YYYY-MM-DD HH:MM:SS）",
     }),
     "candidate": ("景区-携程 POI 离线候选（规则匹配产出，核对面板展示；导入时整表覆盖）", {
         "scenic_id": _SID, "scenic_name": _SNAME, "city_name": "城市", "relation_type": "关系：同一景区 / 子景点 / 同名不同地 等",

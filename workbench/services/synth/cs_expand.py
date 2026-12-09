@@ -116,6 +116,77 @@ def load_tickets(data_dir, log=print):
     return out
 
 
+# ---- 景区 OTA 门票价格宽表（dws_prd_scenic_ota_ticket_price_f，python run.py import-ticket-price 导入）：先查库，库里没有表 / 没数据就读 data/ticket/ 的 CSV
+OTA_TAGS = {"随买随用": "买完即可入园", "可订今日": "当天可订", "可订明日": "最早订明天", "随时退": "未使用可随时退",
+            "需提前预约": "需提前预约", "预售中": "预售中"}
+OTA_TAG_RE = re.compile(r"^提前(\d+)天预约$")
+OTA_FAR_KM = 5  # 按名称匹配上、但坐标离景区超过这么远的，可能对错了，不用
+
+
+def _f(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def ota_tickets(r):
+    """OTA 价格宽表一行 → 票种（和补充模板同一格式）。没匹配上、按名称匹配但离得远、和景区表自相矛盾（一边免费一边收费、起售价超过成人票两倍）的不用。"""
+    kind, mt = str(r.get("ota_price_type") or "").strip(), str(r.get("ota_match_type") or "")
+    if not kind or mt in ("", "unmatched") or (mt.startswith("name_") and _f(r.get("ota_distance_km")) > OTA_FAR_KM):
+        return []
+    orig_free = str(r.get("is_free_flag") or "").strip() in ("1", "True")
+    orig_max = max(_f(r.get(c)) for c in ("ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt"))
+    tags = []
+    for t in str(r.get("ota_booking_tag_desc") or "").split(","):
+        t = t.strip()
+        m = OTA_TAG_RE.match(t)
+        if t in OTA_TAGS or m:
+            tags.append(OTA_TAGS.get(t) or f"需提前 {m.group(1)} 天预约")
+    base = dict(scenic_id=str(r.get("scenic_id") or ""), scenic_name=str(r.get("scenic_name") or ""), who="", min_people="", advance="", include="",
+                updated=str(r.get("ota_fetch_time") or "")[:10], source="ota")
+    price = _f(r.get("ota_ticket_price_amt"))
+    if kind in ("门票", "门市价") and price > 0:
+        if orig_free or (orig_max and price > 2 * orig_max):
+            return []
+        market = _f(r.get("ota_market_price_amt"))
+        if kind == "门票":
+            return [dict(base, name="线上购票起售价", price=_num(f"{price:g}"), list_price=_num(f"{market:g}") if market > price else "",
+                         who="不同票种价格不同，这是最低一档", channel="线上购票", note="；".join(tags))]
+        return [dict(base, name="门市价", price=_num(f"{price:g}"), list_price="", channel="景区窗口", note="；".join(tags))]
+    if kind in ("免费", "免费预约", "限时免费"):
+        if not orig_free and orig_max > 0:
+            return []
+        note = {"免费": "免费开放", "免费预约": "免费，但需提前预约", "限时免费": "限时免费"}[kind]
+        return [dict(base, name="门票", price="0", list_price="", channel="", note="；".join([note] + tags))]
+    return []
+
+
+def load_ota_tickets(data_dir, log=print, use_db=True):
+    """景区 OTA 门票价格 → 票种列表：先查库（tables.ticket_price），库连不上 / 没这张表 / 表是空的再读 data/ticket/ 下最新的 CSV。"""
+    from workbench.services.importers import import_ticket_price as tp
+    rows, where = [], ""
+    if use_db:
+        try:
+            from workbench.core import db
+            with db.cursor() as cur:
+                if db.table_exists(cur, tp.TABLE):
+                    cur.execute(f"SELECT {','.join(tp.NAMES)} FROM {tp.TABLE}")
+                    rows, where = cur.fetchall(), f"库表 {tp.TABLE.strip('`')}"
+        except Exception as e:  # 库连不上时用本地文件
+            log(f"景区 OTA 票价：查库失败（{type(e).__name__}），改读本地文件")
+    if not rows:
+        d = Path(data_dir) / "ticket" if data_dir else None
+        fs = sorted(d.glob(tp.PATTERN)) if d and d.is_dir() else []
+        f = fs[-1] if fs else tp.default_csv()
+        if f:
+            rows, where = tp.read_rows(f), f"本地文件 {Path(f).name}"
+    out = [t for r in rows for t in ota_tickets(r)]
+    if rows:
+        log(f"景区 OTA 票价（{where}）：{len(rows)} 个景区，能用的 {len({t['scenic_id'] for t in out})} 个")
+    return out
+
+
 def attach_tickets(rows, tickets, log=print):
     """票种挂到景区行上（row["_tickets"]）：先按景区ID，没有 ID 的按景区名（核心词）唯一对上。"""
     by_id = {r["_id"]: r for r in rows}
@@ -469,7 +540,11 @@ def available(row, topics, ctx=None):
 
 def load_context(args, rows, log=print):
     """真实问法（包里客服对话 + RiSAWOZ / CrossWOZ 景点轮次）和讲解资料（景区讲解包 + RedAttractionQA）。"""
-    attach_tickets(rows, load_tickets(args.data_dir, log), log)
+    own = load_tickets(args.data_dir, log)
+    mine = {t["scenic_id"] or t["scenic_name"] for t in own}  # 自己补充了票种的景区以补充的为准，不再加 OTA 的
+    ids = {r["_id"] for r in rows}  # OTA 票价按景区ID 对，只挂本次选中的景区
+    ota = [t for t in load_ota_tickets(args.data_dir, log, use_db=getattr(args, "ticket_db", True)) if t["scenic_id"] in ids and t["scenic_id"] not in mine]
+    attach_tickets(rows, own + ota, log)
     pool = ref_pool(args.data_dir, log)
     qa = map_qa(pool, rows)
     if qa:
@@ -691,7 +766,7 @@ def build_prompt(row, plan):
    每条回复先正面回答游客这一句问的（问「适合老人吗」先说适不适合、为什么；问「玩多久」先给时长），再从资料里挑 1～3 个和问题相关的细节，结合游客人设给具体建议；
    不要把资料整段照抄、不要把所有景点 / 标签罗列一遍，不要答非所问（问某个景点开没开，不要只回整个景区几点开门）。像真人客服一样说话，不要像在念资料。
    资料里有「票种与价格」时，问价就直接报对应票种的价格，不要让游客打电话；有多种票时按游客的人数、年龄、需求推荐最合适的（团体票看起订人数、亲子 / 家庭票看人员构成），
-   说清为什么推荐；要算总价就按资料单价算清楚（如「成人票 120 元 × 2 + 儿童票 60 元 = 300 元」）。
+   说清为什么推荐；要算总价就按资料单价算清楚（如「成人票 120 元 × 2 + 儿童票 60 元 = 300 元」）。「线上购票起售价」是最低一档的价格，只能说「XX 元起」，不能当成人票价算总价。
    资料答不全的，可以给通用的出行建议（如带老人多安排休息、穿舒适的鞋、提前在官方渠道购票），让回答有用；但具体的价格、时间、电话、位置、规定只能来自资料。
 2. 游客的问题围绕本次主题，只问资料答得了的：可以拆开问、换说法、追问资料里的细节、复述确认；不要为了凑条数加资料答不了的问题，条数不够就用寒暄、催促、确认、致谢、客服问「还有其他问题吗」补。不要问别的景区。
    推诿话术（「以景区官方公告为准」「帮您转人工」「暂时提供不了」「需要进一步确认」「到现场咨询」）：{cs_synth.deflect_rule(plan["session"], guided(plan))}

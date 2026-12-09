@@ -205,3 +205,41 @@ def test_ticket_supplement(tmp_path):
     rec["turns"][1]["text"] = "一共 333 元"
     assert any("333" in x for x in E.quality_flags(row, p, rec))
     assert E._snap(row).strftime("%Y-%m-%d") == "2026-11-01"
+
+
+def test_ota_ticket_price_table(tmp_path):
+    """景区 OTA 门票价格宽表：表名 / 字段按命名规范；采集原始列名也能导；对不上、离得远、和景区表矛盾的不用；库没有时读本地 CSV。"""
+    from workbench.services.importers import import_ticket_price as tp
+    name = tp.TABLE.strip("`").split(".")[-1]
+    assert name == "dws_prd_scenic_ota_ticket_price_f" and "ctrip_" not in tp.DDL and "ota_ticket_price_amt" in tp.DDL
+    src = ["scenic_id", "scenic_name", "is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt",
+           "ctrip_match_status", "ctrip_price_type_desc", "ctrip_price", "ctrip_market_price", "ctrip_booking_tags", "ctrip_distance_km", "ctrip_fetch_time"]
+    rest = [s for c, s in tp.COLS if s and s not in src] + [c for c, s in tp.COLS if not s and c not in src and c != "ota_platform_code"]
+    head = src + rest
+    data = [["S1", "甲景区", "0", "120", "120", "", "poi_id_exact", "门票", "99", "120", "随买随用,可订今日,随时退,冬日特惠", "0.2", "2026-12-09 02:18:22"],
+            ["S2", "乙景区", "1", "0", "0", "", "poi_id_exact", "免费预约", "", "", "提前3天预约", "0.1", "2026-12-09 02:18:22"],
+            ["S3", "丙景区", "0", "50", "", "", "name_exact_match", "门票", "40", "", "", "30", "2026-12-09 02:18:22"],   # 按名称匹配但离 30 公里
+            ["S4", "丁景区", "1", "", "", "", "poi_id_exact", "门票", "60", "", "", "0.1", "2026-12-09 02:18:22"],          # 景区表免费、OTA 收费
+            ["S5", "戊景区", "0", "", "", "", "unmatched", "", "", "", "", "", "2026-12-09 02:18:22"]]
+    d = tmp_path / "ticket"
+    d.mkdir()
+    with open(d / "dws_prd_scenic_ota_ticket_price_f_20261209.csv", "w", encoding="utf-8-sig", newline="") as f:
+        import csv
+        w = csv.writer(f)
+        w.writerow(head)
+        for r in data:
+            w.writerow(r + [""] * len(rest))
+    rows = tp.read_rows(d / "dws_prd_scenic_ota_ticket_price_f_20261209.csv")
+    assert len(rows) == 5 and rows[0]["ota_ticket_price_amt"] == "99" and rows[0]["ota_platform_code"] == "ctrip"
+    tks = E.load_ota_tickets(tmp_path, log=lambda *a: None, use_db=False)
+    by = {t["scenic_id"]: t for t in tks}
+    assert set(by) == {"S1", "S2"}
+    assert by["S1"]["name"] == "线上购票起售价" and by["S1"]["price"] == "99" and by["S1"]["list_price"] == "120"
+    assert "当天可订" in by["S1"]["note"] and "随时退" in by["S1"]["note"] and "特惠" not in by["S1"]["note"]
+    assert by["S2"]["price"] == "0" and "需提前预约" in by["S2"]["note"] and "需提前 3 天预约" in by["S2"]["note"]
+    row = {"_id": "S1", "_name": "甲景区", "is_free_flag": 0, "ticket_adult_weekday_amt": 120}
+    E.attach_tickets([row], tks, log=lambda *a: None)
+    f = E.topic_facts(row, "ticket")
+    assert "线上购票起售价 99 元" in f["ticket_products"] and "当天可订" in E.topic_facts(row, "booking")["ticket_products"]
+    p = E.plan_job(row, "ticket", 1, {"pool": {}, "woz": None}, 7)
+    assert "只能说「XX 元起」" in E.build_prompt(row, p)

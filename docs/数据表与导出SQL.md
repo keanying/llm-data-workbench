@@ -3,7 +3,7 @@
 工作台用到的全部 MySQL 表、它们之间怎么关联、每种导出实际执行的 SQL。
 表名都是默认名，都可以在 `config.yaml` 的 `tables` 段改。可直接执行的 SQL 在 [`export_queries.sql`](../sql/export_queries.sql)，参考资料表的建表语句在 [`schema_ref.sql`](../sql/schema_ref.sql)。
 
-**建表语句和注释**：全部 37 张表的建表语句在 [`schema.sql`](../sql/schema.sql)（工作台用到的 25 张，含客户的 6 张）和 [`schema_ref.sql`](../sql/schema_ref.sql)（参考资料 12 张），
+**建表语句和注释**：全部 38 张表的建表语句在 [`schema.sql`](../sql/schema.sql)（工作台用到的 26 张，含客户的 6 张）和 [`schema_ref.sql`](../sql/schema_ref.sql)（参考资料 12 张），
 由 `python run.py schema-sql` 从代码生成。表 / 字段注释统一维护在 `workbench/repositories/table_docs.py`；库里缺表时数据地图「补齐缺的表」（或 `python run.py ensure-tables`）按这些语句建表并补数据，
 已有表的注释和项目不一致时「同步注释」只改注释（列定义不变）。
 
@@ -63,6 +63,12 @@
 | 表 | 主键 | 内容 |
 |---|---|---|
 | `gen_watermark` | `dataset` + `gen_key` | 已完成的生成单元：状态（done / skipped）、产出的样本 ID、任务 run_id、模型、是否需复核。生成任务开始时以它为准跳过已完成的；清理数据时同步删 |
+
+### 4d. 景区 OTA 门票价格
+
+| 表 | 主键 | 内容 |
+|---|---|---|
+| `dws_prd_scenic_ota_ticket_price_f` | `scenic_id` | 景区 OTA（携程）门票价格与热度宽表，一景区一行、非分区全量：匹配方式、价格类型、起售价 / 门市原价、购票标签、评分热度、采集时间。`python run.py import-ticket-price` 从 `data/ticket/` 导入；客服「按景区数据扩展」报价、推荐票型时先查这张表，没有再读本地 CSV |
 
 ### 5. 设置
 

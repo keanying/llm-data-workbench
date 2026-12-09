@@ -1,6 +1,6 @@
-"""全部 37 张表的建表语句（带完整的表 / 字段注释）：数据地图补表、迁移时源库没有的表、sql/ 下的建表文件都从这里取。
+"""全部 38 张表的建表语句（带完整的表 / 字段注释）：数据地图补表、迁移时源库没有的表、sql/ 下的建表文件都从这里取。
 
-    python run.py schema-sql            # 重新生成 sql/schema.sql（工作台的 25 张）和 sql/schema_ref.sql（参考资料 12 张）
+    python run.py schema-sql            # 重新生成 sql/schema.sql（工作台的 26 张）和 sql/schema_ref.sql（参考资料 12 张）
     python run.py schema-sql --check    # 只检查两个文件和代码是否一致（不一致返回 1）
 
 来源：工作台自建的表取各模块的建表语句（repositories/schema.py、cot_store、label_runs、watermark、importers、
@@ -27,11 +27,11 @@ def _plain_head(ddl):
 
 def _workbench_ddl():
     """{config 键: 建表语句}：工作台自建的表 + 客户的表。"""
-    from workbench.services.importers import import_candidates
+    from workbench.services.importers import import_candidates, import_ticket_price
     from workbench.services.labeling import img_label
     from workbench.services.synth import guide_synth
     by_name = {}
-    for d in (list(schema.DDL) + [schema.SETTINGS_DDL, schema.MASTER_DDL, cot_store.DDL, label_runs.DDL, watermark.DDL, import_candidates.DDL]
+    for d in (list(schema.DDL) + [schema.SETTINGS_DDL, schema.MASTER_DDL, cot_store.DDL, label_runs.DDL, watermark.DDL, import_candidates.DDL, import_ticket_price.DDL]
               + img_label.ddl() + [guide_synth.ddl("eval"), guide_synth.ddl("narr")]):
         by_name[table_docs.parse(d)[3]] = d
     out = {}
@@ -56,7 +56,7 @@ def _ref_ddl():
 
 
 def all_ddl():
-    """{表名: 建表语句（表名不带库名）}，37 张。"""
+    """{表名: 建表语句（表名不带库名）}，38 张。"""
     out = {table_docs.plain(getattr(T, k)): _plain_head(d) for k, d in _workbench_ddl().items()}
     out.update({n: _plain_head(d) for n, d in _ref_ddl().items()})
     return out
@@ -89,7 +89,7 @@ GROUP_NOTE = {
 def main_sql():
     from workbench.services.ops import datamap
     d = {table_docs.plain(getattr(T, k)): v for k, v in _workbench_ddl().items()}
-    parts = [("-- 工作台用到的表（config.yaml tables 段，共 25 张）的建表语句，表 / 字段注释取 workbench/repositories/table_docs.py。\n"
+    parts = [("-- 工作台用到的表（config.yaml tables 段，共 26 张）的建表语句，表 / 字段注释取 workbench/repositories/table_docs.py。\n"
               "-- 由 python run.py schema-sql 生成，别手改；参考资料表见 schema_ref.sql。表名是默认名，config.yaml 改了表名以配置为准。\n")]
     for g, desc, items in datamap.GROUPS:
         names = [table_docs.plain(full) for key, full, _ in items if key]
