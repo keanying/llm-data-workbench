@@ -202,12 +202,14 @@ def test_assemble_reports_bad_quote_and_step_count():
 def test_assemble_cs_cleans_model_fields():
     reply = model_reply(CS1)
     reply["output"]["intents"][0]["slots"]["visit_date"] = "未知"
+    reply["output"]["intents"][0]["slots"]["facility"] = ["观光车", "索道"]
     reply["output"]["intents"][0]["turn"] = "3"
     reply["output"]["intents"].extend(copy.deepcopy(reply["output"]["intents"]) * 2)  # 5 个：只留前 3 个
     reply["output"]["no_business_intent"] = True  # 有诉求时不能为 true
     std, _ = cot_gen.assemble("CS", cot_gen.skeleton("CS", gen_record(CS1)), reply)
     ints = std["output"]["intents"]
     assert [x["no"] for x in ints] == [1, 2, 3] and "visit_date" not in ints[0]["slots"] and ints[0]["turn"] == 3
+    assert ints[0]["slots"]["facility"] == "观光车、索道"  # 槽位值是字符串
     assert std["output"]["no_business_intent"] is False
 
 
@@ -515,3 +517,17 @@ def test_cot_auto_repairs():
                              summary="s"), output={})
     std, _ = cot_gen.assemble("CS", base, js)
     assert std["perception"] == [] and [e["type"] for e in std["reasoning"]["steps"][0]["evidence"]] == ["raw"]
+
+
+def test_check_cs_no_business_intent_expects_empty_intents():
+    """生成计划是无业务意图（纯情绪等）：intents 为 []、no_business_intent = true 就算对上，不再要求诉求里写「无业务意图」。"""
+    rec = gen_record(CS1)
+    rec["source"]["intent_class"] = {"level1": "无业务意图", "level2": "纯情绪", "items": [{"level1": "无业务意图", "level2": "纯情绪"}]}
+    reply = model_reply(CS1)
+    reply["output"].update(intents=[], no_business_intent=True)
+    std, _ = cot_gen.assemble("CS", cot_gen.skeleton("CS", rec), reply)
+    assert not any("诉求" in p or "无业务意图" in p for p in cot_gen.check("CS", std, rec))
+    assert "intents 给 []" in cot_gen.build_prompt("CS", cot_gen.skeleton("CS", rec), rec=rec)
+    reply["output"].update(intents=model_reply(CS1)["output"]["intents"][:1], no_business_intent=False)
+    std, _ = cot_gen.assemble("CS", cot_gen.skeleton("CS", rec), reply)
+    assert any("intents 应为 []" in p for p in cot_gen.check("CS", std, rec))

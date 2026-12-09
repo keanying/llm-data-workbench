@@ -255,14 +255,17 @@ def example(task):
 def _items(rec):
     """生成时每个诉求的一级 / 二级（多意图逐个列出）。"""
     c = cs_intents.classify((rec or {}).get("source") or {})
-    return [(x.get("level1"), x.get("level2")) for x in c.get("items") or [] if x.get("level1")]
+    return [(x.get("level1"), x.get("level2")) for x in c.get("items") or []
+            if x.get("level1") and x.get("level1") != cs_intents.NO_INTENT]  # 无业务意图不算诉求：intents 为空、no_business_intent = true
 
 
 def _answer_view(task, std, rec=None):
     out = std["output"]
     if task == "CS":
         v = {"intent_class": out["intent_class"]}
-        if _items(rec):
+        if (out["intent_class"] or {}).get("level1") == cs_intents.NO_INTENT:
+            v["诉求"] = "整段没有业务诉求：intents 给 []，no_business_intent 给 true"
+        elif _items(rec):
             v["各诉求分类（按生成计划，intents 的 category / subcategory 要对得上）"] = [f"{a} / {b}" for a, b in _items(rec)]
         return v
     if task == "NAR":
@@ -351,6 +354,22 @@ def trim_summary(t, hi=200, lo=80):
     return t[:cut] if cut and standard._chars(t[:cut]) >= lo else t
 
 
+_SLOT_TYPES = {}
+
+
+def _slot_value(k, v):
+    """槽位值按 schema 的类型摆正（不改内容）：要字符串的给了列表 → 用「、」合成一个；要数组的给了字符串 → 按「、，,」拆开。"""
+    if not _SLOT_TYPES:
+        props = standard.schema()["$defs"]["out_cs"]["properties"]["intents"]["items"]["properties"]["slots"]["properties"]
+        _SLOT_TYPES.update({name: d.get("type") for name, d in props.items()})
+    t = _SLOT_TYPES.get(k)
+    if t == "string" and isinstance(v, list):
+        return "、".join(str(x) for x in v if x not in (None, ""))
+    if t == "array" and isinstance(v, str):
+        return [x.strip() for x in re.split(r"[、，,]", v) if x.strip()]
+    return v
+
+
 def assemble(task, base, js):
     """模型返回 → 完整标准 JSON。返回 (std, 组装问题)。字符区间由程序按 quote 在原文里定位。"""
     std, problems = copy.deepcopy(base), []
@@ -414,7 +433,7 @@ def assemble(task, base, js):
             if isinstance(x, dict):
                 y = {k: x[k] for k in keep if k in x}
                 y["no"] = i
-                y["slots"] = {k: v for k, v in (y.get("slots") or {}).items() if v not in (None, "", [], "未知", "无")}
+                y["slots"] = {k: _slot_value(k, v) for k, v in (y.get("slots") or {}).items() if v not in (None, "", [], "未知", "无")}
                 y["answer"] = standard.cs_answer_clean(y.get("answer"))  # T2 回复规则：没有依据就置空
                 if isinstance(y.get("turn"), str) and y["turn"].isdigit():
                     y["turn"] = int(y["turn"])
@@ -519,7 +538,10 @@ def check(task, std, rec=None):
             problems.append(f"CS 整段分类应为生成时的 {want['level1']} / {want['level2']}，现在是 {(got or {}).get('level1')} / {(got or {}).get('level2')}")
         items = _items(rec)
         mine = [(x.get("category"), x.get("subcategory")) for x in std["output"].get("intents") or []]
-        if items and want and want["level2"] != "多意图超限" and sorted(mine) != sorted(items):
+        if want and want["level1"] == cs_intents.NO_INTENT and (mine or not std["output"].get("no_business_intent")):
+            problems.append(f"CS 整段是无业务意图（{want['level2']}）：intents 应为 []、no_business_intent 应为 true，"
+                            f"现在 intents 是 {'；'.join(f'{a} / {b}' for a, b in mine) or '[]'}")
+        elif items and want and want["level2"] != "多意图超限" and sorted(mine) != sorted(items):
             problems.append(f"CS 各诉求分类应为 {'；'.join(f'{a} / {b}' for a, b in items)}（生成计划），现在是 {'；'.join(f'{a} / {b}' for a, b in mine) or '无'}")
     if task == "CS":
         problems += turn_problems(std)
