@@ -124,7 +124,7 @@ def register(app, svc, store=None):
 
     async def run_one(row):
         """跑一个任务直到结束（排队执行器调用）。"""
-        if row.get("action") != "fill" and await asyncio.to_thread(adopt, row["dataset"]):  # 老结果归到任务名下后重新取一次（批次变了）
+        if row.get("action") not in ("fill", "fix") and await asyncio.to_thread(adopt, row["dataset"]):  # 老结果归到任务名下后重新取一次（批次变了）
             row = await asyncio.to_thread(store.get, row["id"]) or row
         tid, ds, action, p = row["id"], row["dataset"], row["action"], row["params"] or {}
         job = Job("label_task", dict(task_id=tid, dataset=ds, action=action, mode=p.get("mode")))
@@ -250,6 +250,10 @@ def register(app, svc, store=None):
                 print(f"AI 标注：上次没跑完的 {len(ids)} 个任务（#{', #'.join(map(str, ids))}）自动接着跑", flush=True)
         except Exception as e:  # noqa: BLE001  数据库暂时连不上不影响服务
             print(f"AI 标注任务表检查失败：{type(e).__name__}: {e}", flush=True)
+        try:
+            await asyncio.to_thread(auto_fix)
+        except Exception as e:  # noqa: BLE001
+            print(f"AI 标注：检查历史需复核失败：{type(e).__name__}: {e}", flush=True)
         while True:
             try:
                 await asyncio.wait_for(wake.wait(), 5)
@@ -264,6 +268,30 @@ def register(app, svc, store=None):
                 continue
             for row in pick(rows):
                 running[row["id"]] = (asyncio.get_running_loop().create_task(guard(row)), row["dataset"])
+
+    def auto_fix():
+        """服务启动后：库里有历史需复核（CS 样本没自修过的、CS / GE / NAR 思维链这一版规则没修过的）就自动建「自检修复」任务排队。
+        设置 lt_auto_fix = false 关掉；没有 AI Key 不建；同数据集已有排队的自检修复任务不重复建。"""
+        if svc.prefs.get("lt_auto_fix", True) is False or not llm.config(svc.prefs).get("ai_api_key"):
+            return []
+        from workbench.services.labeling import review_fix
+        queued = {(r["dataset"], r["action"]) for r in store.queued()}
+        made = []
+        for ds in ("cs", "ge", "nar"):
+            if (ds, "fix") in queued:
+                continue
+            try:
+                n = review_fix.pending(ds)
+            except Exception:  # noqa: BLE001  表还没建 / 连不上：这个数据集跳过
+                continue
+            if not (n["samples"] or n["cot"]):
+                continue
+            p = vars(lt.fix_args(dict(auto=True)))
+            tid = store.create(dataset=ds, action="fix", name=lt.default_name(ds, "fix", p), params=p, status="queued", stats={}, log=[],
+                               created_by="启动时自动")
+            made.append(tid)
+            print(f"AI 标注：{lt.DATASETS[ds]['name']} 有历史需复核（样本 {n['samples']} 条、思维链 {n['cot']} 条），已自动建自检修复任务 #{tid} 排队", flush=True)
+        return made
 
     def kick():
         """确保排队执行器在跑，并叫醒它（只能在异步接口里调用）。"""

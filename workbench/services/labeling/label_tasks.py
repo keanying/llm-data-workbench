@@ -35,10 +35,11 @@ DATASETS = {
     "sen": dict(name="SEN 评价情感", kind="corpus", ready=True, flow="客户评论表 → 看图 + 文字标注、写思维链 → 写回评论表 AI 结果列"),
 }
 CS_MODES = {"rewrite": "改写真实对话", "expand": "按景区数据扩展"}
-ACTIONS = {"generate": "生成 + 思维链", "fill": "补写 / 复查思维链", "label": "直接标注"}
+ACTIONS = {"generate": "生成 + 思维链", "fill": "补写 / 复查思维链", "label": "直接标注", "fix": "自检修复历史需复核"}
 STAGES = {
     "generate": [("gen", "生成训练数据 + 思维链"), ("repair", "补写失败的思维链")],
     "fill": [("fill", "补写 / 复查思维链")],
+    "fix": [("fix_samples", "自检修复需复核的样本"), ("fix_cot", "自检修复需复核的思维链")],
     "label": [("label", "标注（候选 + 图特征 + 推理链）")],
 }
 DS_STAGES = {"sen": [("sen", "标注评论（看图 + 文字）→ 写回评论表")]}  # 和动作的默认阶段不同的数据集
@@ -52,10 +53,13 @@ GEN_DEFAULTS = dict(mode="rewrite", count=20, data_dir="", data_type="真实", s
                     workers=3, allow_unmapped=False, no_db=False, mysql=True, out="", seed=7, topics="", grade="", only_approved=False, kb="",
                     ai_model="", ai_web_search=None, cot=True, files=False)
 FILL_DEFAULTS = dict(method="", limit=0, workers=4, recheck=False, ai_model="")
+FIX_DEFAULTS = dict(limit=0, workers=4, ai_model="", auto=False)  # auto：服务启动时自动建的
 IMG_DEFAULTS = dict(file="", city="", scenic="", per_poi=5, variants=1, limit=20, workers=3, retry=1, seed=7, ai_model="")
 
 
 def stages_of(ds, action):
+    if action == "fix" and ds != "cs":  # GE / NAR 没有样本自修，只修思维链
+        return STAGES["fix"][1:]
     return DS_STAGES.get(ds) or STAGES.get(action, [])
 
 
@@ -121,6 +125,13 @@ def fill_args(p):
     return SimpleNamespace(**a)
 
 
+def fix_args(p):
+    a = dict(FIX_DEFAULTS)
+    a.update({k: v for k, v in (p or {}).items() if k in FIX_DEFAULTS and v is not None})
+    a["limit"], a["workers"], a["auto"] = max(0, int(a["limit"] or 0)), max(1, min(int(a["workers"] or 1), 64)), bool(a["auto"])
+    return SimpleNamespace(**a)
+
+
 def normalize(ds, action, p, data_dir_default=""):
     """新建任务时校验参数，返回要存的参数（JSON）。不合法抛 ValueError。"""
     if ds not in DATASETS:
@@ -139,6 +150,8 @@ def normalize(ds, action, p, data_dir_default=""):
         return "label", {k: v for k, v in vars(a).items() if k in sen_label.DEFAULTS}
     if action == "fill":
         return "fill", vars(fill_args(p))
+    if action == "fix":
+        return "fix", vars(fix_args(p))
     a = gen_args(dict(p, mode=gen_mode(ds, p)), data_dir_default)
     if a.count < 1:
         raise ValueError("生成条数至少 1 条")
@@ -156,6 +169,8 @@ def default_name(ds, action, p):
             f" · {sen_codes.channel_text(p['channel'])}" if p.get("channel") else "")
     elif action == "label":
         what = f"标注 {p.get('limit') or '全部'} 条" + (f" · {p['city']}" if p.get("city") else "")
+    elif action == "fix":
+        what = ("启动时自动 · " if p.get("auto") else "") + "自检修复历史需复核" + f" · {p.get('limit') or '全部'}"
     elif action == "fill":
         what = ("按当前口径复查" if p.get("recheck") else "补写思维链") + (f" · {CS_MODES[p['method']]}" if p.get("method") in CS_MODES else "")
         what += f" · {p.get('limit') or '全部'} 条"
@@ -403,7 +418,7 @@ def task_counts(tasks, detail=False):
     from workbench.core import db
     want = {}
     for t in tasks or []:
-        if t.get("action") == "fill" or t.get("dataset") not in DATASETS:
+        if t.get("action") in ("fill", "fix") or t.get("dataset") not in DATASETS:
             continue
         want[t["id"]] = (t["dataset"], run_list(t.get("stats")), target_of(t["dataset"], t.get("action"), t.get("params")))
     by_ds = {}
@@ -638,6 +653,22 @@ def _fill(ds, p, cfg, ctx):
     return ctx.stats
 
 
+def _fix(ds, p, cfg, ctx):
+    from workbench.services.labeling import review_fix
+    a = fix_args(p)
+
+    def on_item(it):
+        count_item(ds, ctx.stats, it)
+        ctx.on_item(it)
+    st = review_fix.run(ds, cfg, limit=a.limit, workers=a.workers, log=ctx.log, should_stop=ctx.should_stop, progress=ctx.progress,
+                        on_item=on_item, stage=ctx.stage)
+    add_run_id(ctx.stats, st.pop("run_id", ""))
+    for k, v in st.items():
+        if isinstance(v, (int, float)) and k not in ("ok", "review"):
+            ctx.stats[k] = v
+    return ctx.stats
+
+
 def _img(p, cfg, ctx):
     from workbench.services.labeling import img_label
     a = img_args(p)
@@ -698,6 +729,8 @@ def execute(ds, action, p, cfg, ctx):
         return _sen(p, cfg, ctx)
     if DATASETS[ds]["kind"] != "gen":
         raise RuntimeError(DATASETS[ds].get("reason") or "还没接入")
+    if action == "fix":
+        return _fix(ds, p, cfg, ctx)
     return _fill(ds, p, cfg, ctx) if action == "fill" else _generate(ds, p, cfg, ctx)
 
 

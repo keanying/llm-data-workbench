@@ -25,10 +25,10 @@ from workbench.core.db import cursor, ident, table_exists
 TABLE = ident(settings.tables.watermark)
 DATASETS = {
     "cs_rewrite": "客服对话（改写）", "cs_expand": "客服对话（扩展）", "guide_eval": "讲解内容评价", "guide_narr": "个性化讲解",
-    "img_label": "AI 标注 · 景点图像识别",
+    "img_label": "AI 标注 · 景点图像识别", "review_fix": "历史需复核 · 思维链自检修复",
 }
 DDL = commented(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
-  dataset VARCHAR(32) NOT NULL COMMENT '数据集：cs_rewrite / cs_expand / guide_eval / guide_narr / img_label',
+  dataset VARCHAR(32) NOT NULL COMMENT '数据集：cs_rewrite / cs_expand / guide_eval / guide_narr / img_label / review_fix',
   gen_key VARCHAR(255) NOT NULL COMMENT '生成单元（同一份资料的第几版），见模块说明',
   status VARCHAR(16) NOT NULL DEFAULT 'done' COMMENT 'done 已生成入库 / skipped 模型判定不生成，不再调用',
   record_id VARCHAR(96) NULL COMMENT '产出的样本 ID（session_id / eval_task_id / request_id / label_task_id）',
