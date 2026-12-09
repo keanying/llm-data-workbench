@@ -335,6 +335,8 @@ def _num(v):
     return s[:-2] if s.endswith(".0") else s
 
 
+TEL_RE = re.compile(r"_tel_|phone|电话")  # 电话类字段
+BAD_TEL_RE = re.compile(r"^(?:\d{1,3}(?:,\d{3}){2,}|\d(?:\.\d+)?[eE]\+?\d+|\d{16,})$")
 PLACEHOLDER_RE = re.compile(r"^(?:暂无|无|不详|未知|待定|待补充|空|null|none|n/?a|[-—/\\.。、0]+|详见.{0,12}|以.{0,12}为准|请咨询.{0,12})$", re.I)
 
 
@@ -344,6 +346,8 @@ def fmt_value(col, v):
         return None
     s = str(v).strip()
     if not col.endswith(("_flag", "_type", "_amt", "_qty")) and PLACEHOLDER_RE.match(s):  # 「暂无」「详见官网」「-」这类占位：不当事实
+        return None
+    if TEL_RE.search(col) and BAD_TEL_RE.match(s):  # 表格软件把电话当数字存坏了（8,578,899,018,170,030,000 / 8.57E+18）：不是能打的号码，不给
         return None
     if col.endswith("_flag"):
         return {"1": "是", "0": "否"}.get(_num(s), s)
@@ -832,22 +836,31 @@ def deflect_flag(plan, rec):
 _LIST_SPLIT = re.compile(r"[、,，;；/]+")
 
 
+def _list_items(v):
+    """资料里可「罗列」的清单项：去重；纯数字 / 符号的（电话、编号拆出来的）不算；在资料里反复出现的（「免大门票」「索道半价」这类各项共用的结果）不算一项。"""
+    raw = [x.strip(" ：:()（）") for x in _LIST_SPLIT.split(v)]
+    raw = [x for x in raw if len(x) >= 2 and not re.fullmatch(r"[\d\s.\-+~—()（）]+", x)]
+    return [x for x in dict.fromkeys(raw) if raw.count(x) == 1]
+
+
 def dump_flag(plan, rec):
-    """客服照抄资料：一条回复里原样搬了资料的一大段（≥ 36 字连续相同），或把资料里的清单罗列了 6 项以上。讲解类（资料就是要讲的内容）不查。"""
+    """客服照抄资料：一条回复里原样搬了资料的一大段（≥ 36 字连续相同），或把资料里的清单罗列了 6 项以上（不同的项）。
+    讲解类（资料就是要讲的内容）不查；电话类字段不查（报电话本来就要照资料说）。"""
     if plan.get("unit"):
         return None
-    vals = [str(v) for k, v in plan["facts"].items() if isinstance(v, str) and k != "ticket_products"]  # 报票价本来就要照资料说
+    vals = [str(v) for k, v in plan["facts"].items() if isinstance(v, str) and k != "ticket_products" and not TEL_RE.search(k)]  # 报票价本来就要照资料说
     hits = []
     for t in rec["turns"]:
         if t["role"] != "agent":
             continue
         txt = t["text"]
         for v in vals:
-            items = [x.strip() for x in _LIST_SPLIT.split(v) if len(x.strip()) >= 2]
+            items = _list_items(v)
+            got = sum(x in txt for x in items)
             if len(v) >= 36 and any(v[i:i + 36] in txt for i in range(0, len(v) - 35, 6)):
                 hits.append(f"第 {t['turn']} 条照抄了资料「{v[:16]}…」")
-            elif len(items) >= 6 and sum(x in txt for x in items) >= 6:
-                hits.append(f"第 {t['turn']} 条把资料「{v[:12]}…」罗列了 {sum(x in txt for x in items)} 项")
+            elif got >= 6:
+                hits.append(f"第 {t['turn']} 条把资料「{v[:12]}…」罗列了 {got} 项")
     return ("客服照抄资料：" + "；".join(dict.fromkeys(hits))) if hits else None
 
 
@@ -1065,14 +1078,18 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 except (llm.AIError, ValueError) as e:
                     ex_.update(retry_error=f"{type(e).__name__}: {e}")
                 bad = bad_flags(plan, rec)
-                if bad:  # 重写后还不合格：不入库、不写思维链（下次跑任务会重新生成）
+                if bad and getattr(args, "self_fix", True) and not should_stop():  # 重写后还不合格：再让模型自查自修（只改客服那几条），修好了照常入库
+                    ex_["self_fix"] = self_fix.run(rec, self_fix.ref_from_facts(rec["source"].get("facts")), lambda r: (
+                        self_fix.session_flags(r) + quality_flags(row, plan, r) + bad_flags(plan, r)), cfg)
+                    bad = bad_flags(plan, rec)
+                if bad:  # 自修后还不合格：不入库、不写思维链（下次跑任务会重新生成）
                     return ("rejected", row, topic, v, plan, dict(error="重写后仍不合格：" + "；".join(bad), raw=text[:2000]), ex_)
             watermark.stamp(rec["source"], "cs_expand", f"{row['_id']}|{topic}|{v}", run_id)
             rec["channel"] = plan["channel"]
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",
                                        "end_type", "satisfaction_score", "session_duration_sec", "source"]}
             rec["source"].update(persona=plan["persona"], elapsed=round(time.time() - t0, 1), request_id=meta.get("request_id"))
-            if rec["source"].get("needs_review") and getattr(args, "self_fix", True) and not should_stop():  # 质检没过：模型自查自修
+            if rec["source"].get("needs_review") and "self_fix" not in ex_ and getattr(args, "self_fix", True) and not should_stop():  # 质检没过：模型自查自修
                 ex_["self_fix"] = self_fix.run(rec, self_fix.ref_from_facts(rec["source"].get("facts")), lambda r: (
                     self_fix.session_flags(r) + quality_flags(row, plan, r) + bad_flags(plan, r)), cfg)
             cot_gen.safe_attach("cs", rec, cfg, run_id, getattr(args, "cot", True), log)  # 附带多模态思维链（再调一次模型）
