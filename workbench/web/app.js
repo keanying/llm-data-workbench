@@ -241,6 +241,9 @@
     amber: 'IconHelpCircle', blue: 'IconPlayCircle', 'light-blue': 'IconClock', grey: 'IconMinusCircle' };
   const stTag = (color, text, icon) => { const I = Ic[icon || ST_ICON[color]] || Ic.IconMinusCircle;
     return html`<${Tag} shape="circle" size="small" color=${color} prefixIcon=${html`<${I} />`} style=${{ userSelect: 'text' }}>${text}<//>`; };
+  /** 标签 + 鼠标移上去显示原因（需复核 / 失败时说清楚要看什么） */
+  const whyTip = (tag, title, items) => (items && items.length ? html`<${Tooltip} position="right" style=${{ maxWidth: 420 }} content=${html`<div className="why-tip">
+      <b>${title}</b>${items.map((x, i) => html`<div key=${i}>· ${x}</div>`)}</div>`}><span style=${{ cursor: 'help' }}>${tag}</span><//>` : tag);
   function scenicTag(x) {
     if (Number(x.approval) === 1) {
       if (/^AI审核/.test(x.note || '')) return html`<${Tooltip} content=${x.note}><span>${stTag('cyan', 'AI 通过')}</span><//>`;
@@ -1516,7 +1519,8 @@
   }
 
   const parseYmd = (v) => (v && /^\d{8}$/.test(v) ? new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6)) : null);
-  const tdReview = (r) => html`<${Tag} size="small" color=${r.needs_review ? 'amber' : 'green'}>${r.needs_review ? '需复核' : '通过'}<//>`;
+  const tdReview = (r, why) => (r.needs_review ? whyTip(html`<${Tag} size="small" color="amber">需复核<//>`, '要复核的地方', why)
+    : html`<${Tag} size="small" color="green">通过<//>`);
   const tdTime = (v) => html`<span className="num sm nw muted" title=${v || ''}>${(v || '').slice(5, 16) || '—'}</span>`;
 
 
@@ -1860,7 +1864,7 @@
       chip('错配', v('mismatch')), chip('预检无效', v('invalid')), chip('需复核', v('review'), 'warn'), chip('失败', s.fail || 0, 'bad')]
       : t.action === 'fill' ? [chip('要补写', s.todo ?? '—'), chip('已补写', s.total || 0), chip('通过', s.cot_ok || 0), chip('需复核', s.cot_review || 0, 'warn'),
         chip('失败', s.cot_failed || 0, 'bad'), chip('已有跳过', s.skipped || 0), chip('不符口径', s.outdated || 0)]
-        : [...(c ? [] : [chip('目标', p.count || 0), chip('已生成', s.ok || 0)]), chip('样本需复核', v('review'), 'warn'), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
+        : [...(c ? [] : [chip('目标', p.count || 0), chip('已生成', s.ok || 0)]), chip('样本需复核', v('review'), 'warn'), ...(s.self_fixed ? [chip('自检自修好', s.self_fixed)] : []), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
           ...(s.skipped ? [chip('跳过·非本景区', s.skipped)] : []), chip('思维链通过', v('cot_ok')), chip('思维链需复核', v('cot_review'), 'warn'),
           c ? chip('没有思维链', c.no_cot || 0, 'bad') : chip('思维链失败', s.cot_failed || 0, 'bad'),
           ...(s.repair && s.repair.total ? [chip('补写', `${fmt(s.repair.ok + s.repair.review)} / ${fmt(s.repair.total)}`)] : [])])];
@@ -1885,13 +1889,23 @@
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ] : [
       { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
-      { title: '样本', dataIndex: 'kind', width: 110, render: (v, r) => { const [c, tx] = CS_KIND[v] || ['grey', v]; return r.needs_review ? stTag('amber', '需复核') : stTag(c, tx); } },
-      { title: '思维链', dataIndex: 'cot', width: 84, render: (v, r) => (!v ? html`<span className="muted sm">—</span>` : stTag({ ok: 'green', review: 'amber', failed: 'red' }[v] || 'grey', { ok: '通过', review: '需复核', failed: '失败' }[v] || v)) },
+      { title: '样本', dataIndex: 'kind', width: 110, render: (v, r) => { const [c, tx] = CS_KIND[v] || ['grey', v]; const sf = r.self_fix;
+        const tried = sf ? [`自检自修：调用模型 ${sf.calls} 次`, ...sf.actions, ...(sf.self_check || []).map((x) => '模型自查：' + x)] : [];
+        return r.needs_review ? whyTip(stTag('amber', '需复核'), '样本要复核：生成的对话没完全照设定 / 资料来' + (sf ? '（自修后仍没过）' : ''), [...r.flags, ...tried])
+          : sf && sf.status === 'fixed' ? whyTip(stTag('green', '自修通过'), '质检没过，自检自修后通过', [...sf.before.map((x) => '修前：' + x), ...tried])
+          : r.error ? whyTip(stTag(c, tx), tx + '的原因', [r.error]) : stTag(c, tx); } },
+      { title: '思维链', dataIndex: 'cot', width: 96, render: (v, r) => { if (!v) return html`<span className="muted sm">—</span>`;
+        const redo = r.cot_attempts > 1 ? [`模型带着校验问题自修了 ${r.cot_attempts - 1} 次`] : [];
+        const fixed = r.cot_fixed.map((x) => '程序改对：' + x);
+        const self = v === 'ok' && (redo.length || fixed.length);
+        return whyTip(stTag({ ok: 'green', review: 'amber', failed: 'red' }[v] || 'grey', self ? '自修通过' : { ok: '通过', review: '需复核', failed: '失败' }[v] || v),
+          v === 'failed' ? '思维链没写出来' : v === 'ok' ? '思维链校验没过，自修后通过' : '思维链（感知 + 推理标注）要复核：自修后仍没过的校验',
+          v === 'ok' ? [...fixed, ...redo] : [...(r.cot_problems.length ? r.cot_problems : r.cot_n ? [`有 ${r.cot_n} 处没过校验（详情点这一行看）`] : []), ...fixed, ...redo]); } },
       { title: '景区 / 资料', dataIndex: 'scenic_name', render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div>
           <div className="d ell">${r.attraction_name && r.attraction_name !== v ? r.attraction_name + ' · ' : ''}${r.intent || ''}${r.variant > 1 ? ` · 第 ${r.variant} 版` : ''}</div></div>` },
       { title: '生成结果', dataIndex: 'session_id', width: 220, render: (v, r) => html`<div className="cell-2"><div className="num sm ell">${v || '—'}</div><div className="d ell">${r.turns ? r.turns + ' 条消息' : (r.summary || '')}</div></div>` },
-      { title: '说明', dataIndex: 'flags', render: (v, r) => html`<div className="ell sm" style=${{ color: r.error ? '#c62828' : r.needs_review || r.cot === 'review' ? '#9a5b00' : undefined }}
-          title=${r.error || [...v, ...(r.cot_problems ? [`思维链问题 ${r.cot_problems} 处`] : [])].join('；')}>${r.error || v.join('；') || '—'}</div>` },
+      { title: '说明', dataIndex: 'flags', render: (v, r) => { const all = r.error ? [r.error] : [...v, ...(r.cot === 'ok' ? [] : r.cot_problems.map((x) => '思维链：' + x))];
+        return html`<div className="ell sm" style=${{ color: r.error ? '#c62828' : r.needs_review || r.cot === 'review' ? '#9a5b00' : undefined }} title=${all.join('\n')}>${all.join('；') || '—'}</div>`; } },
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ];
     const toResults = () => go('label', { ds: t.dataset, view: 'results', ...(img || sen ? {} : { run_id: s.run_id || '' }) });
@@ -2353,7 +2367,7 @@
           : html`<div className="ell sm" title=${v}>${v || '—'}</div>`}
         <div className="d ell" title=${r.conclusion}>${r.conclusion}</div></div>` },
       { title: '感知 / 推理', dataIndex: 'steps', width: 96, render: (v, r) => html`<span className="num sm" style=${{ whiteSpace: 'nowrap' }}>${r.perception} / ${v} 步</span>` },
-      { title: '质检', dataIndex: 'needs_review', width: 180, render: (v, r) => html`<div className="cell-2"><div>${tdReview(r)}</div>
+      { title: '质检', dataIndex: 'needs_review', width: 180, render: (v, r) => html`<div className="cell-2"><div>${tdReview(r, r.problems)}</div>
         ${v && r.problems.length ? html`<div className="d ell" style=${{ color: '#9a5b00' }} title=${r.problems.join('；')}>${r.problems.join('；')}</div>` : ''}</div>` },
       { title: '任务', dataIndex: 'run_id', width: 150, render: (v) => html`<a className="num sm ell" style=${{ display: 'block' }} onClick=${(e) => { e.stopPropagation(); setQ({ run_id: v || '' }); }} title="只看这次任务的">${v || '—'}</a>` },
       { title: '时间', dataIndex: 'updated_at', width: 100, render: tdTime },
@@ -2420,7 +2434,7 @@
         <span className=${'d-' + (LB_DEC[c.decision] || 'grey')}>${c.decision === '选中' ? '✓' : c.decision === '排除' ? '✕' : '·'}</span> ${c.no}. ${c.name}${c.role === '来源' ? html` <span className="muted">(来源)</span>` : ''}</div>`)}</div>` },
       { title: '推理描述', dataIndex: 'reasoning_text', render: (v, r) => html`<div className="cell-2"><div className="lb-2l sm" title=${v}>${v || '—'}</div>
         ${r.needs_review && r.flags.length ? html`<div className="d ell" style=${{ color: '#9a5b00' }} title=${r.flags.join('；')}>${r.flags.join('；')}</div>` : ''}</div>` },
-      { title: '质检', dataIndex: 'needs_review', width: 74, render: (v, r) => tdReview(r) },
+      { title: '质检', dataIndex: 'needs_review', width: 74, render: (v, r) => tdReview(r, r.flags) },
       { title: '标注时间', dataIndex: 'labeled_at', width: 100, render: tdTime },
     ];
     const s = sum || {};

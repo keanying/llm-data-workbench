@@ -38,7 +38,7 @@ from workbench.config import settings
 from workbench.repositories import watermark
 from workbench.services.labeling import cot_gen
 from workbench.services.synth import cs_intents, cs_sources
-from workbench.services.synth import cs_synth, refill, scenic_ctrip, scenic_qa
+from workbench.services.synth import cs_synth, refill, scenic_ctrip, scenic_qa, self_fix
 from workbench.services.synth.cs_synth import CHANNELS, MONEY_RE, PERSONAS, TIME_RE, _seeded
 
 PROMPT_VERSION = "cs_expand_v8"  # v8：补充资料加景区用户问答表（标回答年月、老的价格时间不当现在的说）；v7：用上携程资料（票价、优待政策、开放时间、官方电话、服务设施、景区介绍），有资料的设施类主题不再是引导型；v6：先正面回答游客这条问题、不整段照抄资料；资料没有的给咨询电话等能落地的办法；季节和会话日期一致；v5：闲聊进训练集，客服自然接话（多 2 种闲聊情境）；v4：资料有的要明确答、游客只问资料答得了的、条数按资料量封顶、推诿按设定限次（超了重写一次）
@@ -1072,6 +1072,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             rec = {k: rec[k] for k in ["session_id", "channel", "visitor_id", "scenic_id", "scenic_name", "start_time", "related_order_id", "turns",
                                        "end_type", "satisfaction_score", "session_duration_sec", "source"]}
             rec["source"].update(persona=plan["persona"], elapsed=round(time.time() - t0, 1), request_id=meta.get("request_id"))
+            if rec["source"].get("needs_review") and getattr(args, "self_fix", True) and not should_stop():  # 质检没过：模型自查自修
+                ex_["self_fix"] = self_fix.run(rec, self_fix.ref_from_facts(rec["source"].get("facts")), lambda r: (
+                    self_fix.session_flags(r) + quality_flags(row, plan, r) + bad_flags(plan, r)), cfg)
             cot_gen.safe_attach("cs", rec, cfg, run_id, getattr(args, "cot", True), log)  # 附带多模态思维链（再调一次模型）
             return ("ok", row, topic, v, plan, rec, ex_)
         except Exception as e:  # noqa: BLE001
@@ -1119,9 +1122,11 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 f.write(key + "\n")
             stats["ok"] += 1
             stats["review"] += int(g["needs_review"])
+            stats["self_fixed"] = stats.get("self_fixed", 0) + int((g.get("self_fix") or {}).get("status") == "fixed")
             cot_gen.count(stats, cot_res)
             if cot_res and ex_ is not None:
-                ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"))
+                ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"),
+                                     fixed=cot_res.get("fixed") or [], attempts=cot_res.get("attempts"))
         else:
             with f_rej.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(dict(key=key, scenic_id=row["_id"], topic=topic, variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")
@@ -1146,7 +1151,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             if n % 20 == 0:
                 write_stats(out, stats)
             if n % 50 == 0:
-                log(f"  进度：处理 {n} 条，成功 {stats['ok']}（需复核 {stats['review']}），不合格 {stats['rejected']}，调用失败 {stats['failed']}")
+                log(f"  进度：处理 {n} 条，成功 {stats['ok']}（需复核 {stats['review']}，自修好 {stats.get('self_fixed', 0)}），不合格 {stats['rejected']}，调用失败 {stats['failed']}")
         return kind
 
     r = refill.until(todo, one, handle_one, target=target, workers=args.workers, should_stop=should_stop, log=log)
@@ -1187,6 +1192,8 @@ def main(argv=None):
     ap.add_argument("--fact-check", default="", help="只输出景区表自相矛盾字段的清单 CSV（票价倒挂、地址与简介不一致），生成时这些字段不用")
     ap.add_argument("--profile", default=str(settings.rel(settings.browser.profile_dir)), help="读 AI 设置的浏览器目录（数据库里有设置时以数据库为准）")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--no-self-fix", dest="self_fix", action="store_false",
+                    help="质检没过的不做自检自修（默认会：设定改成实际 + 模型自查自修 + 核对改动，修好的不再标需复核）")
     ap.add_argument("--no-cot", dest="cot", action="store_false",
                     help="不附带多模态思维链（默认每条生成后再调一次模型写感知 + 五步推理，存进思维链表 / 批次目录 cot_std.jsonl）")
     args = ap.parse_args(argv)

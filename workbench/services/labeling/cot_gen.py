@@ -255,14 +255,17 @@ def example(task):
 def _items(rec):
     """生成时每个诉求的一级 / 二级（多意图逐个列出）。"""
     c = cs_intents.classify((rec or {}).get("source") or {})
-    return [(x.get("level1"), x.get("level2")) for x in c.get("items") or [] if x.get("level1")]
+    return [(x.get("level1"), x.get("level2")) for x in c.get("items") or []
+            if x.get("level1") and x.get("level1") != cs_intents.NO_INTENT]  # 无业务意图不算诉求：intents 为空、no_business_intent = true
 
 
 def _answer_view(task, std, rec=None):
     out = std["output"]
     if task == "CS":
         v = {"intent_class": out["intent_class"]}
-        if _items(rec):
+        if (out["intent_class"] or {}).get("level1") == cs_intents.NO_INTENT:
+            v["诉求"] = "整段没有业务诉求：intents 给 []，no_business_intent 给 true"
+        elif _items(rec):
             v["各诉求分类（按生成计划，intents 的 category / subcategory 要对得上）"] = [f"{a} / {b}" for a, b in _items(rec)]
         return v
     if task == "NAR":
@@ -281,7 +284,7 @@ def build_prompt(task, std, problems=None, rec=None):
     ex = example(task)
     turn_rule = ("   说轮次一律用 turns[].turn 的值（「第 6 轮」= turns[5]），content、summary 里不写数组下标当轮次；写「第 N 轮是游客 / 客服」前先核对该轮 role。\n"
                  if task == "CS" else "")
-    fix = ("\n【上一次输出没通过校验，请逐条改正后重新输出完整 JSON】\n" + "\n".join(f"- {p}" for p in problems[:20])) if problems else ""
+    fix = ("\n【上一次输出没通过校验：先逐条自查下面的问题出在哪，改正后重新输出完整 JSON（其余写对的部分保持不变）】\n" + "\n".join(f"- {p}" for p in problems[:20])) if problems else ""
     return f"""你是文旅多模态数据标注员。任务：{standard.TASK_NAME[task]}（{TASK_GOAL[task]}）。
 这条数据的标注答案已经确定。请按标注规则写出得到这个答案的「感知 + 五步推理」，作为思维链训练数据；答案里还空着的字段一并填写。
 
@@ -351,6 +354,22 @@ def trim_summary(t, hi=200, lo=80):
     return t[:cut] if cut and standard._chars(t[:cut]) >= lo else t
 
 
+_SLOT_TYPES = {}
+
+
+def _slot_value(k, v):
+    """槽位值按 schema 的类型摆正（不改内容）：要字符串的给了列表 → 用「、」合成一个；要数组的给了字符串 → 按「、，,」拆开。"""
+    if not _SLOT_TYPES:
+        props = standard.schema()["$defs"]["out_cs"]["properties"]["intents"]["items"]["properties"]["slots"]["properties"]
+        _SLOT_TYPES.update({name: d.get("type") for name, d in props.items()})
+    t = _SLOT_TYPES.get(k)
+    if t == "string" and isinstance(v, list):
+        return "、".join(str(x) for x in v if x not in (None, ""))
+    if t == "array" and isinstance(v, str):
+        return [x.strip() for x in re.split(r"[、，,]", v) if x.strip()]
+    return v
+
+
 def assemble(task, base, js):
     """模型返回 → 完整标准 JSON。返回 (std, 组装问题)。字符区间由程序按 quote 在原文里定位。"""
     std, problems = copy.deepcopy(base), []
@@ -414,7 +433,7 @@ def assemble(task, base, js):
             if isinstance(x, dict):
                 y = {k: x[k] for k in keep if k in x}
                 y["no"] = i
-                y["slots"] = {k: v for k, v in (y.get("slots") or {}).items() if v not in (None, "", [], "未知", "无")}
+                y["slots"] = {k: _slot_value(k, v) for k, v in (y.get("slots") or {}).items() if v not in (None, "", [], "未知", "无")}
                 y["answer"] = standard.cs_answer_clean(y.get("answer"))  # T2 回复规则：没有依据就置空
                 if isinstance(y.get("turn"), str) and y["turn"].isdigit():
                     y["turn"] = int(y["turn"])
@@ -445,6 +464,37 @@ _TURN_ROLE = [re.compile(r"第\s*" + _NUMS + r"\s*轮(?:都|均)?(?:是|为)?(�
               re.compile(r"(游客|用户|客服)(?:在)?第\s*" + _NUMS + r"\s*轮")]
 _ROLE = {"游客": "user", "用户": "user", "客服": "agent"}
 _WS = re.compile(r"\s+")
+
+
+def fix_turn_refs(std):
+    """CS 推理里说错轮次的就地改对（不用再调模型）：引的原话只在另一轮出现 → 「第 N 轮」改成那一轮；
+    诉求的 turn 写成了客服轮次 → 改成它前面最近的游客轮次。返回改了什么（记进 source.cot.fixed）。"""
+    turns = {t.get("turn"): t for t in (std.get("raw") or {}).get("turns") or [] if isinstance(t.get("turn"), int)}
+    if not turns:
+        return []
+    norm = lambda v: _WS.sub("", str(v or ""))  # noqa: E731
+    fixes = []
+
+    def rep(m):
+        ns, q = re.findall(r"\d+", m.group(1)), norm(m.group(2))
+        if len(ns) != 1 or q in norm((turns.get(int(ns[0])) or {}).get("text")):
+            return m.group(0)
+        real = [k for k, t in turns.items() if q in norm(t.get("text"))]
+        if len(real) != 1:
+            return m.group(0)
+        fixes.append(f"「{m.group(2)[:12]}」的轮次 第 {ns[0]} 轮 → 第 {real[0]} 轮")
+        return m.group(0).replace(m.group(1), str(real[0]), 1)
+    for x in std["reasoning"]["steps"]:
+        x["content"] = _TURN_QUOTE.sub(rep, x.get("content") or "")
+    std["reasoning"]["summary"] = _TURN_QUOTE.sub(rep, std["reasoning"].get("summary") or "")
+    for x in std["output"].get("intents") or []:
+        n = x.get("turn")
+        if isinstance(n, int) and n in turns and turns[n].get("role") != "user":
+            prev = [k for k in sorted(turns) if k < n and turns[k].get("role") == "user"]
+            if prev:
+                fixes.append(f"意图 {x.get('no')} 的 turn {n}（客服）→ {prev[-1]}（前面最近的游客发言）")
+                x["turn"] = prev[-1]
+    return fixes
 
 
 def turn_problems(std):
@@ -488,7 +538,10 @@ def check(task, std, rec=None):
             problems.append(f"CS 整段分类应为生成时的 {want['level1']} / {want['level2']}，现在是 {(got or {}).get('level1')} / {(got or {}).get('level2')}")
         items = _items(rec)
         mine = [(x.get("category"), x.get("subcategory")) for x in std["output"].get("intents") or []]
-        if items and want and want["level2"] != "多意图超限" and sorted(mine) != sorted(items):
+        if want and want["level1"] == cs_intents.NO_INTENT and (mine or not std["output"].get("no_business_intent")):
+            problems.append(f"CS 整段是无业务意图（{want['level2']}）：intents 应为 []、no_business_intent 应为 true，"
+                            f"现在 intents 是 {'；'.join(f'{a} / {b}' for a, b in mine) or '[]'}")
+        elif items and want and want["level2"] != "多意图超限" and sorted(mine) != sorted(items):
             problems.append(f"CS 各诉求分类应为 {'；'.join(f'{a} / {b}' for a, b in items)}（生成计划），现在是 {'；'.join(f'{a} / {b}' for a, b in mine) or '无'}")
     if task == "CS":
         problems += turn_problems(std)
@@ -501,8 +554,12 @@ def check(task, std, rec=None):
 
 
 # ---------------------------------------------------------------- 调模型
-def label(task, rec, cfg, run_id="", call=None, retries=1):
-    """一条生成记录 → 标准 JSON（带模型写的感知 + 推理）。最多重写 retries 次；返回问题最少的一版。"""
+RETRIES = 2  # 校验没过时带着问题让模型自修几次
+
+
+def label(task, rec, cfg, run_id="", call=None, retries=RETRIES):
+    """一条生成记录 → 标准 JSON（带模型写的感知 + 推理）。程序能改对的就地改（轮次）；校验没过的带着问题让模型自修，最多 retries 次；
+    返回问题最少的一版。"""
     from workbench.core import llm
     call = call or (lambda text: llm.call_json(cfg, text))
     base = skeleton(task, rec, run_id)
@@ -518,19 +575,20 @@ def label(task, rec, cfg, run_id="", call=None, retries=1):
             break
         rids.append((meta or {}).get("request_id"))
         std, extra = assemble(task, base, js if isinstance(js, dict) else {})
+        fixed = fix_turn_refs(std) if task == "CS" else []
         probs = extra + check(task, std, rec)
         if best is None or len(probs) < len(best[1]):
-            best = (std, probs)
+            best = (std, probs, fixed)
         if not probs:
             break
         problems_prev = probs
-    std, probs = best
+    std, probs, fixed = best
     std["meta"].update(model=cfg.get("ai_model") or "", labeled_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     mm = standard.mm_checks(std)
     std["quality"] = {"needs_review": bool(probs), "checks": [{"rule": "标准 JSON 校验（Schema + 任务规则 + 与生成答案一致）", "pass": not probs}] + mm,
                       "flags": probs[:30]}
     return dict(std=std, status="ok" if not probs else "review", problems=probs, elapsed=round(time.time() - t0, 1),
-                attempts=attempts, request_ids=[r for r in rids if r])
+                attempts=attempts, request_ids=[r for r in rids if r], fixed=fixed)
 
 
 def attach(kind, rec, cfg, run_id="", call=None):
@@ -542,6 +600,8 @@ def attach(kind, rec, cfg, run_id="", call=None):
     rec["_cot"] = res
     rec.setdefault("source", {})["cot"] = dict(status=res["status"], dataset=standard.DATASET[task], prompt_version=PROMPT_VERSION,
                                                problems=len(res["problems"]))
+    if res.get("fixed") or res.get("attempts", 1) > 1:  # 自修记录：程序改对的轮次、模型重写了几次
+        rec["source"]["cot"].update(fixed=res.get("fixed") or None, attempts=res.get("attempts"))
     return res
 
 
