@@ -72,7 +72,8 @@ def until(jobs, one, handle, target=0, workers=1, should_stop=lambda: False, log
                     st["streak"] = 0
             fill()
     if target and st["ok"] < target and not st["why"] and not should_stop():
-        st["why"] = f"候选用完了（范围内能生成的都生成过了，不合格的也各重试了 {RETRIES} 次）"
+        st["why"] = ("范围内没有可生成的（都生成过了，或筛选条件下没有资料）" if not st["tried"]
+                     else f"候选用完了（范围内能生成的都生成过了，不合格的也各重试了 {RETRIES} 次）")
     if st["why"] and target and st["ok"] < target and not should_stop():
         log(f"  只生成了 {st['ok']} / {target} 条：{st['why']}")
     return dict(n=st["n"], ok=st["ok"], tried=st["tried"], retried=st["retried"], left=(total - st["tried"] + st["retried"]) if total is not None else None,
