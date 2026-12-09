@@ -52,10 +52,10 @@ cd llm-data-workbench
 | `python run.py cs-rewrite` / `cs-expand` / `guide` | 训练数据：客服对话改写 / 按景区数据扩展 / 讲解评价与个性化讲解（默认每条附带多模态思维链，`--no-cot` 关掉） |
 | `python run.py cot-fill --ds cs\|eval\|narr` | 已生成、还没有思维链的客服 / 讲解数据补写多模态思维链（存思维链表 `dwd_ai_cot_label_di`） |
 | `python run.py fix` | 已交付数据修正（客服会话 / 个性化讲解） |
-| `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` / `import-ticket-price` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 / 景区携程票价与主页详情（`data/ticket/`，客服扩写和 GE / NAR 用） |
+| `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` / `import-ticket-price` / `import-scenic-qa` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 / 景区携程票价与主页详情（`data/ticket/`，客服扩写和 GE / NAR 用）/ 景区用户问答明细（`data/qa/`） |
 | `python run.py import-delivery` | 前身项目的交付数据（`data/delivery/` 的客服会话 / 个性化讲解 / 讲解内容评价 / 游客反馈情感 / 景区景点图片）入库，「原始语料」里可翻看 |
 | `python run.py ensure-tables` | 补齐工作台的表：缺的按项目建表语句建（表 / 字段注释齐全），空表从 `data/` 补数据；`--comments` 把已有表的注释同步成项目的 |
-| `python run.py schema-sql` | 重新生成 `sql/schema.sql`、`sql/schema_ref.sql`（38 张表的建表语句，注释统一取 `workbench/repositories/table_docs.py`；`--check` 只检查） |
+| `python run.py schema-sql` | 重新生成 `sql/schema.sql`、`sql/schema_ref.sql`（39 张表的建表语句，注释统一取 `workbench/repositories/table_docs.py`；`--check` 只检查） |
 | `python run.py field-guide` | 字段手册导出成单个 HTML（`docs/字段手册.html`，离线双击可看；工作台「字段手册」页右上角也能下载） |
 | `python run.py migrate --to mysql://用户@主机:端口/库名` | 数据库迁移：把现有库的表和数据迁到另一个 MySQL 实例 / 库（自动建库建表、分批推数、核对行数、可断点续推；先加 `--dry-run` 看看）；工作台「数据地图」页可选数据源点着迁） |
 | `python run.py dump-page` / `cs-sources` | 抓携程页面结构 / 提取 WOZ 景点对话 |
@@ -139,7 +139,7 @@ cd llm-data-workbench
 说明见 [docs/标注输出标准.md](docs/标注输出标准.md)，Schema 在 `docs/schema/ai_label.schema.json`，样例（15 条，七个数据集，含图片 / 语音 / 录音转写 / 卡片 / 纯文本 / 结构化）在
 `docs/样例/标准JSON_七个数据集.json`，用 `python docs/样例/build_standard_samples.py` 重新生成并校验。
 
-**数据地图**在工作台左侧栏「数据地图」页（`#/dmap`）：工作台用到的全部 38 张 MySQL 表（`config.yaml` 的 `tables` 段 26 张 + `import-ref` 建的参考资料 12 张）按用途分组，看每张表在不在、行数、大小，点开看字段、索引、DDL、阅览数据；勾选表迁到别的数据源（源库没有的表在目标库按项目建表语句建、从 `data/` 补数据）；「补齐缺的表」「同步注释」一键建表补数、统一注释。数据源在「设置 → 数据源」维护（可加多个，密码只存不回显）。见功能手册 §19。
+**数据地图**在工作台左侧栏「数据地图」页（`#/dmap`）：工作台用到的全部 39 张 MySQL 表（`config.yaml` 的 `tables` 段 27 张 + `import-ref` 建的参考资料 12 张）按用途分组，看每张表在不在、行数、大小，点开看字段、索引、DDL、阅览数据；勾选表迁到别的数据源（源库没有的表在目标库按项目建表语句建、从 `data/` 补数据）；「补齐缺的表」「同步注释」一键建表补数、统一注释。数据源在「设置 → 数据源」维护（可加多个，密码只存不回显）。见功能手册 §19。
 
 **字段手册**在工作台左侧栏「字段手册」页（`#/guide`）：七个数据集逐条样例的完整 JSON，鼠标移到字段上看解释（类型、必填、取值、说明、引用了谁 / 被谁引用），移到左侧连线上看引用含义（媒体索引、感知 → 媒体、字符区间 → 原文、推理证据 → 感知 / raw / 候选、输出 → 输入、隐藏字段）。数据来自 `GET /api/label/field-guide`（`workbench/services/labeling/field_guide.py`）。单页离线版：[`docs/字段手册.html`](docs/字段手册.html)（`python run.py field-guide` 重新生成；样例或字段说明改了要重新生成一次）。
 

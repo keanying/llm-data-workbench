@@ -1,4 +1,4 @@
-"""数据访问层 · 表和字段注释：工作台用到的全部 38 张表的表注释、字段注释（唯一口径），以及 6 张客户表的建表语句。
+"""数据访问层 · 表和字段注释：工作台用到的全部 39 张表的表注释、字段注释（唯一口径），以及 6 张客户表的建表语句。
 
     commented(ddl)   给一条 CREATE TABLE 套上这里的注释（已有注释的字段以这里为准，这里没写的保留原注释），一列一行输出
     columns(ddl)     从 CREATE TABLE 里拆出 [(列名, 列定义)]、表注释
@@ -104,6 +104,18 @@ DOCS = {
         "district_name": "区县", "business_area_name": "商圈 / 片区", "attraction_address": "景区地址",
         "poi_type": "POI 类型：景点 / 玩乐 / 娱乐 / 购物 / 校园 / 美食街区", "attraction_level": "景区等级：5A / 4A / 空-无等级",
         "gcj02_lng": "经度（GCJ02）", "gcj02_lat": "纬度（GCJ02）", "ctrip_url": "携程景区页链接",
+    }),
+    "scenic_qa": ("景区用户问答明细表（ODS层）：携程等渠道景区页的用户问答，一行一条提问或回答，按 travel_date（qa_time 的日期）增量；"
+                  "python run.py import-scenic-qa 导入。回答靠 ask_url（含 askId）对到提问", {
+        "scenic_id": "景区ID（关联 dim_prd_scenic_base_yr_f.scenic_id）", "scenic_name": "景区名称",
+        "channel": "渠道。枚举：weibo-微博,douyin-抖音,kuaishou-快手,xiaohongshu-小红书,ctrip-携程,tongcheng-同程",
+        "ask_url": "问答源链接（如 https://you.ctrip.com/asks/detail?askId=19177188；回答行也填所属提问的链接）",
+        "qa_id": "问答ID（qa_type=question 时为携程 askId，qa_type=answer 时为 replyId）",
+        "qa_type": "问答类型。枚举：question-提问,answer-回答",
+        "qa_content": "问答内容（清洗后的纯文本提问标题/正文或用户回答正文）",
+        "qa_time": "问答时间（提问或回答的实际发布时间，UTC+8）",
+        "create_time": "创建时间", "update_time": "更新时间",
+        "travel_date": "分区日期（取 qa_time 对应的 YYYY-MM-DD）",
     }),
     "ticket_price": ("全国景区基础信息与携程实时门票价格及主页详情表（一景区一行，非分区全量；python run.py import-ticket-price 导入。"
                      "客服「按景区数据扩展」用票价 / 优待政策 / 开放时间 / 官方电话 / 服务设施 / 景区介绍，GE / NAR 用景区介绍和开放时间）", {
