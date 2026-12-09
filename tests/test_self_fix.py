@@ -107,6 +107,30 @@ def test_fix_turn_refs_corrects_turn_numbers():
     assert cot_gen.turn_problems(std) == []
 
 
+def test_fix_turn_refs_role_off_by_one():
+    """卡片插了一轮、模型数错一位：「第 5 轮游客…」但第 5 轮是客服卡片，相邻只有第 6 轮是游客 → 改成第 6 轮；说对的不动。"""
+    std = {"raw": {"turns": [dict(turn=1, role="user", text="问一下门票"), dict(turn=2, role="agent", text="您说"), dict(turn=3, role="user", text="网上和现场一样价吗"),
+                             dict(turn=4, role="agent", text="一样，30 元"), dict(turn=5, role="agent", text="[门票卡片] 成人票 ¥30"), dict(turn=6, role="user", text="那就放心了")]},
+           "reasoning": {"steps": [{"no": 1, "content": "第 5 轮是客服发的门票卡片；第 5 轮游客对价格表示放心"}], "summary": ""},
+           "output": {"intents": [{"no": 1, "turn": 3}]}}
+    fixes = cot_gen.fix_turn_refs(std)
+    assert std["reasoning"]["steps"][0]["content"] == "第 5 轮是客服发的门票卡片；第 6 轮游客对价格表示放心" and len(fixes) == 1
+    assert cot_gen.turn_problems(std) == []
+
+
+def test_fix_dup_intents_merges_same_category():
+    """生成计划只有一个「票务政策 / 退改签规则」，模型拆成两条一样的 → 合成一条、槽位互补、整段分类改回单意图。"""
+    rec = dict(source=dict(intent_class=dict(level1="票务政策", level2="退改签规则", items=[dict(level1="票务政策", level2="退改签规则")])))
+    std = {"output": {"intent_class": {"level1": "多意图复合", "level2": "2 个诉求"},
+                      "intents": [dict(no=1, turn=1, category="票务政策", subcategory="退改签规则", slots={"order_id": None}, answer="可以退"),
+                                  dict(no=2, turn=3, category="票务政策", subcategory="退改签规则", slots={"order_id": "123"}, answer=None)]}}
+    fixes = cot_gen.fix_dup_intents(std, rec)
+    o = std["output"]
+    assert len(fixes) == 1 and len(o["intents"]) == 1 and o["intents"][0]["slots"]["order_id"] == "123" and o["intents"][0]["answer"] == "可以退"
+    assert o["intent_class"] == {"level1": "票务政策", "level2": "退改签规则"}
+    assert cot_gen.fix_dup_intents(std, rec) == []  # 没有重复的不动
+
+
 # ---------------------------------------------------------------- 历史需复核：启动后自动修
 def test_review_fix_run_order_and_stats(monkeypatch):
     from workbench.services.labeling import review_fix

@@ -484,9 +484,27 @@ def fix_turn_refs(std):
             return m.group(0)
         fixes.append(f"「{m.group(2)[:12]}」的轮次 第 {ns[0]} 轮 → 第 {real[0]} 轮")
         return m.group(0).replace(m.group(1), str(real[0]), 1)
+
+    def rep_role(m, i):  # 「第 5 轮游客…」但第 5 轮是客服（多半是卡片插了一轮，错位一位）：相邻两轮里只有一轮是这个角色 → 改成那一轮
+        nums, who = (m.group(1), m.group(2)) if i == 0 else (m.group(2), m.group(1))
+        ns = re.findall(r"\d+", nums)
+        if len(ns) != 1 or int(ns[0]) not in turns or turns[int(ns[0])].get("role") == _ROLE[who]:
+            return m.group(0)
+        n = int(ns[0])
+        near = [k for k in (n - 1, n + 1) if k in turns and turns[k].get("role") == _ROLE[who]]
+        if len(near) != 1:
+            return m.group(0)
+        fixes.append(f"说第 {n} 轮是{who}，实际是{'客服' if turns[n].get('role') == 'agent' else '游客'} → 改成第 {near[0]} 轮")
+        return m.group(0).replace(nums, str(near[0]), 1)
+
+    def fix_text(txt):
+        txt = _TURN_QUOTE.sub(rep, txt or "")
+        for i, rx in enumerate(_TURN_ROLE):
+            txt = rx.sub(lambda m, i=i: rep_role(m, i), txt)
+        return txt
     for x in std["reasoning"]["steps"]:
-        x["content"] = _TURN_QUOTE.sub(rep, x.get("content") or "")
-    std["reasoning"]["summary"] = _TURN_QUOTE.sub(rep, std["reasoning"].get("summary") or "")
+        x["content"] = fix_text(x.get("content"))
+    std["reasoning"]["summary"] = fix_text(std["reasoning"].get("summary"))
     for x in std["output"].get("intents") or []:
         n = x.get("turn")
         if isinstance(n, int) and n in turns and turns[n].get("role") != "user":
@@ -494,6 +512,39 @@ def fix_turn_refs(std):
             if prev:
                 fixes.append(f"意图 {x.get('no')} 的 turn {n}（客服）→ {prev[-1]}（前面最近的游客发言）")
                 x["turn"] = prev[-1]
+    return fixes
+
+
+def fix_dup_intents(std, rec):
+    """CS 同一个诉求被拆成两条一样分类的意图（生成计划里这个分类只有一个）→ 合成一条：留前一条，空的槽位 / 回复用后一条补；
+    合完和生成计划对上了就把整段 intent_class 按诉求个数改对。返回改了什么。"""
+    items, out = _items(rec), std["output"]
+    intents = out.get("intents") or []
+    keys = [(x.get("category"), x.get("subcategory")) for x in intents]
+    if not items or len(set(keys)) == len(keys):
+        return []
+    keep, fixes = [], []
+    for x, k in zip(intents, keys):
+        first = next((y for y in keep if (y.get("category"), y.get("subcategory")) == k), None)
+        if first is None or keys.count(k) <= items.count(k):
+            keep.append(x)
+            continue
+        for f, v in (x.get("slots") or {}).items():
+            if v not in (None, "", []) and (first.get("slots") or {}).get(f) in (None, "", []):
+                first.setdefault("slots", {})[f] = v
+        if first.get("answer") in (None, "") and x.get("answer"):
+            first["answer"] = x["answer"]
+        fixes.append(f"意图 {x.get('no')}（{k[0]} / {k[1]}）和意图 {first.get('no')} 是同一个诉求 → 合成一条")
+    if not fixes:
+        return []
+    for i, x in enumerate(keep, 1):
+        x["no"] = i
+    out["intents"] = keep
+    mine = [(x.get("category"), x.get("subcategory")) for x in keep]
+    c = out.get("intent_class")
+    if sorted(mine) == sorted(items) and isinstance(c, dict):
+        exp = cs_intents.make(mine)
+        c.update(level1=exp["level1"], level2=exp["level2"])
     return fixes
 
 
@@ -575,7 +626,7 @@ def label(task, rec, cfg, run_id="", call=None, retries=RETRIES):
             break
         rids.append((meta or {}).get("request_id"))
         std, extra = assemble(task, base, js if isinstance(js, dict) else {})
-        fixed = fix_turn_refs(std) if task == "CS" else []
+        fixed = fix_turn_refs(std) + fix_dup_intents(std, rec) if task == "CS" else []
         probs = extra + check(task, std, rec)
         if best is None or len(probs) < len(best[1]):
             best = (std, probs, fixed)

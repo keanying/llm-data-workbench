@@ -323,3 +323,19 @@ def test_zero_amount_is_not_a_price():
                             channel="线上购票", advance="", include="", note="", updated="2026-12-09")]
     f = E.topic_facts(row, "ticket")
     assert "线上购票起售价 88 元" in f["ticket_products"] and not E.thin("ticket", f)
+
+
+def test_dump_flag_no_false_alarm_on_phone_and_shared_outcomes():
+    """电话被表格软件存坏（8,578,899,…）不当资料；报电话不算照抄；政策里各项共用的「免大门票」「索道半价」不算罗列的项。"""
+    assert E.fmt_value("scenic_tel_consult", "8,578,899,018,170,030,000") is None
+    assert E.fmt_value("scenic_tel_consult", "8.57889901817003E+18") is None
+    assert E.fmt_value("scenic_tel_consult", "0793-7355162") == "0793-7355162"
+    pol = ("儿童：身高1.2米(不含)以下，免费；学生：全日制在校学生，优惠票；老人：65周岁（含）以上，免大门票，索道半价；军人：现役军人，免大门票，索道半价；"
+           "残疾人：持残疾证，免大门票，索道半价；记者：持记者证，免大门票，索道半价；国导：持国导证，免大门票，索道半价；婺源县居民：持身份证，免大门票，索道半价")
+    pl = dict(plan("ticket"), facts={"scenic_tel_consult": "0793-7355162, 0793-7396003, 0793-7255555, 0793-1111111, 0793-2222222, 0793-3333333",
+                                     "ctrip_preferential_policy": pol})
+    rec = dict(turns=[dict(turn=1, role="user", text="老人和小孩要买票吗"),
+                      dict(turn=2, role="agent", text="65 周岁以上老人免大门票、索道半价，1.2 米以下儿童免费，学生买优惠票；电话 0793-7355162、0793-7396003、0793-7255555、0793-1111111、0793-2222222、0793-3333333")])
+    assert E.dump_flag(pl, rec) is None
+    rec["turns"][1]["text"] = "残疾人：持残疾证；记者：持记者证；国导：持国导证；学生：全日制在校学生；老人：65周岁（含）以上；军人：现役军人；婺源县居民：持身份证"  # 原样照搬清单
+    assert "罗列了 7 项" in E.dump_flag(pl, rec)
