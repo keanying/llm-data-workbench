@@ -36,7 +36,7 @@ SCENE = {"门票": "预订购票", "预约": "预订购票", "退改": "订单�
 VAGUE = re.compile(r"不知道|不清楚|没去过|不太了解|不记得|自己查|同问|请问")
 STALE = re.compile(r"\d+(?:\.\d+)?\s*(?:元|块|rmb|RMB)|门票|票价|\d{1,2}\s*[:：点]\s*\d{0,2}")  # 老回答里的价格 / 钟点多半过时
 DATASET = "景区问答"
-COLS = "scenic_id, scenic_name, channel, ask_url, qa_id, qa_type, qa_content, qa_time"
+COLS = "scenic_id, scenic_name, channel, ask_url, qa_id, an_id, qa_type, qa_content, qa_time"
 
 
 def intent_of(q):
@@ -61,8 +61,7 @@ def split_of(ask_id):
 
 
 def _ask_id(q):
-    m = re.search(r"askId=(\d+)", q.get("ask_url") or "")
-    return m.group(1) if m else str(q["qa_id"])
+    return str(q["qa_id"])  # qa_id 就是问题ID（提问行、回答行都填所属问题的 askId）
 
 
 def thread(q, answers):
@@ -83,7 +82,7 @@ def thread(q, answers):
     row = dict(dialogue_id=did, data_type="真实", attraction_name=q.get("scenic_name"), intent_type=intent, source_site_name=ch,
                source_url=q.get("ask_url"), first_question_content=text, first_answer_content=ans, question_time=str(q.get("qa_time") or ""),
                answer_time=str(a.get("qa_time") or ""), source_table="ods_opr_scenic_qa_detail_di", scenic_id=q["scenic_id"],
-               question_id=str(q["qa_id"]), answer_id=str(a["qa_id"]))
+               question_id=str(q["qa_id"]), answer_id=str(a.get("an_id") or ""))
     return dict(id=did, ask_id=aid, row=row, data_type="真实", split=split_of(aid), city=None, attraction_id=None, attraction_name=q.get("scenic_name"),
                 intent=intent, scene=SCENE.get(intent, "游前咨询"), action="none", full=f"游客：{text}\n客服：{ans}", url=q.get("ask_url"),
                 turns=[dict(seq=1, role="游客", text=text, tool=None), dict(seq=2, role="客服", text=ans, tool=None)],
@@ -100,7 +99,7 @@ def group(rows, cap=None):
     """问答明细行 → {scenic_id: [原始对话…]}（新的在前）。cap：每个景区每种意图最多留几条（扩写当补充资料用，不用全留）。"""
     qs, ans = {}, {}
     for r in rows:
-        key = (str(r["scenic_id"]), r.get("ask_url") or str(r["qa_id"]))
+        key = (str(r["scenic_id"]), str(r["qa_id"]))  # 按 scenic_id + qa_id 取一个问题和它的全部回答
         if r["qa_type"] == "question":
             qs[key] = r
         elif r["qa_type"] == "answer":

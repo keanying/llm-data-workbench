@@ -5,12 +5,13 @@ from workbench.services.synth import cs_synth, guide_synth as G, scenic_ctrip as
 
 
 def _q(qid, text, sid="S1", t="2024-05-01 10:00:00", ask=None):
-    return dict(scenic_id=sid, scenic_name="甲景区", channel="ctrip", ask_url=f"https://you.ctrip.com/asks/detail?askId={ask or qid}", qa_id=qid,
-                qa_type="question", qa_content=text, qa_time=t)
+    return dict(scenic_id=sid, scenic_name="甲景区", channel="ctrip", ask_url=f"https://you.ctrip.com/asks/detail?askId={ask or qid}", qa_id=str(ask or qid),
+                an_id="", qa_type="question", qa_content=text, qa_time=t)
 
 
-def _a(qid, ask, text, t="2024-05-02 10:00:00", sid="S1"):
-    return dict(_q(qid, text, sid, t, ask), qa_type="answer")
+def _a(an, ask, text, t="2024-05-02 10:00:00", sid="S1"):
+    """回答行：qa_id 填所属问题ID，an_id 是回答ID。"""
+    return dict(_q(ask, text, sid, t), an_id=str(an), qa_type="answer")
 
 
 def test_thread_picks_fresh_useful_answer():
@@ -46,10 +47,10 @@ def test_load_reads_file_when_no_db(tmp_path, monkeypatch):
     d = tmp_path / "qa"
     d.mkdir()
     head = ",".join(imp.NAMES) + "\n"
-    (d / "x.csv").write_text(head + "S1,甲景区,ctrip,https://you.ctrip.com/asks/detail?askId=9,9,question,几点开门,2025-01-01 08:00:00,,,\n"
-                             "S1,甲景区,ctrip,https://you.ctrip.com/asks/detail?askId=9,10,answer,早上八点半开门,2025-01-02 08:00:00,,,\n"
-                             "S2,乙景区,ctrip,https://you.ctrip.com/asks/detail?askId=11,11,question,几点开门,2025-01-01 08:00:00,,,\n"
-                             "S2,乙景区,ctrip,https://you.ctrip.com/asks/detail?askId=11,12,answer,九点,2025-01-02 08:00:00,,,\n", encoding="utf-8")
+    (d / "x.csv").write_text(head + "S1,甲景区,ctrip,https://you.ctrip.com/asks/detail?askId=9,9,,question,几点开门,2025-01-01 08:00:00,,,\n"
+                             "S1,甲景区,ctrip,https://you.ctrip.com/asks/detail?askId=9,9,10,answer,早上八点半开门,2025-01-02 08:00:00,,,\n"
+                             "S2,乙景区,ctrip,https://you.ctrip.com/asks/detail?askId=11,11,,question,几点开门,2025-01-01 08:00:00,,,\n"
+                             "S2,乙景区,ctrip,https://you.ctrip.com/asks/detail?askId=11,11,12,answer,九点,2025-01-02 08:00:00,,,\n", encoding="utf-8")
     monkeypatch.setattr(imp, "DIR", d)
     out = Q.load(lambda *a: None, use_db=False, ids=["S1"])
     assert list(out) == ["S1"] and out["S1"][0]["intent"] == "开放时间"
