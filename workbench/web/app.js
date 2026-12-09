@@ -1864,7 +1864,7 @@
       chip('错配', v('mismatch')), chip('预检无效', v('invalid')), chip('需复核', v('review'), 'warn'), chip('失败', s.fail || 0, 'bad')]
       : t.action === 'fill' ? [chip('要补写', s.todo ?? '—'), chip('已补写', s.total || 0), chip('通过', s.cot_ok || 0), chip('需复核', s.cot_review || 0, 'warn'),
         chip('失败', s.cot_failed || 0, 'bad'), chip('已有跳过', s.skipped || 0), chip('不符口径', s.outdated || 0)]
-        : [...(c ? [] : [chip('目标', p.count || 0), chip('已生成', s.ok || 0)]), chip('样本需复核', v('review'), 'warn'), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
+        : [...(c ? [] : [chip('目标', p.count || 0), chip('已生成', s.ok || 0)]), chip('样本需复核', v('review'), 'warn'), ...(s.self_fixed ? [chip('自检自修好', s.self_fixed)] : []), chip('不合格', s.rejected || 0, 'warn'), chip('调用失败', s.failed || 0, 'bad'),
           ...(s.skipped ? [chip('跳过·非本景区', s.skipped)] : []), chip('思维链通过', v('cot_ok')), chip('思维链需复核', v('cot_review'), 'warn'),
           c ? chip('没有思维链', c.no_cot || 0, 'bad') : chip('思维链失败', s.cot_failed || 0, 'bad'),
           ...(s.repair && s.repair.total ? [chip('补写', `${fmt(s.repair.ok + s.repair.review)} / ${fmt(s.repair.total)}`)] : [])])];
@@ -1889,13 +1889,18 @@
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ] : [
       { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
-      { title: '样本', dataIndex: 'kind', width: 110, render: (v, r) => { const [c, tx] = CS_KIND[v] || ['grey', v];
-        return r.needs_review ? whyTip(stTag('amber', '需复核'), '样本要复核：生成的对话没完全照设定 / 资料来', r.flags)
+      { title: '样本', dataIndex: 'kind', width: 110, render: (v, r) => { const [c, tx] = CS_KIND[v] || ['grey', v]; const sf = r.self_fix;
+        const tried = sf ? [`自检自修：调用模型 ${sf.calls} 次`, ...sf.actions, ...(sf.self_check || []).map((x) => '模型自查：' + x)] : [];
+        return r.needs_review ? whyTip(stTag('amber', '需复核'), '样本要复核：生成的对话没完全照设定 / 资料来' + (sf ? '（自修后仍没过）' : ''), [...r.flags, ...tried])
+          : sf && sf.status === 'fixed' ? whyTip(stTag('green', '自修通过'), '质检没过，自检自修后通过', [...sf.before.map((x) => '修前：' + x), ...tried])
           : r.error ? whyTip(stTag(c, tx), tx + '的原因', [r.error]) : stTag(c, tx); } },
-      { title: '思维链', dataIndex: 'cot', width: 84, render: (v, r) => (!v ? html`<span className="muted sm">—</span>`
-        : whyTip(stTag({ ok: 'green', review: 'amber', failed: 'red' }[v] || 'grey', { ok: '通过', review: '需复核', failed: '失败' }[v] || v),
-          v === 'failed' ? '思维链没写出来' : '思维链（感知 + 推理标注）要复核：重写后仍没过的校验',
-          v === 'ok' ? [] : r.cot_problems.length ? r.cot_problems : r.cot_n ? [`有 ${r.cot_n} 处没过校验（详情点这一行看）`] : [])) },
+      { title: '思维链', dataIndex: 'cot', width: 96, render: (v, r) => { if (!v) return html`<span className="muted sm">—</span>`;
+        const redo = r.cot_attempts > 1 ? [`模型带着校验问题自修了 ${r.cot_attempts - 1} 次`] : [];
+        const fixed = r.cot_fixed.map((x) => '程序改对：' + x);
+        const self = v === 'ok' && (redo.length || fixed.length);
+        return whyTip(stTag({ ok: 'green', review: 'amber', failed: 'red' }[v] || 'grey', self ? '自修通过' : { ok: '通过', review: '需复核', failed: '失败' }[v] || v),
+          v === 'failed' ? '思维链没写出来' : v === 'ok' ? '思维链校验没过，自修后通过' : '思维链（感知 + 推理标注）要复核：自修后仍没过的校验',
+          v === 'ok' ? [...fixed, ...redo] : [...(r.cot_problems.length ? r.cot_problems : r.cot_n ? [`有 ${r.cot_n} 处没过校验（详情点这一行看）`] : []), ...fixed, ...redo]); } },
       { title: '景区 / 资料', dataIndex: 'scenic_name', render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div>
           <div className="d ell">${r.attraction_name && r.attraction_name !== v ? r.attraction_name + ' · ' : ''}${r.intent || ''}${r.variant > 1 ? ` · 第 ${r.variant} 版` : ''}</div></div>` },
       { title: '生成结果', dataIndex: 'session_id', width: 220, render: (v, r) => html`<div className="cell-2"><div className="num sm ell">${v || '—'}</div><div className="d ell">${r.turns ? r.turns + ' 条消息' : (r.summary || '')}</div></div>` },

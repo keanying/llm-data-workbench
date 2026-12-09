@@ -1019,7 +1019,8 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             stats["review"] += int(g["needs_review"])
             cot_gen.count(stats, cot_res)
             if cot_res and ex_ is not None:
-                ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"))
+                ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"),
+                                     fixed=cot_res.get("fixed") or [], attempts=cot_res.get("attempts"))
         else:
             with f_rej.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(dict(key=key, scenic_id=sid, unit_id=u["unit_id"], variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")

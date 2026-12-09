@@ -48,7 +48,7 @@ from pathlib import Path
 from workbench.core import llm
 from workbench.repositories import watermark
 from workbench.services.labeling import cot_gen
-from workbench.services.synth import cs_intents, refill, scenic_qa
+from workbench.services.synth import cs_intents, refill, scenic_qa, self_fix
 from workbench.config import settings
 
 DATA_DIR = settings.path("data_dir")  # 仓库里带的数据（客服对话包、景区表、讲解包、RedAttractionQA、对话数据集提取）；不填资料目录时用它
@@ -835,6 +835,8 @@ def main(argv=None):
     ap.add_argument("--mysql", action="store_true", help=f"生成结果同时写进 MySQL：{SESSION_TABLE}（会话）、{TURN_TABLE}（轮次）")
     ap.add_argument("--profile", default=str(settings.rel(settings.browser.profile_dir)), help="读 AI 设置的浏览器目录（和工作台共用），默认服务的")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--no-self-fix", dest="self_fix", action="store_false",
+                    help="质检没过的不做自检自修（默认会：设定改成实际 + 模型自查自修 + 核对改动，修好的不再标需复核）")
     ap.add_argument("--no-cot", dest="cot", action="store_false",
                     help="不附带多模态思维链（默认每条生成后再调一次模型写感知 + 五步推理，存进思维链表 / 批次目录 cot_std.jsonl）")
     args = ap.parse_args(argv)
@@ -1175,6 +1177,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             rec["source"].update(persona=persona, elapsed=round(time.time() - t0, 1), request_id=meta.get("request_id"))
             if len(hits) > 1:
                 rec["source"]["other_scenic_ids"] = [h["scenic_id"] for h in hits[1:]]
+            if rec["source"].get("needs_review") and getattr(args, "self_fix", True) and not should_stop():  # 质检没过：模型自查自修
+                ex_["self_fix"] = self_fix.run(rec, self_fix.ref_from_dialog(s), lambda r: (
+                    quality_flags(s, r) + self_fix.session_flags(r) + [f for f in [deflect_flag(r, plan)] if f]), cfg)
             cot_gen.safe_attach("cs", rec, cfg, run_id, getattr(args, "cot", True), log)  # 附带多模态思维链（再调一次模型）
             return ("ok", s, v, rec, ex_)
         except NotRelevant as e:
@@ -1228,9 +1233,11 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 g = rec["source"]
                 stats["ok"] += 1
                 stats["review"] += int(g["needs_review"])
+                stats["self_fixed"] = stats.get("self_fixed", 0) + int((g.get("self_fix") or {}).get("status") == "fixed")
                 cot_gen.count(stats, cot_res)
                 if cot_res and ex_ is not None:
-                    ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"))
+                    ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"),
+                                     fixed=cot_res.get("fixed") or [], attempts=cot_res.get("attempts"))
             else:
                 with f_rej.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(dict(source_dialogue_id=s["id"], variant=v, kind=kind, **rec), ensure_ascii=False) + "\n")
@@ -1242,7 +1249,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                          error=None if kind == "ok" else rec.get("error"), mysql=bool(sql)))
             progress(min(stats["ok"], total) if target else n, total)
             if n % 10 == 0:
-                log(f"  进度：处理 {n} 条，成功 {stats['ok']}（需复核 {stats['review']}），跳过 {stats['skipped']}，不合格 {stats['rejected']}，调用失败 {stats['failed']}")
+                log(f"  进度：处理 {n} 条，成功 {stats['ok']}（需复核 {stats['review']}，自修好 {stats.get('self_fixed', 0)}），跳过 {stats['skipped']}，不合格 {stats['rejected']}，调用失败 {stats['failed']}")
             return kind
 
     r = refill.until(jobs, one, handle, target=target, workers=args.workers, should_stop=should_stop, log=log)

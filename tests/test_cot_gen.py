@@ -256,7 +256,7 @@ def test_label_keeps_best_and_marks_review():
     worse = copy.deepcopy(bad)
     worse["reasoning"]["steps"] = []
     res = cot_gen.label("NAR", gen_record(NAR), CFG, call=fake_llm(bad, worse))
-    assert res["status"] == "review" and res["attempts"] == 2
+    assert res["status"] == "review" and res["attempts"] == 1 + cot_gen.RETRIES == 3  # 带着问题自修 2 次
     assert len(res["std"]["reasoning"]["steps"]) == 5  # 取问题最少的第一版
     q = res["std"]["quality"]
     assert q["needs_review"] and q["checks"][0]["pass"] is False and q["flags"] == res["problems"]

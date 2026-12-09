@@ -206,6 +206,10 @@ def count_item(ds, stats, it):
     src = rec.get("source") or {}
     if k == "ok" and src.get("needs_review"):
         stats["review"] = stats.get("review", 0) + 1
+    if k == "ok" and (src.get("self_fix") or {}).get("status") == "fixed":
+        stats["self_fixed"] = stats.get("self_fixed", 0) + 1
+    if k == "ok" and (src.get("cot") or {}).get("fixed"):
+        stats["cot_fixed"] = stats.get("cot_fixed", 0) + 1
     cs = (src.get("cot") or {}).get("status")
     if k == "ok" and cs:
         stats["cot_" + cs] = stats.get("cot_" + cs, 0) + 1
@@ -226,7 +230,9 @@ def gen_light(it):
                 source_id=src.get("dialogue_id"), summary=summary, attraction_name=src.get("attraction_name"), intent=src.get("intent"),
                 turns=len(rec.get("turns") or []), needs_review=bool((rec.get("source") or {}).get("needs_review")),
                 flags=(rec.get("source") or {}).get("check_flags") or [], elapsed=(it.get("exchange") or {}).get("elapsed"),
-                cot=cot.get("status"), cot_problems=cot_problems, cot_n=cot.get("problems") if isinstance(cot.get("problems"), int) else len(cot_problems))
+                cot=cot.get("status"), cot_problems=cot_problems, cot_n=cot.get("problems") if isinstance(cot.get("problems"), int) else len(cot_problems),
+                cot_fixed=cx.get("fixed") or cot.get("fixed") or [], cot_attempts=cx.get("attempts") or cot.get("attempts"),
+                self_fix=(rec.get("source") or {}).get("self_fix"))
 
 
 def img_light(it):
