@@ -182,3 +182,76 @@ def test_meaningful_content_only():
     assert flag and "照抄" in flag and "罗列" in flag
     sp = cs_synth.plan_session(cs_synth._seeded("season", 1))
     assert f"{sp['start'].month} 月" in cs_synth.plan_rules(sp)
+
+
+def test_ticket_supplement(tmp_path):
+    """补充票种价格：读模板、按景区ID 挂上，门票主题直接报价、出团体票 / 套票情境，算出来的总价不算编。"""
+    import shutil
+    shutil.copy(ROOT / "docs" / "模板" / "景区票价补充模板.csv", tmp_path / "景区票价_示例.csv")
+    tks = E.load_tickets(tmp_path, log=lambda *a: None)
+    assert len(tks) == 6 and tks[0]["price"] == "120"
+    row = {"_id": "PFTSC_EXAMPLE", "_name": "示例山水景区", "scenic_tel_consult": "010-1"}  # 景区表里没有票价
+    E.attach_tickets([row], tks, log=lambda *a: None)
+    f = E.topic_facts(row, "ticket")
+    assert "团体票 90 元" in f["ticket_products"] and "20 人起" in f["ticket_products"] and not E.thin("ticket", f)
+    assert "ticket_products" in E.topic_facts(row, "booking") and "ticket" in E.available(row, ["ticket"])
+    sits = {E.plan_job(row, "ticket", v, {"pool": {}, "woz": None}, 7)["situation"] for v in range(1, 120)}
+    assert any("团体票" in x for x in sits) and any("年卡" in x for x in sits)
+    assert not any("团体票" in x for x in {plan("ticket", v)["situation"] for v in range(1, 60)})  # 没补充票种的景区不出这类情境
+    p = E.plan_job(row, "ticket", 1, {"pool": {}, "woz": None}, 7)
+    assert "票种与价格" in E.build_prompt(row, p) and "推荐最合适的" in E.build_prompt(row, p)
+    rec = dict(turns=[dict(turn=1, role="user", text="两大一小多少钱"), dict(turn=2, role="agent", text="成人票 120 元 × 2 + 儿童票 60 元 = 300 元，买家庭套票 280 元更划算")])
+    assert not [x for x in E.quality_flags(row, p, rec) if "金额" in x] and E.dump_flag(p, rec) is None
+    rec["turns"][1]["text"] = "一共 333 元"
+    assert any("333" in x for x in E.quality_flags(row, p, rec))
+    assert E._snap(row).strftime("%Y-%m-%d") == "2026-11-01"
+
+
+def test_ota_ticket_price_table(tmp_path):
+    """景区携程门票价格维表：表名 / 字段按命名规范；采集原始列名也能导；对不上、离得远、和景区表矛盾的不用；库没有时读本地 CSV。"""
+    from workbench.services.importers import import_ticket_price as tp
+    name = tp.TABLE.strip("`").split(".")[-1]
+    assert name == "dim_prd_scenic_ctrip_ticket_price_f" and "ctrip_price" not in tp.DDL and "ota_ticket_price_amt" in tp.DDL
+    src = ["scenic_id", "scenic_name", "is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt",
+           "ctrip_match_status", "ctrip_price_type_desc", "ctrip_price", "ctrip_market_price", "ctrip_booking_tags", "ctrip_distance_km", "ctrip_fetch_time"]
+    rest = [s for c, s in tp.COLS if s and s not in src] + [c for c, s in tp.COLS if not s and c not in src and c != "ota_platform_code"]
+    head = src + rest
+    data = [["S1", "甲景区", "0", "120", "120", "", "poi_id_exact", "门票", "99", "120", "随买随用,可订今日,随时退,冬日特惠", "0.2", "2026-12-09 02:18:22"],
+            ["S2", "乙景区", "1", "0", "0", "", "poi_id_exact", "免费预约", "", "", "提前3天预约", "0.1", "2026-12-09 02:18:22"],
+            ["S3", "丙景区", "0", "50", "", "", "name_exact_match", "门票", "40", "", "", "30", "2026-12-09 02:18:22"],   # 按名称匹配但离 30 公里
+            ["S4", "丁景区", "1", "", "", "", "poi_id_exact", "门票", "60", "", "", "0.1", "2026-12-09 02:18:22"],          # 景区表免费、OTA 收费
+            ["S5", "戊景区", "0", "", "", "", "unmatched", "", "", "", "", "", "2026-12-09 02:18:22"]]
+    d = tmp_path / "ticket"
+    d.mkdir()
+    with open(d / "dim_prd_scenic_ctrip_ticket_price_f_20261209.csv", "w", encoding="utf-8-sig", newline="") as f:
+        import csv
+        w = csv.writer(f)
+        w.writerow(head)
+        for r in data:
+            w.writerow(r + [""] * len(rest))
+    rows = tp.read_rows(d / "dim_prd_scenic_ctrip_ticket_price_f_20261209.csv")
+    assert len(rows) == 5 and rows[0]["ota_ticket_price_amt"] == "99" and rows[0]["ota_platform_code"] == "ctrip"
+    tks = E.load_ota_tickets(tmp_path, log=lambda *a: None, use_db=False)
+    by = {t["scenic_id"]: t for t in tks}
+    assert set(by) == {"S1", "S2"}
+    assert by["S1"]["name"] == "线上购票起售价" and by["S1"]["price"] == "99" and by["S1"]["list_price"] == "120"
+    assert "当天可订" in by["S1"]["note"] and "随时退" in by["S1"]["note"] and "特惠" not in by["S1"]["note"]
+    assert by["S2"]["price"] == "0" and "需提前预约" in by["S2"]["note"] and "需提前 3 天预约" in by["S2"]["note"]
+    row = {"_id": "S1", "_name": "甲景区", "is_free_flag": 0, "ticket_adult_weekday_amt": 120}
+    E.attach_tickets([row], tks, log=lambda *a: None)
+    f = E.topic_facts(row, "ticket")
+    assert "线上购票起售价 99 元" in f["ticket_products"] and "当天可订" in E.topic_facts(row, "booking")["ticket_products"]
+    p = E.plan_job(row, "ticket", 1, {"pool": {}, "woz": None}, 7)
+    assert "只能说「XX 元起」" in E.build_prompt(row, p)
+
+
+def test_zero_amount_is_not_a_price():
+    """收费景区票价填 0 = 没填：不当「成人票 0 元」给模型，门票主题算单薄（有携程票价时用携程的）。"""
+    row = {"_id": "Z1", "_name": "某收费景区", "is_free_flag": 0, "ticket_adult_weekday_amt": "0.000000", "ticket_adult_peak_amt": 0,
+           "ticket_adult_low_amt": "0", "ticket_combo_amt": "0", "scenic_tel_consult": "010-1"}
+    f = E.topic_facts(row, "ticket")
+    assert not any(k.endswith("_amt") for k in f) and E.thin("ticket", f)
+    row["_tickets"] = [dict(scenic_id="Z1", scenic_name="某收费景区", name="线上购票起售价", price="88", list_price="", who="", min_people="",
+                            channel="线上购票", advance="", include="", note="", updated="2026-12-09")]
+    f = E.topic_facts(row, "ticket")
+    assert "线上购票起售价 88 元" in f["ticket_products"] and not E.thin("ticket", f)

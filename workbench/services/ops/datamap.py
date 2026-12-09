@@ -1,7 +1,7 @@
-"""数据地图：工作台用到的全部 MySQL 表（37 张）按用途分组，看表在不在、行数大小、DDL、字段、索引、阅览数据；
+"""数据地图：工作台用到的全部 MySQL 表（38 张）按用途分组，看表在不在、行数大小、DDL、字段、索引、阅览数据；
 在「设置 → 数据源」维护多个 MySQL 数据源，地图可切换数据源看，也可以选源和目标把表迁过去（建表 + 推数，复用 run.py migrate）。
 
-    表的清单 = config.yaml tables 段的 25 张 + import-ref 建的 12 张参考资料表；地图只展示这些，库里别的表不管。
+    表的清单 = config.yaml tables 段的 26 张 + import-ref 建的 12 张参考资料表；地图只展示这些，库里别的表不管。
     阅览只读；设置表（hq_app_settings，存 AI Key 和数据源密码）不给阅览；评论人 ID / 昵称、头像、详情链接打码；
     列名像 password / secret / token / api_key 的一律打码。数据源密码只存不回显。
 """
@@ -51,6 +51,7 @@ GROUPS = [
         ("guide_eval", T.guide_eval, "GE 讲解评测样本"),
         ("guide_narr", T.guide_narr, "NAR 讲解生成样本"),
         ("watermark", T.watermark, "生成数据水印"),
+        ("ticket_price", T.ticket_price, "景区携程门票价格（客服扩写报价、推荐票型用）"),
     ]),
     ("AI 标注", "标注任务和结果", [
         ("cot_label", T.cot_label, "AI 标注结果（思维链）"),

@@ -1,4 +1,4 @@
-"""数据地图：表清单（37 张，覆盖 config tables 段 + import-ref 参考资料表）、打码、数据源密码不回显、迁移参数校验。"""
+"""数据地图：表清单（38 张，覆盖 config tables 段 + import-ref 参考资料表）、打码、数据源密码不回显、迁移参数校验。"""
 import json
 from pathlib import Path
 
@@ -19,9 +19,9 @@ class FakePrefs(dict):
 def test_catalog_is_all_project_tables():
     cat = dmap.catalog()
     names = [t["name"] for t in cat]
-    assert len(names) == len(set(names)) == 37
+    assert len(names) == len(set(names)) == 38
     keys = {t["key"] for t in cat}
-    assert len(list(settings.tables.keys())) == 25
+    assert len(list(settings.tables.keys())) == 26
     for k in settings.tables.keys():  # config.yaml tables 段每张都在地图上
         assert k in keys and getattr(settings.tables, k).split(".")[-1] in names, k
     refs = set(ref.CS_PK) | {dmap.GUIDE.format(e) for e in ref.GUIDE_COMMENT} | {
@@ -137,5 +137,5 @@ def test_ensure_validation(monkeypatch):
         dmap.start_ensure(p, {"ds": a})
     monkeypatch.setattr(dmap, "_have", lambda src: set())
     pl = dmap.plan({"database": "t1"})
-    assert pl["present"] == 0 and len(pl["missing"]) == 37 and all(m["how"] for m in pl["missing"])
+    assert pl["present"] == 0 and len(pl["missing"]) == 38 and all(m["how"] for m in pl["missing"])
     assert dmap.options({}).comments and not dmap.options({"comments": False}).comments
