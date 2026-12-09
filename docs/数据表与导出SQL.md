@@ -77,6 +77,7 @@
 | `ods_opr_scenic_qa_detail_di` | `scenic_id` + `channel` + `qa_type` + `qa_id` | 景区用户问答明细表（ODS 层，按 `travel_date` = `qa_time` 的日期增量）：一行一条提问或回答。`qa_type=question` 的 `qa_id` 是携程 askId，`answer` 的是 replyId；回答和提问靠 `ask_url`（含 askId）对上。`python run.py import-scenic-qa` 从 `data/qa/` 的 ZIP / CSV 导入（按主键覆盖，重复导入不多行）。`scenic_id` 关联客户景区表 |
 
 关联：`ods_opr_scenic_qa_detail_di.scenic_id` = 客户景区表 `scenic_id`；同一个 `ask_url` 下 `qa_type=question` 的一行是提问，其余是它的回答。
+谁用：客服改写当原始对话、客服扩写当补充资料（整理规则见功能手册第 10、11 节）；不给 GE / NAR 用。
 
 ### 5. 设置
 

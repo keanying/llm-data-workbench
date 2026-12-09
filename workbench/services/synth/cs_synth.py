@@ -48,7 +48,7 @@ from pathlib import Path
 from workbench.core import llm
 from workbench.repositories import watermark
 from workbench.services.labeling import cot_gen
-from workbench.services.synth import cs_intents, refill
+from workbench.services.synth import cs_intents, refill, scenic_qa
 from workbench.config import settings
 
 DATA_DIR = settings.path("data_dir")  # 仓库里带的数据（客服对话包、景区表、讲解包、RedAttractionQA、对话数据集提取）；不填资料目录时用它
@@ -266,6 +266,7 @@ def assemble(src, scenic, variant, js, cfg, rnd, plan=None):
     # 输出 = 目标格式的字段 + 一个 source：指回原始对话，以及改写方式 / 质检结果
     rec["source"] = dict(dialogue_id=src["id"], data_type=src["data_type"], dataset_split_type=src["split"], attraction_id=src["attraction_id"],
                          attraction_name=src["attraction_name"], city=src["city"], intent_type=src["intent"], scene_type=src["scene"],
+                         source_dataset=src.get("dataset") or "客服对话包",
                          source_url=src["url"], variant=variant, generate_method="llm_rewrite", model=cfg.get("ai_model"),
                          prompt_version=PROMPT_VERSION, generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                          is_resolved=(plan["resolved"] if plan else bool(js.get("is_resolved"))), needs_review=bool(flags), check_flags=flags)
@@ -829,6 +830,8 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=3, help="并发请求数，默认 3")
     ap.add_argument("--allow-unmapped", action="store_true", help="对不到客户景区的也生成（scenic_id 为空，景区名用原始的）")
     ap.add_argument("--no-db", action="store_true", help="不连 MySQL（不对景区，等同 --allow-unmapped）")
+    ap.add_argument("--no-scenic-qa", dest="scenic_qa", action="store_false",
+                    help="不用景区用户问答表（ods_opr_scenic_qa_detail_di）当原始对话，只用客服对话包")
     ap.add_argument("--mysql", action="store_true", help=f"生成结果同时写进 MySQL：{SESSION_TABLE}（会话）、{TURN_TABLE}（轮次）")
     ap.add_argument("--profile", default=str(settings.rel(settings.browser.profile_dir)), help="读 AI 设置的浏览器目录（和工作台共用），默认服务的")
     ap.add_argument("--seed", type=int, default=7)
@@ -943,10 +946,55 @@ class NotRelevant(ValueError):
     """模型判断原始问答不是在问这个景区：跳过，不算不合格。"""
 
 
+def qa_sources(args, have=(), log=print):
+    """景区用户问答表 → 原始对话（格式同 load_source，带 _hits = 对到的客户景区）。按表里的 scenic_id 直接对景区，不需要携程 POI 对应关系；
+    have：客服对话包里已有的 dialogue_id，同一问答（同 askId）不重复用。同一个提问挂在几个景区下的，问题里点了名的那个当主景区。"""
+    from workbench.core import db
+    from workbench.repositories import scenic as scenic_repo
+    from workbench.repositories import schema
+    only = [x.strip() for x in (getattr(args, "scenic", "") or "").split(",") if x.strip()]
+    scity = [x.strip() for x in (getattr(args, "scenic_city", "") or "").split(",") if x.strip()]
+    where, params = [], []
+    if only:
+        where.append(f"(s.{schema.C['id']} IN ({','.join(['%s'] * len(only))}) OR s.{schema.C['name']} IN ({','.join(['%s'] * len(only))}))")
+        params += only + only
+    if scity:
+        where.append(f"s.{schema.C['city']} IN ({','.join(['%s'] * len(scity))})")
+        params += scity
+    with db.cursor() as cur:
+        cur.execute(f"""SELECT s.{schema.C['id']} id, s.{schema.C['name']} name, s.{schema.C['city']} city, s.{schema.C['province']} province,
+                        s.{schema.C['alias']} alias, s.{schema.C['core_spots']} spots, s.{schema.POI_INFO} info FROM {schema.SCENIC_TABLE} s"""
+                    + (" WHERE " + " AND ".join(where) if where else ""), params)
+        sc = {}
+        for r in cur.fetchall():
+            pois = scenic_repo._parse_info(r["info"]) if r.get("info") else []
+            own = [r["name"]] + re.split(r"[,，、;；/]", r["alias"] or "") + re.split(r"[,，、;；/]", r["spots"] or "") + [p.get("poiName") for p in pois]
+            sc[str(r["id"])] = dict(scenic_id=str(r["id"]), scenic_name=r["name"], city=r["city"], province=r["province"],
+                                    own=[x.strip() for x in own if x and x.strip()])
+    th = scenic_qa.load(log, use_db=True, ids=list(sc) if (only or scity) else None)
+    by_id = {}
+    for sid, ts in th.items():
+        if sid in sc:
+            for t in ts:
+                if t["id"] not in have:
+                    by_id.setdefault(t["id"], []).append((t, sc[sid]))
+    out = []
+    for did, items in by_id.items():
+        q = items[0][0]["turns"][0]["text"]
+        named = [x for x in items if any(len(o) >= 2 and _core(o) and _core(o) in q for o in x[1]["own"])]
+        items = named + [x for x in items if x not in named]
+        t, main = items[0]
+        out.append(dict(t, city=_short(main["city"]), attraction_name=main["scenic_name"], _hits=[x[1] for x in items]))
+    log(f"景区用户问答当原始对话：{len(out)} 通（客服对话包里已有的同一问答不重复）")
+    return out
+
+
 def select(args, log=print):
     """按条件挑原始对话，并对到我们的景区。返回 (筛选后的原始对话, [(原始对话, 主景区, 全部景区)])。
     scenic：只要这些我们的景区（景区ID 或名称，逗号分隔）；scenic_city：我们景区所在城市（如 北京市）。"""
     src_all = load_source(args.data_dir, log)
+    if getattr(args, "scenic_qa", True) and not args.no_db:  # 景区用户问答表也当原始对话（直接按景区ID 对上）
+        src_all = src_all + qa_sources(args, {s["id"] for s in src_all}, log)
     want = lambda v, x: not v or (x or "") in v.split(",")  # noqa: E731
     src = [s for s in src_all if want(args.data_type, s["data_type"]) and (args.split == "all" or want(args.split, s["split"]))
            and want(args.city, s["city"]) and want(args.intent, s["intent"]) and (s["turns"] or s["full"])]
@@ -954,9 +1002,10 @@ def select(args, log=print):
     only = {x.strip() for x in (getattr(args, "scenic", "") or "").split(",") if x.strip()}
     scity = {x.strip() for x in (getattr(args, "scenic_city", "") or "").split(",") if x.strip()}
     picked, excluded = [], []
-    idx = name_index(args.data_dir, log) if smap and not getattr(args, "keep_other_place", False) else {}
+    has_qa = any("_hits" in s for s in src)
+    idx = name_index(args.data_dir, log) if (smap or has_qa) and not getattr(args, "keep_other_place", False) else {}
     for s in src:
-        hits = smap.get((s["attraction_id"] or "").replace("ctrip_", "")) or []
+        hits = s.get("_hits") or smap.get((s["attraction_id"] or "").replace("ctrip_", "")) or []
         if only or scity:
             hits = [h for h in hits if (not only or h["scenic_id"] in only or h["scenic_name"] in only) and (not scity or h["city"] in scity)]
             if not hits:
