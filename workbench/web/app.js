@@ -1123,7 +1123,7 @@
   // 意图分类（一级 / 二级，多意图逐个列出诉求）；老数据由后端按主题 / 情境 / 原始意图补上
   const csIntent = (c) => !c || !c.level1 ? '—' : html`<b>${c.level1}</b> / ${c.level2}${c.level1 === '多意图复合'
     ? html`<div className="muted">${(c.items || []).map((x, i) => `意图 ${i + 1}：${x.level1} / ${x.level2}`).join('；')}</div>` : ''}`;
-  const GD_KB = [['guide', '景区讲解包'], ['redqa', 'RedAttractionQA'], ['scenic', '景区表基础资料']].map(([value, label]) => ({ value, label }));
+  const GD_KB = [['guide', '景区讲解包'], ['redqa', 'RedAttractionQA'], ['scenic', '景区表基础资料'], ['ctrip', '携程景区介绍']].map(([value, label]) => ({ value, label }));
   const CS_GRADES = ['5A', '4A', '3A', '2A', '1A'].map((x) => ({ value: x, label: x }));
   const ymd = (d) => (d ? `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}` : '');
   const CS_KIND = { ok: ['green', '成功'], skipped: ['grey', '跳过·非本景区'], rejected: ['orange', '不合格'], failed: ['red', '调用失败'], cancelled: ['grey', '未处理'] };
