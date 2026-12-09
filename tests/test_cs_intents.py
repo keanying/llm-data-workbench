@@ -207,42 +207,110 @@ def test_ticket_supplement(tmp_path):
     assert E._snap(row).strftime("%Y-%m-%d") == "2026-11-01"
 
 
-def test_ota_ticket_price_table(tmp_path):
-    """景区携程门票价格维表：表名 / 字段按命名规范；采集原始列名也能导；对不上、离得远、和景区表矛盾的不用；库没有时读本地 CSV。"""
+CTRIP_HEAD = ["scenic_id", "scenic_name", "is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt",
+              "ctrip_match_status", "ctrip_poi_id", "ctrip_price_type_desc", "ctrip_price", "ctrip_market_price", "ctrip_booking_tags", "ctrip_distance_km",
+              "ctrip_fetch_time", "ctrip_intro", "ctrip_open_time", "ctrip_preferential_policy", "ctrip_official_phone", "ctrip_service_facilities"]
+CTRIP_ROWS = [
+    ["S1", "甲景区", "0", "120", "120", "", "poi_id_exact", "11", "门票", "99", "120", "随买随用,可订今日,随时退,冬日特惠", "0.2", "2026-12-09 02:18:22",
+     "甲景区位于某市，是一处湖光山色的景区，湖面开阔、四周群山环绕，春季桃花盛开，秋季层林尽染，是市民周末休闲的好去处。\n观景台：建于山顶，可以俯瞰整个湖面和远处的群山，日出时分景色尤佳。",
+     "全年 08:30-17:00开放（16:30停止入园）；补充说明：特殊活动日请留意官方网站公告",
+     "儿童：1.2米以下，免费；老人：60周岁以上凭身份证，半价；补充说明：以上信息仅供参考，具体信息请以景区当天披露为准。",
+     "票务咨询：0571-1234567",
+     "停车场：名称：甲景区停车场；参考价格：10元/次 | 卫生间：备注：入口处有 | WIFI：账号：jia；密码：12345678；范围：游客中心 | 园内交通：参考价格：20元/人；类型：观光车"],
+    ["S2", "乙景区", "1", "0", "0", "", "poi_id_exact", "12", "免费预约", "", "", "提前3天预约", "0.1", "2026-12-09 02:18:22", "", "", "", "", ""],
+    ["S3", "丙景区", "0", "50", "", "", "name_exact_match", "13", "门票", "40", "", "", "30", "2026-12-09 02:18:22", "丙景区介绍" * 20, "", "", "", ""],
+    ["S4", "丁景区", "1", "", "", "", "poi_id_exact", "14", "门票", "60", "", "", "0.1", "2026-12-09 02:18:22", "", "", "", "", ""],
+    ["S5", "戊景区", "0", "", "", "", "unmatched", "", "", "", "", "", "", "2026-12-09 02:18:22", "", "", "", "", ""]]
+
+
+def _ctrip_csv(tmp_path, detail=True):
+    import csv
     from workbench.services.importers import import_ticket_price as tp
-    name = tp.TABLE.strip("`").split(".")[-1]
-    assert name == "dim_prd_scenic_ctrip_ticket_price_f" and "ctrip_price" not in tp.DDL and "ota_ticket_price_amt" in tp.DDL
-    src = ["scenic_id", "scenic_name", "is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt",
-           "ctrip_match_status", "ctrip_price_type_desc", "ctrip_price", "ctrip_market_price", "ctrip_booking_tags", "ctrip_distance_km", "ctrip_fetch_time"]
-    rest = [s for c, s in tp.COLS if s and s not in src] + [c for c, s in tp.COLS if not s and c not in src and c != "ota_platform_code"]
-    head = src + rest
-    data = [["S1", "甲景区", "0", "120", "120", "", "poi_id_exact", "门票", "99", "120", "随买随用,可订今日,随时退,冬日特惠", "0.2", "2026-12-09 02:18:22"],
-            ["S2", "乙景区", "1", "0", "0", "", "poi_id_exact", "免费预约", "", "", "提前3天预约", "0.1", "2026-12-09 02:18:22"],
-            ["S3", "丙景区", "0", "50", "", "", "name_exact_match", "门票", "40", "", "", "30", "2026-12-09 02:18:22"],   # 按名称匹配但离 30 公里
-            ["S4", "丁景区", "1", "", "", "", "poi_id_exact", "门票", "60", "", "", "0.1", "2026-12-09 02:18:22"],          # 景区表免费、OTA 收费
-            ["S5", "戊景区", "0", "", "", "", "unmatched", "", "", "", "", "", "2026-12-09 02:18:22"]]
+    head = [c for c in CTRIP_HEAD if detail or c not in tp.DETAIL]
+    rest = [c for c in tp.NAMES if c not in CTRIP_HEAD]
     d = tmp_path / "ticket"
-    d.mkdir()
-    with open(d / "dim_prd_scenic_ctrip_ticket_price_f_20261209.csv", "w", encoding="utf-8-sig", newline="") as f:
-        import csv
-        w = csv.writer(f)
-        w.writerow(head)
-        for r in data:
-            w.writerow(r + [""] * len(rest))
-    rows = tp.read_rows(d / "dim_prd_scenic_ctrip_ticket_price_f_20261209.csv")
-    assert len(rows) == 5 and rows[0]["ota_ticket_price_amt"] == "99" and rows[0]["ota_platform_code"] == "ctrip"
-    tks = E.load_ota_tickets(tmp_path, log=lambda *a: None, use_db=False)
+    d.mkdir(exist_ok=True)
+    f = d / "dim_prd_scenic_ctrip_ticket_price_f_20261209.csv"
+    with open(f, "w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(head + rest)
+        for r in CTRIP_ROWS:
+            w.writerow([v for c, v in zip(CTRIP_HEAD, r) if c in head] + [""] * len(rest))
+    return f
+
+
+def test_ctrip_table_and_loader(tmp_path):
+    """携程表：表名 / 字段按给定建表语句（含主页详情 5 列）；旧版没有详情列的文件也能导；对不上、离得远、和景区表矛盾的票价不用；库没有时读本地 CSV。"""
+    from workbench.services.importers import import_ticket_price as tp
+    from workbench.services.synth import scenic_ctrip as C
+    assert tp.TABLE.strip("`").split(".")[-1] == "dim_prd_scenic_ctrip_ticket_price_f"
+    for c in ("ctrip_price", "ctrip_booking_tags", "ctrip_intro", "ctrip_open_time", "ctrip_preferential_policy", "ctrip_official_phone",
+              "ctrip_service_facilities", "idx_match_status_price"):
+        assert c in tp.DDL
+    assert len(tp.NAMES) == 40 and "全国景区基础信息与携程实时门票价格及主页详情表" in tp.DDL
+    rows = tp.read_rows(_ctrip_csv(tmp_path, detail=False))
+    assert len(rows) == 5 and rows[0]["ctrip_price"] == "99" and rows[0]["ctrip_intro"] is None
+    src = C.load(tmp_path, log=lambda *a: None, use_db=False)
+    assert set(src) == {"S1", "S2", "S4"}  # 未匹配的、按名称匹配但离 30 公里的不用
+    tks = [t for r in src.values() for t in C.tickets(r)]
     by = {t["scenic_id"]: t for t in tks}
-    assert set(by) == {"S1", "S2"}
+    assert set(by) == {"S1", "S2"}  # 丁：景区表免费、携程收费 → 不用
     assert by["S1"]["name"] == "线上购票起售价" and by["S1"]["price"] == "99" and by["S1"]["list_price"] == "120"
     assert "当天可订" in by["S1"]["note"] and "随时退" in by["S1"]["note"] and "特惠" not in by["S1"]["note"]
     assert by["S2"]["price"] == "0" and "需提前预约" in by["S2"]["note"] and "需提前 3 天预约" in by["S2"]["note"]
-    row = {"_id": "S1", "_name": "甲景区", "is_free_flag": 0, "ticket_adult_weekday_amt": 120}
+
+
+def test_ctrip_fields_cleaned(tmp_path):
+    """详情字段清洗：去免责话术、WIFI 不给账号密码、设施按用途分组；开放时间和景区表最晚入园对不上的不用。"""
+    from workbench.services.synth import scenic_ctrip as C
+    _ctrip_csv(tmp_path)
+    r = C.load(tmp_path, log=lambda *a: None, use_db=False)["S1"]
+    f = C.fields(r, {"open_time_peak": "8:30", "last_entry_time": "16:30"})
+    assert f["ctrip_open_time"] == "全年 08:30-17:00开放（16:30停止入园）"
+    assert "仅供参考" not in f["ctrip_preferential_policy"] and "以景区" not in f["ctrip_preferential_policy"] and "半价" in f["ctrip_preferential_policy"]
+    assert f["ctrip_fac_parking"].startswith("名称：甲景区停车场") and "观光车" in f["ctrip_fac_transport"]
+    assert "卫生间" in f["ctrip_fac_service"] and "WIFI：有" in f["ctrip_fac_service"] and "12345678" not in f["ctrip_fac_service"] and "账号" not in f["ctrip_fac_service"]
+    assert f["ctrip_official_phone"] == "票务咨询：0571-1234567" and f["ctrip_intro"].startswith("甲景区位于某市")
+    assert "ctrip_open_time" not in C.fields(r, {"open_time_peak": "8:30", "last_entry_time": "16:00"})  # 最晚入园 16:00 ≠ 16:30 停止入园
+    assert "ctrip_open_time" not in C.fields(r, {"open_time_peak": "9:00"})  # 开门时间对不上
+
+
+def test_cs_uses_ctrip_details(tmp_path):
+    """客服扩写：携程资料进对应主题；服务设施 / 园内交通有资料后不再是引导型（去掉「未收录」、不打 3 成折扣）；只有携程介绍的景区也能出景区介绍。"""
+    from workbench.services.synth import scenic_ctrip as C
+    _ctrip_csv(tmp_path)
+    row = {"_id": "S1", "_name": "甲景区", "_city": "某市", "is_free_flag": 0, "ticket_adult_weekday_amt": 120, "open_time_peak": "8:30",
+           "close_time_peak": "17:00", "last_entry_time": "16:30", "scenic_tel_consult": "0571-7654321"}
+    tks = C.attach([row], tmp_path, log=lambda *a: None, use_db=False)
     E.attach_tickets([row], tks, log=lambda *a: None)
-    f = E.topic_facts(row, "ticket")
-    assert "线上购票起售价 99 元" in f["ticket_products"] and "当天可订" in E.topic_facts(row, "booking")["ticket_products"]
-    p = E.plan_job(row, "ticket", 1, {"pool": {}, "woz": None}, 7)
-    assert "只能说「XX 元起」" in E.build_prompt(row, p)
+    assert "半价" in E.topic_facts(row, "ticket")["ctrip_preferential_policy"] and "16:30停止入园" in E.topic_facts(row, "hours")["ctrip_open_time"]
+    assert "10元/次" in E.topic_facts(row, "traffic")["ctrip_fac_parking"] and "0571-1234567" in E.topic_facts(row, "contact")["ctrip_official_phone"]
+    assert "ctrip_intro" in E.topic_facts(row, "intro")  # 景区表没有简介，有携程介绍也生成
+    f = E.topic_facts(row, "service")
+    assert "服务设施资料" not in f and "卫生间" in f["ctrip_fac_service"]
+    p = E.plan_job(row, "service", 1, {"pool": {}, "woz": None, "qa": {}}, 7)
+    assert not E.guided(p) and "照它具体答" in E.build_prompt(row, p) and "资料里没有卫生间" not in E.build_prompt(row, p)
+    assert "政策说明" in E.topic_facts(row, "policy") and "除了「优待政策」" in E.topic_facts(row, "policy")["政策说明"]
+    assert all(t in E.available(row, list(E.TOPICS)) for t in ("service", "inpark_transport"))  # 有资料不打折
+    bare = {"_id": "X", "_name": "某景区", "_city": "某市", "scenic_tel_consult": "1"}
+    assert "服务设施资料" in E.topic_facts(bare, "service") and E.guided(E.plan_job(bare, "service", 1, {"pool": {}, "woz": None, "qa": {}}, 7))
+    assert E._snap(row).strftime("%Y-%m-%d") == "2026-12-09"
+
+
+def test_guide_uses_ctrip_intro(tmp_path):
+    """GE / NAR：携程景区介绍做知识单元（小标题当条目名），参观须知在景区表没有最晚入园时用携程开放时间。"""
+    from types import SimpleNamespace
+    from workbench.services.synth import guide_synth as G
+    _ctrip_csv(tmp_path)
+    row = {"_id": "S1", "_name": "甲景区", "_city": "某市", "open_time_peak": "8:30", "scenic_main_type": "自然风光"}
+    args = SimpleNamespace(kb="ctrip", data_dir=str(tmp_path), ticket_db=False)
+    us = G.load_units(args, [row], log=lambda *a: None)["S1"]
+    u = us[0]
+    assert u["kind"] == "ctrip" and G.kb_id(u) == "CTP_S1" and u["version"] == "2026-12-09" and u["sources"][0]["publisher"] == "携程景区主页"
+    assert [f["attr"] for f in u["facts"]] == ["景区介绍", "观景台"] and u["facts"][1]["value"].startswith("建于山顶")
+    assert len(G.pad_facts(u, row)) >= 3
+    assert any("16:30停止入园" in x for x in G.visit_rules_for(row))
+    assert "携程景区主页" in G.eval_prompt(row, u, G.plan_item("eval", row, u, 1, 7))
 
 
 def test_zero_amount_is_not_a_price():

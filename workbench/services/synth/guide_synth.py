@@ -4,6 +4,8 @@
     guide   景区讲解包：每条讲解（一个景点 / 主题）的事实，带出处（data/guide/）
     redqa   RedAttractionQA：能唯一对到景区的段落，每 5 条一组（data/redqa/）
     scenic  客户景区表的基础资料：简介、等级、称号、文保、主要景点、面积、山水、游玩时长、季节（景区本体）
+    ctrip   携程景区主页的景区介绍（表 dim_prd_scenic_ctrip_ticket_price_f，先查库、没有读 data/ticket/ 的 CSV）：按段落 / 小标题拆成知识条目
+参观须知（NAR）：景区表的最晚入园、特殊开放规则；景区表没有最晚入园时用携程开放时间（和景区表对不上的不用）。
 
 ① 讲解内容评价：guide_clip 按标注手册 5.2.1（clip_id / source / guide_id / duration_sec / asr_confidence / media_url / asr_text / collect_time），
    asr_text 由模型按知识库写（合成，没有真实音频），collect_time 晚于 kb_version。问题配比：单点数值偏差 40% / 多点事实错误 25% /
@@ -36,15 +38,16 @@ from workbench.repositories import watermark
 from workbench.services.labeling import cot_gen
 from workbench.services.synth import cs_expand
 from workbench.services.synth import cs_sources
-from workbench.services.synth import cs_synth
+from workbench.services.synth import cs_synth, scenic_ctrip
 from workbench.services.synth.cs_synth import _seeded
 
 PROMPT_VERSION = {"eval": "guide_eval_v1", "narr": "guide_narr_v1"}
 OUT_ROOT = cs_synth.OUT_ROOT
 EVAL_TABLE = settings.tables.guide_eval  # config.yaml tables 段
 NARR_TABLE = settings.tables.guide_narr
-KB_SOURCES = ("guide", "redqa", "scenic")
-KB_NAME = {"guide": "景区讲解包（公开资料整理，带出处）", "redqa": "RedAttractionQA（公开数据集）", "scenic": "客户景区基础表"}
+KB_SOURCES = ("guide", "redqa", "scenic", "ctrip")
+KB_NAME = {"guide": "景区讲解包（公开资料整理，带出处）", "redqa": "RedAttractionQA（公开数据集）", "scenic": "客户景区基础表",
+           "ctrip": "携程景区主页（景区介绍）"}
 TASK_NAME = {"eval": "讲解内容评价", "narr": "子景点个性化讲解生成"}
 
 # ---------------------------------------------------------------- 知识单元
@@ -77,6 +80,44 @@ def _scenic_unit(row):
                 sources=[dict(source_id=f"{row['_id']}", url=None, title=row["_name"], publisher="客户景区基础表", type="客户数据")])
 
 
+CTRIP_HEAD = re.compile(r"^([^：:，。、！？；\s]{2,14})[：:]\s*(.{8,})$")  # 「生长的天际线：展项位于……」→ 条目名 + 内容
+CTRIP_MIN = 80  # 介绍太短（不到 80 字）不成单元
+
+
+def _ctrip_unit(row):
+    """携程景区介绍 → 一个知识单元：一段一条（有「小标题：」的用小标题当条目名），长段按句拆到 150 字以内，最多 10 条。"""
+    r = row.get("_ctrip") or {}
+    text = str(r.get("ctrip_intro") or "").strip()
+    if len(re.sub(r"\s", "", text)) < CTRIP_MIN:
+        return None
+    facts = []
+    for para in [p.strip() for p in re.split(r"\n+", text) if p.strip()]:
+        m = CTRIP_HEAD.match(para)
+        attr, body = (m.group(1), m.group(2)) if m else ("景区介绍", para)
+        parts, cur = [], ""
+        for sent in re.findall(r"[^。！？]+[。！？]?", body):
+            if cur and len(cur) + len(sent) > 150:
+                parts.append(cur)
+                cur = ""
+            cur += sent
+        if cur:
+            parts.append(cur)
+        for x in parts:
+            x = x.strip()
+            if len(x) >= 8:
+                n = sum(1 for f in facts if f["attr"].split("（")[0] == attr)
+                facts.append(dict(seq=len(facts) + 1, attr=attr if n == 0 else f"{attr}（{n + 1}）", value=x[:200], source_ids=[f"{row['_id']}:ctrip_intro"]))
+        if len(facts) >= 10:
+            break
+    if len(facts) < 2:
+        return None
+    poi = r.get("ctrip_poi_id")
+    return dict(unit_id=f"ctrip:{row['_id']}", kind="ctrip", spot=row["_name"], relation="", topic="景区介绍", title="", scope="", facts=facts[:10],
+                poi_id=poi, version=str(r.get("ctrip_fetch_time") or "")[:10] or None,
+                sources=[dict(source_id=f"ctrip:{poi}" if poi else f"ctrip:{row['_id']}", url=r.get("ctrip_detail_url"),
+                              title=r.get("ctrip_poi_name") or row["_name"], publisher="携程景区主页", type="OTA")])
+
+
 def _kb(args):
     k = [x.strip() for x in (getattr(args, "kb", "") or "").split(",") if x.strip() in KB_SOURCES]
     return k or list(KB_SOURCES)
@@ -95,6 +136,13 @@ def load_units(args, rows, log=print):
             units.setdefault(sid, []).extend(us)
     ids = {r["_id"] for r in rows}
     units = {sid: us for sid, us in units.items() if sid in ids}
+    if not any("_ctrip" in r for r in rows):  # 携程资料：介绍做知识单元，开放时间进参观须知
+        scenic_ctrip.attach(rows, args.data_dir, log, use_db=getattr(args, "ticket_db", True))
+    if "ctrip" in kb:
+        for r in rows:
+            u = _ctrip_unit(r)
+            if u:
+                units.setdefault(r["_id"], []).append(u)
     if "scenic" in kb:
         for r in rows:
             u = _scenic_unit(r)
@@ -224,13 +272,14 @@ def pad_facts(u, row):
     facts = list(u["facts"])[:10]
     if len(facts) >= 6:
         return facts
-    if u["kind"] == "scenic":  # 景区本体：补景区表里其他真实字段
+    if u["kind"] in ("scenic", "ctrip"):  # 景区本体：补景区表里其他真实字段
         for col, label in (("scenic_address", "地址"), ("open_status_type", "开放状态"), ("special_open_rule_desc", "特殊开放规则"),
                            ("scenic_feature_tags", "特色"), ("scenic_sub_type", "细分类型"), ("guide_language_type", "讲解语种")):
             v = cs_expand.fmt_value(col, row.get(col))
             if v and len(facts) < 6 and col not in {x["field"] for x in cs_expand.row_conflicts(row)}:
                 facts.append(dict(seq=f"S{len(facts) + 1}", attr=label, value=v, source_ids=[f"{row['_id']}:{col}"]))
-        return facts
+        if u["kind"] == "scenic" or len(facts) >= 6:
+            return facts  # 携程介绍还不够 6 条：接着补所在地区、景区类型
     place = "".join(dict.fromkeys(x for x in [row.get("province_name"), row.get("city_name"), row.get("district_name")] if x))
     extra = [("所属景区", row["_name"] + (f"（{row.get('scenic_grade_level')}）" if row.get("scenic_grade_level") else "")),
              ("所在地区", place), ("景区类型", cs_expand.fmt_value("scenic_main_type", row.get("scenic_main_type")))]
@@ -454,6 +503,9 @@ def visit_rules_for(row):
     s = cs_expand.fmt_value("special_open_rule_desc", row.get("special_open_rule_desc"))
     if s:
         r.append(s if len(s) <= 80 else s[:78] + "…")
+    c = row.get("ctrip_open_time")  # 携程开放时间（已去掉和景区表对不上的）：景区表没有最晚入园时补上
+    if c and not t:
+        r.append("开放时间：" + (c if len(c) <= 80 else c[:78] + "…"))
     return r
 
 
@@ -558,7 +610,8 @@ def plan_item(task, row, u, v, seed):
 
 
 def kb_id(u):
-    return {"guide": u["unit_id"], "redqa": u["unit_id"].replace("redqa:", "RQA_").replace(":", "_"), "scenic": u["unit_id"].replace("scenic:", "SCN_")}[u["kind"]]
+    return {"guide": u["unit_id"], "redqa": u["unit_id"].replace("redqa:", "RQA_").replace(":", "_"), "scenic": u["unit_id"].replace("scenic:", "SCN_"),
+            "ctrip": u["unit_id"].replace("ctrip:", "CTP_")}[u["kind"]]
 
 
 def kb_version(u):
@@ -590,7 +643,7 @@ def build_record(task, row, u, v, plan, js, cfg):
         dur = max(20, round(n_chars / 4.5 * plan["rnd"].uniform(0.97, 1.03)))  # 约 4.5 字 / 秒；不短于 20 秒（手册 5.3.1 R4）
         if n_chars < 90:
             flags.append(f"讲解只有 {n_chars} 字（不到 20 秒）")
-        poi_id = _int(u.get("poi_id")) or (_main_poi(row) if u["kind"] == "scenic" or u["spot"] == row["_name"] else None)
+        poi_id = _int(u.get("poi_id")) or (_main_poi(row) if u["kind"] in ("scenic", "ctrip") or u["spot"] == row["_name"] else None)
         rec = {"eval_task_id": plan["eval_id"],
                "poi": dict(poi_id=poi_id, poi_name=u["spot"], scenic_id=row["_id"], **_place(row)),
                "kb_entry": dict(kb_id=kb_id(u), kb_version=kb_version(u), source=KB_NAME[u["kind"]], facts=facts, coverage=coverage(plan["facts"]), gaps=gaps),
@@ -1002,7 +1055,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", choices=["eval", "narr"], required=True, help="eval = 讲解内容评价；narr = 子景点个性化讲解")
     ap.add_argument("--data-dir", default=str(cs_synth.DATA_DIR), help="资料目录，默认仓库里的 data/")
-    ap.add_argument("--kb", default="", help="知识来源，逗号分隔：guide,redqa,scenic；默认全部")
+    ap.add_argument("--kb", default="", help="知识来源，逗号分隔：guide,redqa,scenic,ctrip；默认全部")
     ap.add_argument("--out", default="")
     ap.add_argument("--scenic", default="")
     ap.add_argument("--scenic-city", default="")

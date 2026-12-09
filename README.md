@@ -52,7 +52,7 @@ cd llm-data-workbench
 | `python run.py cs-rewrite` / `cs-expand` / `guide` | 训练数据：客服对话改写 / 按景区数据扩展 / 讲解评价与个性化讲解（默认每条附带多模态思维链，`--no-cot` 关掉） |
 | `python run.py cot-fill --ds cs\|eval\|narr` | 已生成、还没有思维链的客服 / 讲解数据补写多模态思维链（存思维链表 `dwd_ai_cot_label_di`） |
 | `python run.py fix` | 已交付数据修正（客服会话 / 个性化讲解） |
-| `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 |
+| `python run.py import-scenic` / `import-master` / `import-candidates` / `import-ref` / `import-ticket-price` | 导入客户景区表 / 携程主档 / 离线候选 / 参考资料 / 景区携程票价与主页详情（`data/ticket/`，客服扩写和 GE / NAR 用） |
 | `python run.py import-delivery` | 前身项目的交付数据（`data/delivery/` 的客服会话 / 个性化讲解 / 讲解内容评价 / 游客反馈情感 / 景区景点图片）入库，「原始语料」里可翻看 |
 | `python run.py ensure-tables` | 补齐工作台的表：缺的按项目建表语句建（表 / 字段注释齐全），空表从 `data/` 补数据；`--comments` 把已有表的注释同步成项目的 |
 | `python run.py schema-sql` | 重新生成 `sql/schema.sql`、`sql/schema_ref.sql`（38 张表的建表语句，注释统一取 `workbench/repositories/table_docs.py`；`--check` 只检查） |
