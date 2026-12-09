@@ -1179,14 +1179,38 @@
       ${json('目标格式 + source')}</div>`;
   }
 
+  /** 自检修复任务的一条：没有原始资料 / 提示词，显示修了什么 + 修后的样本 */
+  function FixItemView({ rec, ex }) {
+    if (!rec) return html`<${Notice} title="这一条没有结果" err="没有返回修复后的样本" />`;
+    const g = rec.source || {}, sf = g.self_fix, cot = ex.cot || {};
+    const list = (title, xs) => (xs && xs.length ? html`<div style=${{ marginTop: 8 }}><div className="muted sm">${title}</div>
+      <ul className="sm" style=${{ margin: '4px 0 0', paddingLeft: 18 }}>${xs.map((x, i) => html`<li key=${i}>${typeof x === 'string' ? x : JSON.stringify(x)}</li>`)}</ul></div>` : '');
+    const st = { ok: '通过', review: '需复核', failed: '失败' };
+    return html`<div className="xchg">
+      <div className="col">
+        <h4>① 样本自检自修 <span className="muted">${sf ? (sf.status === 'fixed' ? '修好了' : '修后仍需复核') : '这一轮没改样本'}</span></h4>
+        ${sf ? html`${list('修之前的问题', sf.before)}${list('改了什么', sf.actions)}${list('模型自查出的问题', sf.self_check)}
+          ${(g.check_flags || []).length ? list('仍没过的检查', g.check_flags) : ''}` : html`<div className="muted sm">只重写了思维链</div>`}
+        <h4 style=${{ marginTop: 14 }}>② 思维链 <span className="muted">${st[cot.status] || cot.status || '没有重写'}${cot.attempts > 1 ? ` · 模型自修 ${cot.attempts - 1} 次` : ''}</span></h4>
+        ${list('程序改对', cot.fixed)}${list('仍没过的校验', cot.problems)}
+        ${cot.status === 'ok' && !(cot.fixed || []).length ? html`<div className="muted sm">按当前口径重写后通过</div>` : ''}
+      </div>
+      <div className="col" style=${{ flex: 2 }}>
+        <h4>③ 修复后的样本 <span className="muted">${rec.session_id || rec.eval_task_id || rec.request_id || ''}</span></h4>
+        <${RecordView} rec=${rec} />
+      </div>
+    </div>`;
+  }
+
   function CsItemSheet({ jobId, n, onClose, url }) {
     const [d, setD] = useState(null);
     useEffect(() => { setD(null); if (n) api(url ? `${url}/${n}` : `/api/cs/item/${jobId}/${n}`).then(setD).catch((e) => setD({ error: e.message })); }, [jobId, n, url]);
     const rec = d && d.record, src = d && d.source, ex = (d && d.exchange) || {};
     const expand = src && (src.mode === 'expand' || (src.mode || '').startsWith('guide_'));
     return html`<${SideSheet} visible=${!!n} onCancel=${onClose} closeOnEsc width=${1100}
-      title=${d && src ? (expand ? `数据交换 · ${src.scenic_name} · ${src.topic_name} 第 ${d.variant} 版` : `数据交换 · ${src.dialogue_id} 第 ${d.variant} 版`) : '数据交换'}>
-      ${!d ? html`<${Spin} />` : d.error && !src ? html`<${Notice} title="读不到这一条的数据交换" err=${d.error} />` : html`
+      title=${d && src ? (expand ? `数据交换 · ${src.scenic_name} · ${src.topic_name} 第 ${d.variant} 版` : `数据交换 · ${src.dialogue_id} 第 ${d.variant} 版`) : d && rec ? `自检修复 · ${rec.session_id || rec.eval_task_id || rec.request_id || ''}` : '数据交换'}>
+      ${!d ? html`<${Spin} />` : d.error && !src ? html`<${Notice} title="读不到这一条的数据交换" err=${d.error} />`
+        : !src ? html`<${FixItemView} rec=${rec} ex=${ex} />` : html`
       <div className="xchg">
         ${expand ? html`<div className="col">
           <h4>① ${src.knowledge ? '讲解资料' : '景区资料'} <span className="muted">${src.scenic_id} · ${src.city || ''} · ${src.knowledge ? src.knowledge.spot : '景区表'}</span></h4>
