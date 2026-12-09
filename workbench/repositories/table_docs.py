@@ -106,11 +106,12 @@ DOCS = {
         "gcj02_lng": "经度（GCJ02）", "gcj02_lat": "纬度（GCJ02）", "ctrip_url": "携程景区页链接",
     }),
     "scenic_qa": ("景区用户问答明细表（ODS层）：携程等渠道景区页的用户问答，一行一条提问或回答，按 travel_date（qa_time 的日期）增量；"
-                  "python run.py import-scenic-qa 导入。回答靠 ask_url（含 askId）对到提问", {
+                  "python run.py import-scenic-qa 导入。按 scenic_id + qa_id 取一个问题和它的全部回答，问 / 答用 qa_type 区分", {
         "scenic_id": "景区ID（关联 dim_prd_scenic_base_yr_f.scenic_id）", "scenic_name": "景区名称",
         "channel": "渠道。枚举：weibo-微博,douyin-抖音,kuaishou-快手,xiaohongshu-小红书,ctrip-携程,tongcheng-同程",
         "ask_url": "问答源链接（如 https://you.ctrip.com/asks/detail?askId=19177188；回答行也填所属提问的链接）",
-        "qa_id": "问答ID（qa_type=question 时为携程 askId，qa_type=answer 时为 replyId）",
+        "qa_id": "问题ID（提问行与回答行均填所属问题的 askId，可直接按 scenic_id + qa_id 关联问题与全部回答）",
+        "an_id": "回答ID（qa_type=question 时为空字符串；qa_type=answer 时为携程回答 replyId）",
         "qa_type": "问答类型。枚举：question-提问,answer-回答",
         "qa_content": "问答内容（清洗后的纯文本提问标题/正文或用户回答正文）",
         "qa_time": "问答时间（提问或回答的实际发布时间，UTC+8）",

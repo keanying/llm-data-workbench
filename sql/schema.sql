@@ -138,19 +138,21 @@ CREATE TABLE IF NOT EXISTS ods_opr_scenic_qa_detail_di (
   scenic_name VARCHAR(255) DEFAULT NULL COMMENT '景区名称',
   channel VARCHAR(20) NOT NULL COMMENT '渠道。枚举：weibo-微博,douyin-抖音,kuaishou-快手,xiaohongshu-小红书,ctrip-携程,tongcheng-同程',
   ask_url VARCHAR(255) DEFAULT NULL COMMENT '问答源链接（如 https://you.ctrip.com/asks/detail?askId=19177188；回答行也填所属提问的链接）',
-  qa_id BIGINT(20) NOT NULL COMMENT '问答ID（qa_type=question 时为携程 askId，qa_type=answer 时为 replyId）',
+  qa_id VARCHAR(64) NOT NULL COMMENT '问题ID（提问行与回答行均填所属问题的 askId，可直接按 scenic_id + qa_id 关联问题与全部回答）',
+  an_id VARCHAR(64) NOT NULL DEFAULT '' COMMENT '回答ID（qa_type=question 时为空字符串；qa_type=answer 时为携程回答 replyId）',
   qa_type VARCHAR(16) NOT NULL COMMENT '问答类型。枚举：question-提问,answer-回答',
   qa_content TEXT DEFAULT NULL COMMENT '问答内容（清洗后的纯文本提问标题/正文或用户回答正文）',
   qa_time DATETIME DEFAULT NULL COMMENT '问答时间（提问或回答的实际发布时间，UTC+8）',
   create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   travel_date DATE NOT NULL COMMENT '分区日期（取 qa_time 对应的 YYYY-MM-DD）',
-  PRIMARY KEY (scenic_id, channel, qa_type, qa_id),
+  PRIMARY KEY (scenic_id, channel, qa_id, qa_type, an_id),
+  KEY idx_qa_id (qa_id),
+  KEY idx_scenic_qa (scenic_id, qa_id),
   KEY idx_travel_date (travel_date),
   KEY idx_scenic_date (scenic_id, travel_date),
-  KEY idx_qa_time (qa_time),
-  KEY idx_ask_url (ask_url(64))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='景区用户问答明细表（ODS层）：携程等渠道景区页的用户问答，一行一条提问或回答，按 travel_date（qa_time 的日期）增量；python run.py import-scenic-qa 导入。回答靠 ask_url（含 askId）对到提问';
+  KEY idx_qa_time (qa_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='景区用户问答明细表（ODS层）：携程等渠道景区页的用户问答，一行一条提问或回答，按 travel_date（qa_time 的日期）增量；python run.py import-scenic-qa 导入。按 scenic_id + qa_id 取一个问题和它的全部回答，问 / 答用 qa_type 区分';
 
 CREATE TABLE IF NOT EXISTS dwd_cus_cs_session_di (
   session_id VARCHAR(64) NOT NULL COMMENT '会话ID，如 cs_20260815_000231',
