@@ -299,30 +299,20 @@ def units_of(mode, pv):
 
 
 def auto_plan(mode, units, done, need, prev=None):
-    """按目标条数配置数量：返回 {limit, variants}（改写的 limit 是取几通，其他是本次最多几条）；没得可加返回 None。
+    """按目标条数配置数量：返回 {limit, variants}（改写的 limit 是取几通、目标 = 通数 × 版数，其他是本次目标几条）；没得可加返回 None。
     版数 = (已生成 + 还要的) / 每版单元数 向上取整（不超过上限）；生成按「先各出第 1 版、再第 2 版」排，所以版数给够、
-    条数到了就停，不会一份资料出很多版。prev 是上一轮的配置：上一轮一条都没出（都已生成过 / 跳过），往大放。"""
+    条数到了就停，不会一份资料出很多版。生成时不合格 / 跳过的会自动用后面的资料补（refill），所以只有「一条都没出」
+    （这些版数内的资料都用完了）才往大放：prev 是上一轮的配置，版数 +1。"""
     cap = CAP[mode]
     if units <= 0:
         return None
     want = done + need
     v = min(cap, max(1, math.ceil(want / units)))
-    if mode == "rewrite":
-        t = min(units, math.ceil(want / v))
-        if prev:
-            t, v = prev["limit"], prev["variants"]
-            if t < units:
-                t = min(units, t + max(need, math.ceil(units / 10)))
-            elif v < cap:
-                v += 1
-            else:
-                return None
-        return dict(limit=t, variants=v)
     if prev:
         if prev["variants"] >= cap:
             return None
         v = max(v, prev["variants"] + 1)
-    return dict(limit=need, variants=v)
+    return dict(limit=max(1, math.ceil(need / v)) if mode == "rewrite" else need, variants=v)
 
 
 def wm_done(mode):
@@ -596,13 +586,12 @@ def _generate(ds, p, cfg, ctx):
         if not plan or reached() or ctx.should_stop():
             break
         need = target - kept()
-        if mode != "rewrite":
-            plan["limit"] = need
+        plan["limit"] = max(1, math.ceil(need / plan["variants"])) if mode == "rewrite" else need
         ctx.stats["plan"]["passes"].append(dict(plan))
         unit = "通" if mode == "rewrite" else "条"
         ctx.log(f"自动配置（第 {k + 1} 轮）：每版 {units} 个生成单元，已生成 {done}，还差 {need} 条 → "
-                + (f"取 {plan['limit']} 通 × 每通 {plan['variants']} 版" if mode == "rewrite" else f"每份资料最多 {plan['variants']} 版，本轮最多 {plan['limit']} {unit}")
-                + "；到条数就停")
+                + (f"取 {plan['limit']} 通 × 每通 {plan['variants']} 版" if mode == "rewrite" else f"每份资料最多 {plan['variants']} 版，本轮目标 {plan['limit']} {unit}")
+                + "；不合格的自动换别的资料补，到条数就停")
         got[1] = 0
         a = SimpleNamespace(**dict(vars(base), **plan))
         mod.run(a, cfg, log=ctx.log, should_stop=lambda: ctx.should_stop() or reached(), progress=lambda d, t: None, on_item=on_item)
