@@ -131,6 +131,43 @@ def policy(r, cap=600):
     return _cut(t, cap, "；") if len(t) >= 4 else None
 
 
+CROWD = {"儿童": r"^(儿童|未成年|婴幼儿|幼儿|小童|身高)", "老人": r"^(老人|老年|长者)", "学生": r"^(学生|大学生|中小学生|未成年)"}
+_HEAD = re.compile(r"^([^：，。；]{1,12})：")
+
+
+def policy_items(text):
+    """优待政策（policy() 清洗后的）→ [(人群, 这一条)]。「儿童：…；6 周岁至 18 周岁…，优惠；学生：…」里没有人群开头的半句归到上一条。"""
+    out = []
+    for seg in (text or "").split("；"):
+        seg = seg.strip()
+        if not seg:
+            continue
+        m = _HEAD.match(seg)
+        if m or not out:
+            out.append([m.group(1) if m else "", seg])
+        else:
+            out[-1][1] += "；" + seg
+    return [(h, t) for h, t in out if h and h != "补充说明"]
+
+
+def policy_for(text, crowds, cap=90, n=2):
+    """挑出和这些人群（儿童 / 老人 / 学生）相关的优待政策，每条按句截到 cap 字，最多 n 条。"""
+    out = []
+    for head, seg in policy_items(text):
+        if any(re.match(CROWD[c], head) for c in crowds if c in CROWD):
+            out.append(_cut(seg, cap, "；，。"))
+    return out[:n]
+
+
+def guide_service(row, cap=80):
+    """服务设施里的讲解服务（景区讲解 / 讲解器租赁）：一句话，没有返回 None。"""
+    for item in str(row.get("ctrip_fac_guide") or "").split(" | "):
+        if "讲解" in item.split("：", 1)[0]:
+            t = re.sub(r"备注：", "", item).replace("：：", "：").strip("；。 ")
+            return _cut(t, cap, "。；，") if len(t) > 6 else None
+    return None
+
+
 def _times(text):
     return {f"{int(h)}:{m}" for h, m in TIME_RE.findall(text or "")}
 

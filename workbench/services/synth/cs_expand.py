@@ -38,10 +38,10 @@ from workbench.config import settings
 from workbench.repositories import watermark
 from workbench.services.labeling import cot_gen
 from workbench.services.synth import cs_intents, cs_sources
-from workbench.services.synth import cs_synth, refill, scenic_ctrip
+from workbench.services.synth import cs_synth, refill, scenic_ctrip, scenic_qa
 from workbench.services.synth.cs_synth import CHANNELS, MONEY_RE, PERSONAS, TIME_RE, _seeded
 
-PROMPT_VERSION = "cs_expand_v7"  # v7：用上携程资料（票价、优待政策、开放时间、官方电话、服务设施、景区介绍），有资料的设施类主题不再是引导型；v6：先正面回答游客这条问题、不整段照抄资料；资料没有的给咨询电话等能落地的办法；季节和会话日期一致；v5：闲聊进训练集，客服自然接话（多 2 种闲聊情境）；v4：资料有的要明确答、游客只问资料答得了的、条数按资料量封顶、推诿按设定限次（超了重写一次）
+PROMPT_VERSION = "cs_expand_v8"  # v8：补充资料加景区用户问答表（标回答年月、老的价格时间不当现在的说）；v7：用上携程资料（票价、优待政策、开放时间、官方电话、服务设施、景区介绍），有资料的设施类主题不再是引导型；v6：先正面回答游客这条问题、不整段照抄资料；资料没有的给咨询电话等能落地的办法；季节和会话日期一致；v5：闲聊进训练集，客服自然接话（多 2 种闲聊情境）；v4：资料有的要明确答、游客只问资料答得了的、条数按资料量封顶、推诿按设定限次（超了重写一次）
 OUT_ROOT = cs_synth.OUT_ROOT
 
 # 主题：用到景区表哪些字段、至少要有哪个字段才生成、参考真实对话的哪些意图、游客情境（让同一景区同一主题的几版不重样）
@@ -508,6 +508,16 @@ def load_context(args, rows, log=print):
     pool = ref_pool(args.data_dir, log)
     qa = map_qa(pool, rows)
     if qa:
+        log(f"客服对话包的真实问答能对到本次景区的：{len(qa)} 个景区、{sum(len(v) for v in qa.values())} 通")
+    if getattr(args, "scenic_qa", True):  # 景区用户问答表：按景区ID 直接对上，和包里同一问答（同 askId）不重复
+        extra = scenic_qa.load(log, use_db=getattr(args, "ticket_db", True), ids=[r["_id"] for r in rows], cap=QA_CAP)
+        n0 = sum(len(v) for v in qa.values())
+        for sid, ts in extra.items():
+            have = {s["id"] for s in qa.get(sid, [])}
+            qa.setdefault(sid, []).extend(t for t in ts if scenic_qa.for_supplement(t) and t["id"] not in have)
+        qa = {k: v for k, v in qa.items() if v}
+        log(f"景区用户问答当补充资料：再加 {sum(len(v) for v in qa.values()) - n0} 条")
+    if qa:
         log(f"真实问答能对到本次景区的：{len(qa)} 个景区、{sum(len(v) for v in qa.values())} 通（资料单薄时当补充资料）")
     cs_sources.build_cache(args.data_dir, REF_CACHE, log)
     woz = {}
@@ -571,6 +581,9 @@ def ref_pool(data_dir, log=print, src=None):
         pool.setdefault(s["intent"] or "其他", []).append(s)
     log("参考对话（真实 · train）按意图：" + "、".join(f"{k} {len(v)}" for k, v in sorted(pool.items(), key=lambda x: -len(x[1]))))
     return pool
+
+
+QA_CAP = 20  # 景区用户问答：每个景区每种意图最多留几条（新的优先），当补充资料够用
 
 
 def map_qa(pool, rows):
@@ -705,8 +718,9 @@ def build_prompt(row, plan):
         head, facts_hd, extra, rule8 = f"本次主题：{plan['meta']['name']}（游客意图：{plan['meta']['intent']}）", "【景区资料】（来自景区基础数据表，客服回答只能用这里的信息）", "", ""
     supp = plan.get("supp") or []
     supp_txt = ("\n\n【补充资料】（本景区的真实游客问答，回答来自其他游客 / 平台，口吻不是客服。可以用里面的具体信息补充上面景区资料没有的部分，"
-                "改成客服口吻；和景区资料冲突时以景区资料为准；问答里提到的其他景区信息不用）\n"
-                + "\n\n".join(f"问答 {i}（{s['intent'] or '其他'}）：\n{_ref_text(s, 4, 200)}" for i, s in enumerate(supp, 1))) if supp else ""
+                "改成客服口吻；和景区资料冲突时以景区资料为准；问答里提到的其他景区信息不用；回答时间较早的，价格、时间、开放情况可能已变，不要当成现在的说）\n"
+                + "\n\n".join(f"问答 {i}（{s['intent'] or '其他'}{'，' + s['date'][:7] if s.get('date') else ''}）：\n{_ref_text(s, 4, 200)}"
+                                for i, s in enumerate(supp, 1))) if supp else ""
     rule9 = ""
     if plan["meta"].get("rule"):  # 资料里「未收录」的主题、投诉、无业务意图、多意图超限各有一条专门的要求
         rule9 = "\n9. " + plan["meta"]["rule"] + ("办理类要先核对订单号、票种、张数、日期，再说明下一步。" if plan["meta"].get("order") else "")
@@ -859,7 +873,7 @@ def assemble(row, plan, variant, js, cfg, table):
                          generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), is_resolved=sp["resolved"],
                          needs_review=bool(flags), check_flags=sorted(set(flags)), session_plan=cs_synth.plan_meta(sp, js.get("coref")),
                          fact_conflicts_excluded=row_conflicts(row) or None,
-                         supplement_refs=[dict(dialogue_id=x["id"], intent_type=x["intent"]) for x in plan.get("supp") or []] or None,
+                         supplement_refs=[dict(dialogue_id=x["id"], intent_type=x["intent"], dataset=x.get("dataset") or "客服对话包") for x in plan.get("supp") or []] or None,
                          thin_facts=bool(plan.get("thin")) or None,
                          ticket_products=[t["name"] for t in row.get("_tickets") or []] if "ticket_products" in plan["facts"] else None)
     u = plan.get("unit")
@@ -1165,6 +1179,7 @@ def main(argv=None):
     ap.add_argument("--grade", default="", help="只要这些等级（如 5A,4A）")
     ap.add_argument("--only-approved", action="store_true", help="只要已审核（approval=1）的景区")
     ap.add_argument("--variants", type=int, default=1, help="每个景区每个主题生成几版，默认 1")
+    ap.add_argument("--no-scenic-qa", dest="scenic_qa", action="store_false", help="不用景区用户问答表（ods_opr_scenic_qa_detail_di）当补充资料")
     ap.add_argument("--limit", type=int, default=20, help="本次目标生成几条（不合格的自动换后面的资料补到条数；0 = 全部），默认 20")
     ap.add_argument("--workers", type=int, default=3, help="并发请求数，默认 3")
     ap.add_argument("--mysql", action="store_true", help=f"同时写进 MySQL：{cs_synth.SESSION_TABLE} / {cs_synth.TURN_TABLE}")

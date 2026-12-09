@@ -39,7 +39,7 @@ from workbench.services.synth import cs_sources
 from workbench.services.synth import cs_synth, refill, scenic_ctrip
 from workbench.services.synth.cs_synth import _seeded
 
-PROMPT_VERSION = {"eval": "guide_eval_v1", "narr": "guide_narr_v1"}
+PROMPT_VERSION = {"eval": "guide_eval_v1", "narr": "guide_narr_v2"}  # narr v2：参观须知加按画像的优待政策、讲解服务
 OUT_ROOT = cs_synth.OUT_ROOT
 EVAL_TABLE = settings.tables.guide_eval  # config.yaml tables 段
 NARR_TABLE = settings.tables.guide_narr
@@ -492,8 +492,21 @@ def taboos_for(u, row):
     return t
 
 
-def visit_rules_for(row):
-    """只用景区表里真实有的：最晚入园、特殊开放规则（没有就空）。"""
+def crowds_of(profile):
+    """游客画像 → 要看哪些人群的优待政策：带孩子 → 儿童；带老人 / 本人 60 岁以上 → 老人；研学学生 → 学生 + 儿童（未成年）。"""
+    p, out = profile or {}, []
+    if p.get("同行儿童数") or p.get("出游客群编码") == "G07":
+        out.append("儿童")
+    if p.get("同行长者数") or int(p.get("年龄") or 0) >= 60:
+        out.append("老人")
+    if p.get("出游客群编码") == "G07":
+        out.append("学生")
+    return out
+
+
+def visit_rules_for(row, profile=None):
+    """只用真实有的：最晚入园、特殊开放规则、携程开放时间（景区表没有最晚入园时），
+    再按游客画像加携程优待政策里和这位游客相关的（带孩子的看儿童、带老人的看老人…，最多 2 条），有讲解服务的加一句（没有就空）。"""
     r = []
     t = cs_expand.fmt_value("last_entry_time", row.get("last_entry_time"))
     if t:
@@ -504,6 +517,11 @@ def visit_rules_for(row):
     c = row.get("ctrip_open_time")  # 携程开放时间（已去掉和景区表对不上的）：景区表没有最晚入园时补上
     if c and not t:
         r.append("开放时间：" + (c if len(c) <= 80 else c[:78] + "…"))
+    if profile is not None:
+        r += ["优待政策：" + x for x in scenic_ctrip.policy_for(row.get("ctrip_preferential_policy"), crowds_of(profile))]
+        g = scenic_ctrip.guide_service(row)
+        if g:
+            r.append(g)
     return r
 
 
@@ -530,7 +548,7 @@ def narr_prompt(row, u, plan):
 要求：
 1. 只用【子景点知识】里的事实，数字、年代原样；用不完可以不说；不要补充知识以外的细节、传说、数字。
 2. 结合画像：先讲和兴趣相关的内容，语气、称呼贴合客群（独自旅行、亲子、银发……）；有孩子要说得孩子听得懂；风格未指定时自己选并写进 style。
-3. 从当前位置自然开场；参观须知里和眼前有关的，可以温和提醒一句（没有就不提）。
+3. 从当前位置自然开场；参观须知里和眼前或这位游客有关的（如带孩子的儿童优待、带老人的老人优待），可以温和提醒一句，照参观须知原意说，不报价格、不劝买票（没有就不提）。
 4. 不用「最」「唯一」「第一」「绝对」等绝对化说法（知识里原话除外），不推销门票、商品、服务。
 5. 字数硬限制：正文（含标点）不超过 {tp['字数上限']} 字，写到 {int(tp['字数上限'] * 0.7)}～{int(tp['字数上限'] * 0.9)} 字最合适；宁可少讲一条知识，也不要超。
 
@@ -559,8 +577,10 @@ def narr_check(u, plan, js):
     for m in set(ABS_RE.findall(text)):
         if m not in ABS_OK and m not in allowed:  # 知识 / 参观须知里原有的说法（如「最晚入园」「滇中第一高峰」）不算
             flags.append(f"绝对化表述「{m}」")
+    rules = " ".join(plan["visit_rules"])
     for m in set(SALES_RE.findall(text)):
-        flags.append(f"疑似推销「{m}」")
+        if m not in rules:  # 参观须知里的优待政策原话（「儿童…免费」「老人…优惠」）照着提醒不算推销
+            flags.append(f"疑似推销「{m}」")
     if re.search(r"相传|传说|据说|野史", text) and not re.search(r"相传|传说|据说", kb_text):
         flags.append("讲了知识里没有的传说 / 据说")
     attrs = {f["attr"] for f in u["facts"]}
@@ -604,7 +624,7 @@ def plan_item(task, row, u, v, seed):
     style = rnd.choice([None, None, "亲切口语", "专业严谨", "故事化"] + (["童趣易懂"] if profile["同行儿童数"] or profile["出游客群编码"] == "G07" else []))
     tp = {"字数上限": rnd.choice([120, 150, 200, 200, 300]), "讲解风格": style, "输出语言": "zh-CN",
           "禁止事项": ["编造未收录事实", "绝对化表述", "商业推销"], "当前所处位置": f"{u['spot']}{rnd.choice(['门前', '入口处', '附近'])}"}
-    return dict(rnd=rnd, request_id=req_id, request_time=req_time, profile=profile, task_params=tp, taboos=taboos_for(u, row), visit_rules=visit_rules_for(row))
+    return dict(rnd=rnd, request_id=req_id, request_time=req_time, profile=profile, task_params=tp, taboos=taboos_for(u, row), visit_rules=visit_rules_for(row, profile))
 
 
 def kb_id(u):
