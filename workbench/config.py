@@ -66,7 +66,7 @@ DEFAULTS = {
         "cot_label": "dwd_ai_cot_label_di",
         "sen_comment": "src_opinion_social_work_comment_di",  # 客户社交媒体评论表：SEN 直接读，AI 标注结果写回同一行
         "label_run": "dwd_ai_label_run",
-        "ticket_price": "dws_prd_scenic_ota_ticket_price_f",  # 景区 OTA（携程）门票价格宽表：客服扩写报价、推荐票型用
+        "ticket_price": "dim_prd_scenic_ctrip_ticket_price_f",  # 景区携程门票价格维表：客服扩写报价、推荐票型用
     },
     "scenic_table": {"poi_info_column": "ctrip_poi_info", "approval_column": "approval", "columns": {}},
     "ods": {"coord": "wgs84", "auto_partition": True},

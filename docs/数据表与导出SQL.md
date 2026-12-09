@@ -64,11 +64,11 @@
 |---|---|---|
 | `gen_watermark` | `dataset` + `gen_key` | 已完成的生成单元：状态（done / skipped）、产出的样本 ID、任务 run_id、模型、是否需复核。生成任务开始时以它为准跳过已完成的；清理数据时同步删 |
 
-### 4d. 景区 OTA 门票价格
+### 4d. 景区携程门票价格
 
 | 表 | 主键 | 内容 |
 |---|---|---|
-| `dws_prd_scenic_ota_ticket_price_f` | `scenic_id` | 景区 OTA（携程）门票价格与热度宽表，一景区一行、非分区全量：匹配方式、价格类型、起售价 / 门市原价、购票标签、评分热度、采集时间。`python run.py import-ticket-price` 从 `data/ticket/` 导入；客服「按景区数据扩展」报价、推荐票型时先查这张表，没有再读本地 CSV |
+| `dim_prd_scenic_ctrip_ticket_price_f` | `scenic_id` | 景区携程门票价格与热度维表，一景区一行、非分区全量：匹配方式、价格类型、起售价 / 门市原价、购票标签、评分热度、采集时间。`python run.py import-ticket-price` 从 `data/ticket/` 导入；客服「按景区数据扩展」报价、推荐票型时先查这张表，没有再读本地 CSV |
 
 ### 5. 设置
 

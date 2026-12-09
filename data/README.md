@@ -13,7 +13,7 @@ data/
 ├── guide/景区讲解内容_合并_3165条/                景区讲解包：六表（data_all/）+ 合并宽表 + 采集说明
 ├── redqa/                                       RedAttractionQA train / validation / test
 ├── woz/                                         RiSAWOZ / CrossWOZ train 里提取的景点对话（python run.py cs-sources export-refs 重新提取）
-├── ticket/dws_prd_scenic_ota_ticket_price_f_*.csv  景区 OTA（携程）门票价格宽表（17,168 个景区）。python run.py import-ticket-price 入库；客服扩写报价用
+├── ticket/dim_prd_scenic_ctrip_ticket_price_f_*.csv  景区携程门票价格维表（17,168 个景区）。python run.py import-ticket-price 入库；客服扩写报价用
 └── delivery/                                    客户交付数据：客服会话 / 个性化讲解 / 讲解内容评价 / 游客反馈情感 / 景区景点图片（zip、json、csv）
 ```
 

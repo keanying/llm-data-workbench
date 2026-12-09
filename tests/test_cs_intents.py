@@ -208,10 +208,10 @@ def test_ticket_supplement(tmp_path):
 
 
 def test_ota_ticket_price_table(tmp_path):
-    """景区 OTA 门票价格宽表：表名 / 字段按命名规范；采集原始列名也能导；对不上、离得远、和景区表矛盾的不用；库没有时读本地 CSV。"""
+    """景区携程门票价格维表：表名 / 字段按命名规范；采集原始列名也能导；对不上、离得远、和景区表矛盾的不用；库没有时读本地 CSV。"""
     from workbench.services.importers import import_ticket_price as tp
     name = tp.TABLE.strip("`").split(".")[-1]
-    assert name == "dws_prd_scenic_ota_ticket_price_f" and "ctrip_" not in tp.DDL and "ota_ticket_price_amt" in tp.DDL
+    assert name == "dim_prd_scenic_ctrip_ticket_price_f" and "ctrip_price" not in tp.DDL and "ota_ticket_price_amt" in tp.DDL
     src = ["scenic_id", "scenic_name", "is_free_flag", "ticket_adult_weekday_amt", "ticket_adult_peak_amt", "ticket_adult_low_amt",
            "ctrip_match_status", "ctrip_price_type_desc", "ctrip_price", "ctrip_market_price", "ctrip_booking_tags", "ctrip_distance_km", "ctrip_fetch_time"]
     rest = [s for c, s in tp.COLS if s and s not in src] + [c for c, s in tp.COLS if not s and c not in src and c != "ota_platform_code"]
@@ -223,13 +223,13 @@ def test_ota_ticket_price_table(tmp_path):
             ["S5", "戊景区", "0", "", "", "", "unmatched", "", "", "", "", "", "2026-12-09 02:18:22"]]
     d = tmp_path / "ticket"
     d.mkdir()
-    with open(d / "dws_prd_scenic_ota_ticket_price_f_20261209.csv", "w", encoding="utf-8-sig", newline="") as f:
+    with open(d / "dim_prd_scenic_ctrip_ticket_price_f_20261209.csv", "w", encoding="utf-8-sig", newline="") as f:
         import csv
         w = csv.writer(f)
         w.writerow(head)
         for r in data:
             w.writerow(r + [""] * len(rest))
-    rows = tp.read_rows(d / "dws_prd_scenic_ota_ticket_price_f_20261209.csv")
+    rows = tp.read_rows(d / "dim_prd_scenic_ctrip_ticket_price_f_20261209.csv")
     assert len(rows) == 5 and rows[0]["ota_ticket_price_amt"] == "99" and rows[0]["ota_platform_code"] == "ctrip"
     tks = E.load_ota_tickets(tmp_path, log=lambda *a: None, use_db=False)
     by = {t["scenic_id"]: t for t in tks}
@@ -243,3 +243,15 @@ def test_ota_ticket_price_table(tmp_path):
     assert "线上购票起售价 99 元" in f["ticket_products"] and "当天可订" in E.topic_facts(row, "booking")["ticket_products"]
     p = E.plan_job(row, "ticket", 1, {"pool": {}, "woz": None}, 7)
     assert "只能说「XX 元起」" in E.build_prompt(row, p)
+
+
+def test_zero_amount_is_not_a_price():
+    """收费景区票价填 0 = 没填：不当「成人票 0 元」给模型，门票主题算单薄（有携程票价时用携程的）。"""
+    row = {"_id": "Z1", "_name": "某收费景区", "is_free_flag": 0, "ticket_adult_weekday_amt": "0.000000", "ticket_adult_peak_amt": 0,
+           "ticket_adult_low_amt": "0", "ticket_combo_amt": "0", "scenic_tel_consult": "010-1"}
+    f = E.topic_facts(row, "ticket")
+    assert not any(k.endswith("_amt") for k in f) and E.thin("ticket", f)
+    row["_tickets"] = [dict(scenic_id="Z1", scenic_name="某收费景区", name="线上购票起售价", price="88", list_price="", who="", min_people="",
+                            channel="线上购票", advance="", include="", note="", updated="2026-12-09")]
+    f = E.topic_facts(row, "ticket")
+    assert "线上购票起售价 88 元" in f["ticket_products"] and not E.thin("ticket", f)

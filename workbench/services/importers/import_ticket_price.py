@@ -1,10 +1,10 @@
-"""景区 OTA 门票价格宽表（dws_prd_scenic_ota_ticket_price_f）：建表 + 从 CSV 导入。客服「按景区数据扩展」报价、推荐票型时用。
+"""景区携程门票价格维表（dim_prd_scenic_ctrip_ticket_price_f）：建表 + 从 CSV 导入。客服「按景区数据扩展」报价、推荐票型时用。
 
 用法：
     python run.py import-ticket-price                      # 默认读 data/ticket/ 下最新的 CSV
     python run.py import-ticket-price 文件.csv             # 指定文件
-表名 tables.ticket_price（默认 dws_prd_scenic_ota_ticket_price_f），按 scenic_id 覆盖写入（同一景区新数据替换旧数据，别的景区不动）。
-命名按《建表命名规范》：dws（主题宽表）_prd（产品域）_scenic_ota_ticket_price（景区 OTA 门票价格）_f（非分区全量）；
+表名 tables.ticket_price（默认 dim_prd_scenic_ctrip_ticket_price_f），按 scenic_id 覆盖写入（同一景区新数据替换旧数据，别的景区不动）。
+命名按《建表命名规范》：dim（维度表）_prd（产品域）_scenic_ctrip_ticket_price（景区携程门票价格）_f（非分区全量）；
 CSV 用规范字段名，或采集原始列名（ctrip_price、ctrip_comment_count…，见 COLS 第二列）都能导。
 数据地图「补齐缺的表」、python run.py ensure-tables 也会用默认文件建表补数。
 """
@@ -42,7 +42,7 @@ DDL = commented(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
   KEY idx_ota_match_type (ota_match_type),
   KEY idx_ota_poi_id (ota_poi_id),
   KEY idx_ota_ticket_price_amt (ota_ticket_price_amt)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区 OTA 门票价格与热度宽表'""", "ticket_price")
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区携程门票价格与热度维表'""", "ticket_price")
 
 # (表字段, 采集原始 CSV 的列名)
 COLS = [("scenic_id", None), ("scenic_name", None), ("scenic_alias", None), ("province_name", None), ("city_name", None), ("district_name", None),

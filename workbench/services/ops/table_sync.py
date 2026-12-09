@@ -57,7 +57,7 @@ def plan(name):
         return {"how": "data/cs_package 的携程景区主档 CSV", "files": _master_csv().is_file()}
     if n == table_docs.plain(T.ticket_price):
         from workbench.services.importers import import_ticket_price as tp
-        return {"how": "data/ticket 的景区 OTA 门票价格 CSV", "files": tp.default_csv() is not None}
+        return {"how": "data/ticket 的景区携程门票价格 CSV", "files": tp.default_csv() is not None}
     if n == table_docs.plain(T.candidate):
         return {"how": "离线候选 CSV（python run.py import-candidates 文件）；这里建空表", "files": False}
     if n == table_docs.plain(T.review_legacy):

@@ -379,7 +379,7 @@ CREATE TABLE IF NOT EXISTS gen_watermark (
   KEY idx_run (run_id)
 ) DEFAULT CHARSET=utf8mb4 COMMENT='训练数据生成水印（一个生成单元一行）：已完成的不再调模型，断点续跑';
 
-CREATE TABLE IF NOT EXISTS dws_prd_scenic_ota_ticket_price_f (
+CREATE TABLE IF NOT EXISTS dim_prd_scenic_ctrip_ticket_price_f (
   scenic_id VARCHAR(64) NOT NULL COMMENT '景区ID，景区内部唯一主键，对应客户景区表 scenic_id',
   scenic_name VARCHAR(255) DEFAULT NULL COMMENT '景区全称，官方注册全称',
   scenic_alias VARCHAR(255) DEFAULT NULL COMMENT '景区简称 / 别名，大众熟知的称呼',
@@ -422,7 +422,7 @@ CREATE TABLE IF NOT EXISTS dws_prd_scenic_ota_ticket_price_f (
   KEY idx_ota_match_type (ota_match_type),
   KEY idx_ota_poi_id (ota_poi_id),
   KEY idx_ota_ticket_price_amt (ota_ticket_price_amt)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区 OTA 门票价格与热度宽表（一景区一行，非分区全量；目前是携程采集。客服「按景区数据扩展」报价、推荐票型用，python run.py import-ticket-price 导入）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='景区携程门票价格与热度维表（一景区一行，非分区全量。客服「按景区数据扩展」报价、推荐票型用，python run.py import-ticket-price 导入）';
 
 
 -- ================================================================ AI 标注：工作台自建：第一次用时自动建表

@@ -21,7 +21,7 @@ COMMANDS = {
     "fix": ("workbench.services.fix.data_fix", "main", "已交付数据修正（客服会话 / 个性化讲解）"),
     "import-scenic": ("workbench.services.importers.import_scenic", "main", "把客户景区表 CSV 导进 MySQL（只插入没有的）"),
     "import-master": ("workbench.services.importers.import_ctrip_master", "cli", "导入携程景区主档（补地址 / 等级）"),
-    "import-ticket-price": ("workbench.services.importers.import_ticket_price", "cli", "导入景区 OTA 门票价格宽表 dws_prd_scenic_ota_ticket_price_f（客服扩写报价用）"),
+    "import-ticket-price": ("workbench.services.importers.import_ticket_price", "cli", "导入景区携程门票价格维表 dim_prd_scenic_ctrip_ticket_price_f（客服扩写报价用）"),
     "import-candidates": ("workbench.services.importers.import_candidates", "cli", "导入离线规则匹配的候选 CSV"),
     "field-guide": ("workbench.services.labeling.field_guide_html", "main", "字段手册导出成单个 HTML（离线可看，默认 docs/字段手册.html）"),
     "migrate": ("workbench.services.ops.db_migrate", "main", "数据库迁移：把现有库的表和数据迁到另一个 MySQL 实例 / 库（自动建库建表、分批推数、核对行数、可断点续推）"),

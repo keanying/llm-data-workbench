@@ -105,7 +105,7 @@ DOCS = {
         "poi_type": "POI 类型：景点 / 玩乐 / 娱乐 / 购物 / 校园 / 美食街区", "attraction_level": "景区等级：5A / 4A / 空-无等级",
         "gcj02_lng": "经度（GCJ02）", "gcj02_lat": "纬度（GCJ02）", "ctrip_url": "携程景区页链接",
     }),
-    "ticket_price": ("景区 OTA 门票价格与热度宽表（一景区一行，非分区全量；目前是携程采集。客服「按景区数据扩展」报价、推荐票型用，python run.py import-ticket-price 导入）", {
+    "ticket_price": ("景区携程门票价格与热度维表（一景区一行，非分区全量。客服「按景区数据扩展」报价、推荐票型用，python run.py import-ticket-price 导入）", {
         "scenic_id": "景区ID，景区内部唯一主键，对应客户景区表 scenic_id", "scenic_name": "景区全称，官方注册全称", "scenic_alias": "景区简称 / 别名，大众熟知的称呼",
         "province_name": "省份 / 直辖市，如：浙江省", "city_name": "城市 / 地级市，如：杭州市", "district_name": "区 / 县，如：西湖区",
         "scenic_grade_level": "景区表 A 级景区等级。枚举：5A,4A,3A,2A,1A,0-未定级",

@@ -116,7 +116,7 @@ def load_tickets(data_dir, log=print):
     return out
 
 
-# ---- 景区 OTA 门票价格宽表（dws_prd_scenic_ota_ticket_price_f，python run.py import-ticket-price 导入）：先查库，库里没有表 / 没数据就读 data/ticket/ 的 CSV
+# ---- 景区携程门票价格维表（dim_prd_scenic_ctrip_ticket_price_f，python run.py import-ticket-price 导入）：先查库，库里没有表 / 没数据就读 data/ticket/ 的 CSV
 OTA_TAGS = {"随买随用": "买完即可入园", "可订今日": "当天可订", "可订明日": "最早订明天", "随时退": "未使用可随时退",
             "需提前预约": "需提前预约", "预售中": "预售中"}
 OTA_TAG_RE = re.compile(r"^提前(\d+)天预约$")
@@ -131,7 +131,7 @@ def _f(v):
 
 
 def ota_tickets(r):
-    """OTA 价格宽表一行 → 票种（和补充模板同一格式）。没匹配上、按名称匹配但离得远、和景区表自相矛盾（一边免费一边收费、起售价超过成人票两倍）的不用。"""
+    """携程价格维表一行 → 票种（和补充模板同一格式）。没匹配上、按名称匹配但离得远、和景区表自相矛盾（一边免费一边收费、起售价超过成人票两倍）的不用。"""
     kind, mt = str(r.get("ota_price_type") or "").strip(), str(r.get("ota_match_type") or "")
     if not kind or mt in ("", "unmatched") or (mt.startswith("name_") and _f(r.get("ota_distance_km")) > OTA_FAR_KM):
         return []
@@ -487,6 +487,8 @@ def topic_facts(row, topic):
     out = {}
     for c in t["fields"]:
         if (free and c in PRICE_FIELDS) or c in bad:  # 免费景区不给门票价；有矛盾的字段不给
+            continue
+        if c.endswith("_amt") and _amt(row, c) == 0:  # 金额 0 = 没填（收费景区成人票 0 元），不当价格
             continue
         v = fmt_value(c, row.get(c))
         if v is not None:

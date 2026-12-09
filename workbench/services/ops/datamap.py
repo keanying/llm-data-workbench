@@ -51,7 +51,7 @@ GROUPS = [
         ("guide_eval", T.guide_eval, "GE 讲解评测样本"),
         ("guide_narr", T.guide_narr, "NAR 讲解生成样本"),
         ("watermark", T.watermark, "生成数据水印"),
-        ("ticket_price", T.ticket_price, "景区 OTA 门票价格（携程采集；客服扩写报价、推荐票型用）"),
+        ("ticket_price", T.ticket_price, "景区携程门票价格（客服扩写报价、推荐票型用）"),
     ]),
     ("AI 标注", "标注任务和结果", [
         ("cot_label", T.cot_label, "AI 标注结果（思维链）"),
