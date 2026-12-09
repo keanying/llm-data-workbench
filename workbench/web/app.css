@@ -766,3 +766,7 @@ details.raw summary { cursor: pointer; color: var(--ink-3); font-size: 12.5px; u
   .side a .semi-icon { font-size: 18px; }
   .side .foot { padding-top: 4px; gap: 0; }
 }
+/* 「需复核」标签悬停：原因列表 */
+.why-tip { font-size: 12px; line-height: 1.6; }
+.why-tip b { display: block; margin-bottom: 2px; font-weight: 600; }
+.why-tip div { word-break: break-all; }

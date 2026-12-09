@@ -383,7 +383,7 @@ def session_checks(p, rec, coref_ann=None):
     flags = list(rec.pop("_notes", []))
     turns = rec["turns"]
     if abs(len(turns) - p["n"]) > 2:
-        flags.append(f"消息条数 {len(turns)}，设定 {p['n']}")
+        flags.append(f"消息条数 {len(turns)} 条，和会话设定的 {p['n']} 条差太多（最多允许差 2 条）")
     users = [t for t in turns if t["role"] == "user"]
     if p["order"] and not any(p["order"]["order_id"] in t["text"] for t in users):
         flags.append("游客消息里没有说出订单号")
@@ -399,9 +399,9 @@ def session_checks(p, rec, coref_ann=None):
             if 1 <= ti <= len(turns) and turns[ti - 1]["role"] == "user" and str(c.get("expr") or "") and str(c.get("expr")) in turns[ti - 1]["text"] and ri < ti:
                 ok.append(ti - ri)
         if not ok and not any(COREF_RE.search(t["text"]) for t in users[1:]):
-            flags.append("设定要指代 / 省略，没找到")
+            flags.append("会话设定要求游客用指代 / 省略（如「那个」「刚才说的」），对话里没找到")
         elif p["coref"] == "far" and not any(d >= 3 for d in ok):
-            flags.append("设定要跨 3 条以上的指代，标注里没有")
+            flags.append("会话设定要求远距离指代（指的东西在 3 条消息以前说过），对话里的指代都没隔这么远")
     for t in turns:
         m = REPEAT_RE.search(t["text"])
         if m:

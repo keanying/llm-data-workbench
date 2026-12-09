@@ -595,3 +595,14 @@ def test_same_as_aligns_collation():
     from workbench.services.fix import data_clean
     sql, _ = data_clean._cs_where(data_clean.DATASETS["cs_rewrite"], "review", cur)
     assert "COLLATE utf8mb4_0900_ai_ci" in sql
+
+
+def test_gen_light_carries_cot_problem_text():
+    """处理记录一行：思维链需复核时带上没过的校验原文（页面上鼠标移到「需复核」显示），只剩条数时给条数。"""
+    from workbench.services.labeling import label_tasks as lt
+    rec = dict(session_id="cs_1", turns=[{}], source=dict(needs_review=True, check_flags=["消息条数 7 条，和会话设定的 3 条差太多（最多允许差 2 条）"],
+                                                          cot=dict(status="review", problems=2)))
+    row = lt.gen_light(dict(n=1, time="", kind="ok", record=rec, exchange=dict(cot=dict(status="review", problems=["甲", "乙"]))))
+    assert row["cot"] == "review" and row["cot_problems"] == ["甲", "乙"] and row["cot_n"] == 2 and row["flags"][0].startswith("消息条数")
+    row = lt.gen_light(dict(n=2, time="", kind="ok", record=rec))
+    assert row["cot_problems"] == [] and row["cot_n"] == 2

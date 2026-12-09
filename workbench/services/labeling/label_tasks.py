@@ -218,13 +218,15 @@ def gen_light(it):
     summary = (f"{er['verdict']}" + (f" · {er['scores']['总分']} 分" if er.get("scores") else "") if er
                else f"{rec['visitor_profile']['出游客群名称']} · {rn['char_count']} 字" if rn and rec.get("visitor_profile") else None)
     cot = (rec.get("source") or {}).get("cot") or {}
+    cx = (it.get("exchange") or {}).get("cot") or {}
+    cot_problems = cx.get("problems") if isinstance(cx.get("problems"), list) else []  # 处理记录里有原文；只剩条数时给空表
     return dict(n=it["n"], time=it["time"], kind=it["kind"], variant=it.get("variant"), error=it.get("error"),
                 session_id=rec.get("session_id") or rec.get("eval_task_id") or rec.get("request_id"),
                 scenic_id=rec.get("scenic_id") or src.get("scenic_id"), scenic_name=rec.get("scenic_name") or src.get("scenic_name") or src.get("attraction_name"),
                 source_id=src.get("dialogue_id"), summary=summary, attraction_name=src.get("attraction_name"), intent=src.get("intent"),
                 turns=len(rec.get("turns") or []), needs_review=bool((rec.get("source") or {}).get("needs_review")),
                 flags=(rec.get("source") or {}).get("check_flags") or [], elapsed=(it.get("exchange") or {}).get("elapsed"),
-                cot=cot.get("status"), cot_problems=cot.get("problems"))
+                cot=cot.get("status"), cot_problems=cot_problems, cot_n=cot.get("problems") if isinstance(cot.get("problems"), int) else len(cot_problems))
 
 
 def img_light(it):
