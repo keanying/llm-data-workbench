@@ -67,6 +67,7 @@ DEFAULTS = {
         "sen_comment": "src_opinion_social_work_comment_di",  # 客户社交媒体评论表：SEN 直接读，AI 标注结果写回同一行
         "label_run": "dwd_ai_label_run",
         "ticket_price": "dim_prd_scenic_ctrip_ticket_price_f",  # 景区携程门票价格维表：客服扩写报价、推荐票型用
+        "scenic_qa": "ods_opr_scenic_qa_detail_di",  # 景区用户问答明细（携程问答：一行一条提问或回答）
     },
     "scenic_table": {"poi_info_column": "ctrip_poi_info", "approval_column": "approval", "columns": {}},
     "ods": {"coord": "wgs84", "auto_partition": True},
@@ -87,7 +88,7 @@ ENV_MAP = {
     "GUIDE_EVAL_TABLE": "tables.guide_eval", "GUIDE_NARR_TABLE": "tables.guide_narr",
     "IMG_LABEL_TASK_TABLE": "tables.img_label_task", "IMG_LABEL_CAND_TABLE": "tables.img_label_candidate",
     "IMG_LABEL_FEATURE_TABLE": "tables.img_label_feature", "IMG_LABEL_STEP_TABLE": "tables.img_label_step", "WATERMARK_TABLE": "tables.watermark", "COT_LABEL_TABLE": "tables.cot_label", "SEN_COMMENT_TABLE": "tables.sen_comment",
-    "LABEL_RUN_TABLE": "tables.label_run", "TICKET_PRICE_TABLE": "tables.ticket_price",
+    "LABEL_RUN_TABLE": "tables.label_run", "TICKET_PRICE_TABLE": "tables.ticket_price", "SCENIC_QA_TABLE": "tables.scenic_qa",
     "POI_INFO_COL": "scenic_table.poi_info_column", "APPROVAL_COL": "scenic_table.approval_column", "SCENIC_COLS": "scenic_table.columns",
     "ODS_COORD": "ods.coord", "ODS_AUTO_PARTITION": "ods.auto_partition",
     "CS_DATE_END": "synth.cs_date_end", "GUIDE_CLIP_SOURCE_RECORDER": "synth.guide_clip_source_recorder",

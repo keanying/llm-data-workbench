@@ -1,4 +1,4 @@
-"""全部 38 张表的建表语句（带完整的表 / 字段注释）：数据地图补表、迁移时源库没有的表、sql/ 下的建表文件都从这里取。
+"""全部 39 张表的建表语句（带完整的表 / 字段注释）：数据地图补表、迁移时源库没有的表、sql/ 下的建表文件都从这里取。
 
     python run.py schema-sql            # 重新生成 sql/schema.sql（工作台的 26 张）和 sql/schema_ref.sql（参考资料 12 张）
     python run.py schema-sql --check    # 只检查两个文件和代码是否一致（不一致返回 1）
@@ -27,11 +27,11 @@ def _plain_head(ddl):
 
 def _workbench_ddl():
     """{config 键: 建表语句}：工作台自建的表 + 客户的表。"""
-    from workbench.services.importers import import_candidates, import_ticket_price
+    from workbench.services.importers import import_candidates, import_scenic_qa, import_ticket_price
     from workbench.services.labeling import img_label
     from workbench.services.synth import guide_synth
     by_name = {}
-    for d in (list(schema.DDL) + [schema.SETTINGS_DDL, schema.MASTER_DDL, cot_store.DDL, label_runs.DDL, watermark.DDL, import_candidates.DDL, import_ticket_price.DDL]
+    for d in (list(schema.DDL) + [schema.SETTINGS_DDL, schema.MASTER_DDL, cot_store.DDL, label_runs.DDL, watermark.DDL, import_candidates.DDL, import_ticket_price.DDL, import_scenic_qa.DDL]
               + img_label.ddl() + [guide_synth.ddl("eval"), guide_synth.ddl("narr")]):
         by_name[table_docs.parse(d)[3]] = d
     out = {}
@@ -56,7 +56,7 @@ def _ref_ddl():
 
 
 def all_ddl():
-    """{表名: 建表语句（表名不带库名）}，38 张。"""
+    """{表名: 建表语句（表名不带库名）}，39 张。"""
     out = {table_docs.plain(getattr(T, k)): _plain_head(d) for k, d in _workbench_ddl().items()}
     out.update({n: _plain_head(d) for n, d in _ref_ddl().items()})
     return out

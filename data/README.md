@@ -14,6 +14,7 @@ data/
 ├── redqa/                                       RedAttractionQA train / validation / test
 ├── woz/                                         RiSAWOZ / CrossWOZ train 里提取的景点对话（python run.py cs-sources export-refs 重新提取）
 ├── ticket/dim_prd_scenic_ctrip_ticket_price_f_*.csv  全国景区基础信息与携程实时门票价格及主页详情（17,168 个景区）。python run.py import-ticket-price 入库；客服扩写、GE / NAR 用
+├── qa/ods_opr_scenic_qa_detail_di_*.zip          景区用户问答明细（携程问答，5,894 个景区、19.6 万提问 / 44.6 万回答；zip 里一个 CSV）。python run.py import-scenic-qa 入库
 └── delivery/                                    客户交付数据：客服会话 / 个性化讲解 / 讲解内容评价 / 游客反馈情感 / 景区景点图片（zip、json、csv）
 ```
 

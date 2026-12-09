@@ -1,4 +1,4 @@
-"""数据地图：工作台用到的全部 MySQL 表（38 张）按用途分组，看表在不在、行数大小、DDL、字段、索引、阅览数据；
+"""数据地图：工作台用到的全部 MySQL 表（39 张）按用途分组，看表在不在、行数大小、DDL、字段、索引、阅览数据；
 在「设置 → 数据源」维护多个 MySQL 数据源，地图可切换数据源看，也可以选源和目标把表迁过去（建表 + 推数，复用 run.py migrate）。
 
     表的清单 = config.yaml tables 段的 26 张 + import-ref 建的 12 张参考资料表；地图只展示这些，库里别的表不管。
@@ -30,6 +30,7 @@ GROUPS = [
         ("scenic", T.scenic, "客户景区主数据（景区核对的对象）"),
         ("ods_image", T.ods_image, "客户 POI 图片（图片采集的落地表）"),
         ("sen_comment", T.sen_comment, "客户评论（SEN 情感标注写回 AI 结果）"),
+        ("scenic_qa", T.scenic_qa, "景区用户问答明细（携程问答：一行一条提问或回答）"),
         ("cs_session", T.cs_session, "客服会话（CS 生成结果写这里，一行一通）"),
         ("cs_turn", T.cs_turn, "客服会话逐轮（一行一句）"),
     ]),

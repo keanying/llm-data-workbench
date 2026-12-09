@@ -1,4 +1,4 @@
-"""建表语句和注释：38 张表都有项目的建表语句，表 / 每个字段都有注释；commented() 只换注释不改定义；
+"""建表语句和注释：39 张表都有项目的建表语句，表 / 每个字段都有注释；commented() 只换注释不改定义；
 sql/ 下的建表文件和代码一致；同步注释只改注释、生成列不动；缺的表补数据从哪来。"""
 import re
 
@@ -12,7 +12,7 @@ T = settings.tables
 def test_every_catalog_table_has_ddl():
     all_ddl = table_ddl.all_ddl()
     assert set(all_ddl) == {t["name"] for t in datamap.catalog()}
-    assert len(all_ddl) == 38
+    assert len(all_ddl) == 39
 
 
 def test_every_table_and_column_has_comment():

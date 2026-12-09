@@ -3,7 +3,7 @@
 工作台用到的全部 MySQL 表、它们之间怎么关联、每种导出实际执行的 SQL。
 表名都是默认名，都可以在 `config.yaml` 的 `tables` 段改。可直接执行的 SQL 在 [`export_queries.sql`](../sql/export_queries.sql)，参考资料表的建表语句在 [`schema_ref.sql`](../sql/schema_ref.sql)。
 
-**建表语句和注释**：全部 38 张表的建表语句在 [`schema.sql`](../sql/schema.sql)（工作台用到的 26 张，含客户的 6 张）和 [`schema_ref.sql`](../sql/schema_ref.sql)（参考资料 12 张），
+**建表语句和注释**：全部 39 张表的建表语句在 [`schema.sql`](../sql/schema.sql)（工作台用到的 27 张，含客户的 6 张）和 [`schema_ref.sql`](../sql/schema_ref.sql)（参考资料 12 张），
 由 `python run.py schema-sql` 从代码生成。表 / 字段注释统一维护在 `workbench/repositories/table_docs.py`；库里缺表时数据地图「补齐缺的表」（或 `python run.py ensure-tables`）按这些语句建表并补数据，
 已有表的注释和项目不一致时「同步注释」只改注释（列定义不变）。
 
@@ -69,6 +69,14 @@
 | 表 | 主键 | 内容 |
 |---|---|---|
 | `dim_prd_scenic_ctrip_ticket_price_f` | `scenic_id` | 全国景区基础信息与携程实时门票价格及主页详情表，一景区一行、非分区全量：景区表基础信息和参考票价、携程匹配方式、价格类型、起售价 / 门市原价、购票标签、评分热度、采集时间，以及携程主页详情（景区介绍、开放时间、优待政策、官方电话、服务设施）。`python run.py import-ticket-price` 从 `data/ticket/` 导入。客服「按景区数据扩展」用票价 / 优待政策 / 开放时间 / 电话 / 设施 / 介绍，GE / NAR 用景区介绍（知识来源「携程景区介绍」）和开放时间；都是先查这张表，没有再读本地 CSV |
+
+### 4e. 景区用户问答
+
+| 表 | 主键 | 内容 |
+|---|---|---|
+| `ods_opr_scenic_qa_detail_di` | `scenic_id` + `channel` + `qa_type` + `qa_id` | 景区用户问答明细表（ODS 层，按 `travel_date` = `qa_time` 的日期增量）：一行一条提问或回答。`qa_type=question` 的 `qa_id` 是携程 askId，`answer` 的是 replyId；回答和提问靠 `ask_url`（含 askId）对上。`python run.py import-scenic-qa` 从 `data/qa/` 的 ZIP / CSV 导入（按主键覆盖，重复导入不多行）。`scenic_id` 关联客户景区表 |
+
+关联：`ods_opr_scenic_qa_detail_di.scenic_id` = 客户景区表 `scenic_id`；同一个 `ask_url` 下 `qa_type=question` 的一行是提问，其余是它的回答。
 
 ### 5. 设置
 

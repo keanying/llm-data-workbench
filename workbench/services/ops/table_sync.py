@@ -58,6 +58,9 @@ def plan(name):
     if n == table_docs.plain(T.ticket_price):
         from workbench.services.importers import import_ticket_price as tp
         return {"how": "data/ticket 的景区携程门票价格 CSV", "files": tp.default_csv() is not None}
+    if n == table_docs.plain(T.scenic_qa):
+        from workbench.services.importers import import_scenic_qa as qa
+        return {"how": "data/qa 的景区用户问答 ZIP / CSV", "files": qa.default_file() is not None}
     if n == table_docs.plain(T.candidate):
         return {"how": "离线候选 CSV（python run.py import-candidates 文件）；这里建空表", "files": False}
     if n == table_docs.plain(T.review_legacy):
@@ -157,6 +160,11 @@ class Filler:
                 if n == table_docs.plain(T.ticket_price):
                     from workbench.services.importers import import_ticket_price as tp
                     got = tp.write(cur, tp.read_rows(tp.default_csv()))
+                    conn.commit()
+                    return got
+                if n == table_docs.plain(T.scenic_qa):
+                    from workbench.services.importers import import_scenic_qa as qa
+                    got = qa.write(cur, qa.iter_rows(qa.default_file()), commit=conn.commit)
                     conn.commit()
                     return got
                 if n == table_docs.plain(T.scenic):
@@ -341,7 +349,7 @@ def main(argv=None):
     ap.add_argument("--no-data", action="store_true", help="只建表，不补数据")
     ap.add_argument("--copy-from", default="", help="空表从这个库复制数据：mysql://用户@主机:端口/库名（密码 MIGRATE_FROM_PASSWORD）")
     ap.add_argument("--comments", action="store_true", help="另外把已有表的注释同步成代码里的（只改注释）")
-    ap.add_argument("--tables", default="", help="只处理这些表，逗号分隔（默认全部 38 张）")
+    ap.add_argument("--tables", default="", help="只处理这些表，逗号分隔（默认全部 39 张）")
     a = ap.parse_args(argv)
     p = dm.source_from_settings()
     names = [x.strip() for x in a.tables.split(",") if x.strip()] or [t["name"] for t in datamap.catalog()]
