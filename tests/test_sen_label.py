@@ -399,6 +399,10 @@ def test_quote_of_empty_field():
     """引用空的已有标注列：quote 写 []、null、「[]（没有）」都算原文；有值的字段照旧逐字比对。"""
     assert standard._quote_ok([], "[]（没有）") and standard._quote_ok([], "[]") and standard._quote_ok(None, "null")
     assert not standard._quote_ok([], "天池") and not standard._quote_ok("好好好", "[]")
+    # 列表字段的引用：模型常用逗号把几项连起来写（「历史故事,宗教文化,建筑美学」），和「、」一样认；编的项照样不认
+    tags = ["历史故事", "宗教文化", "建筑美学"]
+    assert standard._quote_ok(tags, "历史故事,宗教文化,建筑美学") and standard._quote_ok(tags, "历史故事，建筑美学") and standard._quote_ok(tags, "宗教文化")
+    assert not standard._quote_ok(tags, "历史故事,美食")
 
 
 def test_bad_json_retried_not_failed():

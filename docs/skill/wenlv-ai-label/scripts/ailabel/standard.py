@@ -228,7 +228,7 @@ def _quote_ok(val, quote):
     if isinstance(val, (int, float)) and not isinstance(val, bool):
         return quote == str(val)
     if isinstance(val, list) and all(isinstance(x, str) for x in val):
-        return quote in val or all(q in val for q in quote.split("、"))
+        return quote in val or all(q in val for q in re.split(r"\s*[、,，;；/]\s*", str(quote).strip()) if q)  # 列表引用：「、」「，」「,」分隔都认
     return True
 
 
