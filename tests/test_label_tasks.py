@@ -631,6 +631,22 @@ def test_startup_auto_fix_creates_queued_tasks(client, monkeypatch):
     assert rows[0]["params"]["auto"] is True and rows[0]["name"].startswith("自修复_CS_样本3_思维链2_")
 
 
+def test_startup_auto_fix_continues_existing_task(client, monkeypatch):
+    """已有自检修复任务（停了 / 跑完）：在那个任务里接着修剩下的（不限条数），不另建；没有的数据集才新建。"""
+    from workbench.services.labeling import review_fix
+    monkeypatch.setattr(review_fix, "pending", lambda ds: dict(samples=5, cot=0) if ds in ("ge", "nar") else dict(samples=0, cot=0))
+    st = client.store
+    a = st.create(dataset="ge", action="fix", name="自修复_GE_10 条_1209-1000", params=dict(limit=10, workers=4, auto=False), status="cancelled",
+                  stats=dict(samples=3), log=["之前的日志"], created_by="")
+    client.portal.call(client.svc.label_kick)
+    assert wait(client, lambda: len(st.rows) == 2 and all(x["status"] == "done" for x in st.rows.values()))
+    ge = st.get(a)
+    assert ge["params"]["limit"] == 0 and ge["name"] == "自修复_GE_10 条_1209-1000"
+    assert "之前的日志" in ge["log"] and any("继续" in x for x in ge["log"])
+    nar = [x for x in st.rows.values() if x["dataset"] == "nar"]
+    assert len(nar) == 1 and nar[0]["created_by"] == "启动时自动"
+
+
 def test_startup_auto_fix_off_by_pref(client, monkeypatch):
     from workbench.services.labeling import review_fix
     monkeypatch.setattr(review_fix, "pending", lambda ds: dict(samples=1, cot=1))
