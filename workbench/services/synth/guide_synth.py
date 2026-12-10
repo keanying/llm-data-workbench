@@ -130,7 +130,12 @@ def load_units(args, rows, log=print):
             units.setdefault(sid, []).extend(us)
     if "redqa" in kb:
         cs_sources.build_cache(args.data_dir, cs_expand.REF_CACHE, log)
+        by_id = {r["_id"]: r for r in rows}
         for sid, us in cs_sources.map_redqa(cs_sources.load_redqa(cs_expand.REF_CACHE), rows, cs_synth._core).items():
+            for u in us:  # 公开数据集没有版本日期：用这个景区在客户景区表的资料更新日期（备注写进 source.kb_version_note）
+                if not u.get("version") and sid in by_id:
+                    u["version"] = str(by_id[sid].get("update_time") or "")[:10] or None
+                    u["version_note"] = REDQA_VERSION_NOTE if u["version"] else None
             units.setdefault(sid, []).extend(us)
     ids = {r["_id"] for r in rows}
     units = {sid: us for sid, us in units.items() if sid in ids}
@@ -557,7 +562,7 @@ def narr_prompt(row, u, plan):
 
 
 ABS_RE = re.compile(r"最[\u4e00-\u9fff]|唯一|第一|绝对|顶级|无与伦比")
-ABS_OK = {"最晚", "最早", "最后", "最近", "最好", "最初", "最终", "最多", "最少"}  # 时间 / 建议 / 数量的中性说法，不算绝对化
+ABS_OK = {"最晚", "最早", "最后", "最近", "最好", "最初", "最终", "最多", "最少", "最舒", "最适"}  # 时间 / 建议（「春秋来最舒服」「最适合带孩子」）/ 数量的中性说法，不算绝对化
 SALES_RE = re.compile(r"购买|下单|优惠|折扣|买票|门票|会员|特价|套餐|文创店|商店|扫码")
 
 
@@ -632,6 +637,10 @@ def kb_id(u):
             "ctrip": u["unit_id"].replace("ctrip:", "CTP_")}[u["kind"]]
 
 
+REDQA_VERSION_NOTE = ("RedAttractionQA 公开数据集没有版本日期，kb_version 取该景区在客户景区表（{table}）的资料更新日期 update_time，"
+                      "表示「按这一天的景区资料对上的知识」，不是数据集本身的发布日期")
+
+
 def kb_version(u):
     v = str(u.get("version") or "")
     return f"{v[:4]}-{v[4:6]}-{v[6:8]}" if re.fullmatch(r"\d{8}", v) else (v or None)
@@ -647,6 +656,8 @@ def build_record(task, row, u, v, plan, js, cfg):
     src = dict(generate_method=f"llm_{task}", kb_kind=u["kind"], kb_name=KB_NAME[u["kind"]], unit_id=u["unit_id"],
                fact_seq_nos=[f["seq"] for f in u["facts"]], fact_sources=u["sources"], scenic_table=_scenic_table(),
                variant=v, model=cfg.get("ai_model"), prompt_version=PROMPT_VERSION[task], generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    if u.get("version_note"):
+        src["kb_version_note"] = u["version_note"].format(table=_scenic_table())
     if task == "eval":
         text = str(js.get("asr_text") or js.get("guide_text") or "").strip()
         if not text:
@@ -730,6 +741,49 @@ def mysql_write(cur, task, rec, table=None):
     cols = EVAL_COLS if task == "eval" else NARR_COLS
     t = table or db.ident(EVAL_TABLE if task == "eval" else NARR_TABLE)
     cur.execute(f"REPLACE INTO {t} ({', '.join(cols)}) VALUES ({','.join(['%s'] * len(cols))})", sample_row(task, rec))
+
+
+def fill_kb_version(log=print):
+    """补已有样本的 kb_version：RedAttractionQA 来源的样本之前没有知识库版本日期（标准 JSON 要求是字符串，思维链会卡在结构校验），
+    按 REDQA_VERSION_NOTE 的口径取景区表 update_time，并在 source.kb_version_note 备注。景区表也没有更新日期的跳过。返回补了几条。"""
+    from workbench.core import db
+    from workbench.repositories import schema
+    n = 0
+    with db.cursor() as cur:
+        for task, t in (("eval", EVAL_TABLE), ("narr", NARR_TABLE)):
+            name = t.strip("`").split(".")[-1]
+            cur.execute("SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s", (name,))
+            if not cur.fetchone()["n"]:
+                continue
+            key = "eval_task_id" if task == "eval" else "request_id"
+            cur.execute(f"""SELECT {key} k, scenic_id, record_json FROM {db.ident(t)} WHERE kb_kind = 'redqa' AND record_json LIKE %s""",
+                        ('%"kb_version": null%',))
+            rows = cur.fetchall()
+            if not rows:
+                continue
+            ids = sorted({r["scenic_id"] for r in rows if r["scenic_id"]})
+            upd = {}
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                cur.execute(f"""SELECT {schema.C['id']} sid, update_time FROM {schema.SCENIC_TABLE}
+                                WHERE {schema.C['id']} IN ({','.join(['%s'] * len(part))})""", part)
+                upd.update({str(x["sid"]): str(x["update_time"] or "")[:10] for x in cur.fetchall()})
+            note = REDQA_VERSION_NOTE.format(table=_scenic_table())
+            for r in rows:
+                day = upd.get(str(r["scenic_id"]))
+                if not day:
+                    continue
+                rec = json.loads(r["record_json"])
+                kb = rec.get("kb_entry" if task == "eval" else "sub_poi_knowledge") or {}
+                if kb.get("kb_version"):
+                    continue
+                kb["kb_version"] = day
+                rec.setdefault("source", {})["kb_version_note"] = note
+                cur.execute(f"UPDATE {db.ident(t)} SET record_json = %s WHERE {key} = %s", (json.dumps(rec, ensure_ascii=False), r["k"]))
+                n += 1
+    if n:
+        log(f"RedAttractionQA 样本补了 {n} 条 kb_version（取景区表资料更新日期，source.kb_version_note 有备注）")
+    return n
 
 
 def load_jsonl(task, path, log=print, should_stop=lambda: False, progress=lambda done, total: None):

@@ -97,3 +97,53 @@ def test_narr_check_allows_policy_reminder():
     assert not any("推销" in f or "数字" in f for f in flags)
     _, flags = G.narr_check(u, plan, dict(text="这座塔始建于明代，记得去门口买票。"))
     assert any("推销「买票」" in f for f in flags)
+
+
+def test_narr_check_advice_superlative_is_not_absolute():
+    """「春秋来最舒服」「最适合带孩子」是游览建议（和「最好」一类），不算绝对化；「最美」「唯一」照样算。"""
+    u = dict(facts=[dict(attr="最佳游玩季节", value="春季、秋季")])
+    plan = dict(task_params={"字数上限": 200, "讲解风格": None}, visit_rules=[], taboos=[])
+    _, flags = G.narr_check(u, plan, dict(text="春秋来最舒服，这里也最适合带孩子慢慢看碑刻。"))
+    assert not any(f.startswith("绝对化") for f in flags), flags
+    _, flags = G.narr_check(u, plan, dict(text="这是全国最美的碑林，唯一的。"))
+    assert any("最美" in f for f in flags) and any("唯一" in f for f in flags)
+
+
+def test_fill_kb_version_for_redqa(monkeypatch):
+    """RedAttractionQA 样本没有知识库版本日期：补成景区表 update_time 的日期，source.kb_version_note 写明口径；景区表也没日期的不动。"""
+    import json
+    from contextlib import contextmanager
+
+    from workbench.core import db
+    recs = {
+        "eval": [dict(k="ge_1", scenic_id="S1", record_json=json.dumps({"kb_entry": {"kb_version": None}, "source": {}}))],
+        "narr": [dict(k="nar_1", scenic_id="S1", record_json=json.dumps({"sub_poi_knowledge": {"kb_version": None}, "source": {}})),
+                 dict(k="nar_2", scenic_id="S9", record_json=json.dumps({"sub_poi_knowledge": {"kb_version": None}, "source": {}}))],
+    }
+    wrote = {}
+
+    class Cur:
+        def execute(self, sql, p=()):
+            self.sql, self.p = sql, p
+
+        def fetchone(self):
+            return {"n": 1}
+
+        def fetchall(self):
+            if "kb_kind = 'redqa'" in self.sql:
+                return recs["eval" if G.EVAL_TABLE in self.sql else "narr"]
+            return [dict(sid="S1", update_time="2026-05-20 10:00:00")]
+
+    class W(Cur):
+        def execute(self, sql, p=()):
+            super().execute(sql, p)
+            if sql.startswith("UPDATE"):
+                wrote[p[1]] = json.loads(p[0])
+
+    @contextmanager
+    def cursor():
+        yield W()
+    monkeypatch.setattr(db, "cursor", cursor)
+    assert G.fill_kb_version(log=lambda m: None) == 2
+    assert wrote["ge_1"]["kb_entry"]["kb_version"] == "2026-05-20" and "update_time" in wrote["ge_1"]["source"]["kb_version_note"]
+    assert wrote["nar_1"]["sub_poi_knowledge"]["kb_version"] == "2026-05-20" and "nar_2" not in wrote

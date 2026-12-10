@@ -982,7 +982,7 @@
     };
     const stop = async () => { try { await post('/api/faces/stop', {}); reload(); } catch (e) { say.err(e, '停止失败'); } };
     const st = (d && d.stats) || {};
-    return html`<${Modal} title=${ttl('人脸打码', ['每张图下载一次，用本地模型找人脸，不调 AI、不花钱', '只给真人的脸打码：佛像、石像、蜡像、雕塑、壁画这些本地模型判断不是真人，不打码（拿不准的照样打码）',
+    return html`<${Modal} title=${ttl('人脸打码', ['每张图下载一次，用本地模型找人脸，不调 AI、不花钱', '只给真人的脸打码：佛像、石像、蜡像、雕塑、壁画这些本地模型判断不是真人，不打码（拿不准的照样打码）', '栏杆、花草、玻璃反光这类远看像脸的纹理：放大复检找不到脸的，不打码',
       '记下打码区（人脸外扩一圈），页面上默认盖住；交付可导出打码区清单',
       `采到的新图${d && d.auto ? '每分钟自动检测一次' : '不会自动检测'}，在「设置 → 图片采集」里改`])} visible onCancel=${onClose} width=${620}
         footer=${html`<${Button} onClick=${onClose}>关闭<//>${running ? html`<${Button} type="danger" onClick=${stop}>停止<//>`
@@ -1002,7 +1002,7 @@
               <b>${d.kind === 'auto' ? '自动检测新图' : '检测中'} · ${d.scope}</b><span className="grow" style=${{ flex: 1 }}></span>
               <span className="num">${fmt(d.done)} / ${fmt(d.total)}</span></div>
             <${Progress} percent=${pct(d.done, d.total)} showInfo=${false} size="small" style=${{ margin: '8px 0' }} />
-            <div className="muted sm">有人脸 ${fmt(d.face)} · 没有 ${fmt(d.none)}${d.statue ? ` · 不是真人没打码 ${fmt(d.statue)} 处` : ''}${d.bad ? ` · 打不开 ${fmt(d.bad)}` : ''}${d.fail ? ` · 没下载到 ${fmt(d.fail)}` : ''}</div></div>`
+            <div className="muted sm">有人脸 ${fmt(d.face)} · 没有 ${fmt(d.none)}${d.statue ? ` · 不是真人的脸没打码 ${fmt(d.statue)} 处` : ''}${d.bad ? ` · 打不开 ${fmt(d.bad)}` : ''}${d.fail ? ` · 没下载到 ${fmt(d.fail)}` : ''}</div></div>`
           : html`<div className="form" style=${{ gridTemplateColumns: '72px minmax(0, 1fr)', marginTop: 16 }}>
             <${Field} label="范围"><${RadioGroup} type="button" value=${scope} onChange=${(e) => setScope(e.target.value)}>
               <${Radio} value="cur" disabled=${!(f.city || f.scenic_id || f.poi_id || f.q)}>${scopeName ? `当前筛选：${scopeName}` : '当前筛选（未筛选）'}<//><${Radio} value="all">全部<//><//><//>
@@ -1519,7 +1519,7 @@
             <${Field} label="标注任务并行" help=${['AI 标注任务同时最多跑几个，默认 3', '不同数据集（CS / GE / NAR / SEN / IMG）并行；同一个数据集的任务一个一个跑，避免重复标同一批数据', '每个任务里还有自己的「并发」：总的同时调用数 ≈ 并行任务数 × 每个任务的并发，模型限流时调小', '改了立即生效：在跑的不受影响，排队的按新的上限开']}><${InputNumber} hideButtons value=${st.label_parallel} onChange=${set('label_parallel')} min=${1} max=${5} style=${{ width: 100 }} suffix="个" /><//>
             <${Field} label="启动时自检修复" help=${['服务启动后，库里以前生成、标了需复核的数据自动建「自修复_数据集_…」任务排队跑（CS / GE / NAR 各一个）',
               'CS 样本：会话设定改成实际 → 模型自查自修 → 复检；GE / NAR 样本：模型对照知识自查自修 → 按生成规则复检；样本改了思维链跟着重写', '思维链：程序改对轮次、槽位类型 → 带着校验问题让模型自修',
-              '每条只自动修一次；修不好的仍是需复核，留给人工', '要用模型、会占同一数据集的排队，不想跑就关掉；在跑的任务可以直接停止']}>${sw('lt_auto_fix')}<//>
+              '已有自检修复任务的数据集不另建，在最近那个任务里接着修剩下的', '每条只自动修一次；修不好的仍是需复核，留给人工', '要用模型、会占同一数据集的排队，不想跑就关掉；在跑的任务可以直接停止']}>${sw('lt_auto_fix')}<//>
             <${Field} label="">
               <${Button} onClick=${runTest} loading=${test && test.loading} icon=${html`<${Ic.IconPulse} />`}>测试连接<//>
               <${Help} text="用当前填的（还没保存的也算）试一次" />

@@ -151,7 +151,7 @@ class Runner:
                 sk = extra.get("skipped") or []
                 st["statue"] += len(sk)
                 if sk:
-                    self.say(f"{len(sk)} 处不是真人（{'、'.join(dict.fromkeys(x['kind'] for x in sk))}），不打码 · {r['image_url']}")
+                    self.say(f"{len(sk)} 处不是真人的脸（{'、'.join(dict.fromkeys(x['kind'] for x in sk))}），不打码 · {r['image_url']}")
                 if res == "face":
                     self.say(f"{len(info)} 处打码 · {r['image_url']}")
                 elif res in ("bad", "fail"):
@@ -199,7 +199,7 @@ def main(argv=None):
         print(f"{len(regions)} 处打码区：" + "；".join(f"{r['type']} {r['bbox']} 置信度 {r['score']} 真人概率 {r.get('real', '—')}" for r in regions)
               if regions else "没有要打码的真人脸")
         for x in info.get("skipped") or []:
-            print(f"  不是真人、不打码：{x['kind']} {x['bbox']} 真人概率 {x['real']}")
+            print(f"  不是真人的脸、不打码：{x['kind']} {x['bbox']} " + (f"复检得分 {x['recheck']}" if x.get("recheck") is not None else f"真人概率 {x['real']}"))
         if a.out:
             Path(a.out).write_bytes(face.mosaic(data, regions))
             print(f"打码后的图：{a.out}")

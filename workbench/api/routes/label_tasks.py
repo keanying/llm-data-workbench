@@ -192,7 +192,8 @@ def register(app, svc, store=None):
                 return
         await asyncio.to_thread(store.update, tid, status="running", stage=None, done=done0, total=done0, error=None, started_at=_now(), finished_at=None)
         rest = int(p.get("limit") or 0) if done0 else 0
-        how = {"interrupted": "服务重启后自动接着跑", "cancelled": "继续", "failed": "失败后重跑", "refill": "补满审核时删掉的"}.get(resume)
+        how = {"interrupted": "服务重启后自动接着跑", "cancelled": "继续", "failed": "失败后重跑", "refill": "补满审核时删掉的",
+               "more": "接着修剩下的需复核"}.get(resume)
         write(f"{'—— ' + how + '（断点续跑：已完成的不会重复调用模型）' if how else '开始'}：{row.get('name') or ''}（{lt.ACTIONS[action]}）· 模型 {cfg.get('ai_model')}"
               + (f" · 之前已生成 {int(job.stats.get('ok') or 0)} 条" if resume and action == "generate" and job.stats.get("ok") else "")
               + (f" · 之前已处理 {done0} 条" + (f"，这次只跑剩下的 {rest} 条" if rest else "") if done0 else "")
@@ -270,8 +271,9 @@ def register(app, svc, store=None):
                 running[row["id"]] = (asyncio.get_running_loop().create_task(guard(row)), row["dataset"])
 
     def auto_fix():
-        """服务启动后：库里有历史需复核（CS / GE / NAR 样本没自修过的、思维链这一版规则没修过的）就自动建「自修复_…」任务排队。
-        设置 lt_auto_fix = false 关掉；没有 AI Key 不建；同数据集已有排队的自检修复任务不重复建。"""
+        """服务启动后：库里有历史需复核（CS / GE / NAR 样本没自修过的、思维链这一版规则没修过的）就自动排队自检修复。
+        这个数据集已经有自检修复任务（停了 / 中断 / 失败 / 跑完）：在最近那个任务里接着跑剩下的（日志、统计接着记，本次不限条数）；
+        一个都没有才新建「自修复_…」任务。设置 lt_auto_fix = false 关掉；没有 AI Key 不跑；已经在排队 / 在跑的不动。"""
         if svc.prefs.get("lt_auto_fix", True) is False or not llm.config(svc.prefs).get("ai_api_key"):
             return []
         from workbench.services.labeling import review_fix
@@ -285,6 +287,17 @@ def register(app, svc, store=None):
             except Exception:  # noqa: BLE001  表还没建 / 连不上：这个数据集跳过
                 continue
             if not (n["samples"] or n["cot"]):
+                continue
+            old = next((r for r in store.list(dataset=ds, limit=200)["items"] if r["action"] == "fix"), None)
+            if old and old["status"] == "running":
+                continue
+            if old:  # 接着最近那个任务修剩下的
+                p0 = dict(old.get("params") or {})
+                stats = dict(old.get("stats") or {}, resume_from=old["status"] if old["status"] in ("cancelled", "interrupted", "failed") else "more")
+                store.update(old["id"], status="queued", error=None, params=dict(p0, limit=0), stats=stats)
+                made.append(old["id"])
+                print(f"AI 标注：{lt.DATASETS[ds]['name']} 还有需复核（样本 {n['samples']} 条、思维链 {n['cot']} 条），"
+                      f"在已有的自检修复任务 #{old['id']}「{old.get('name') or ''}」里接着修" + ("（原来限了条数，这次不限）" if p0.get("limit") else ""), flush=True)
                 continue
             p = vars(lt.fix_args(dict(auto=True)))
             name = f"自修复_{lt.DATASETS[ds]['name'].split()[0]}_样本{n['samples']}_思维链{n['cot']}_{time.strftime('%m%d-%H%M')}"

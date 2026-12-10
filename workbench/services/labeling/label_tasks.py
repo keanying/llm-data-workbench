@@ -720,6 +720,21 @@ def _sen(p, cfg, ctx):
     return ctx.stats
 
 
+_KB_FILLED = []
+
+
+def _fill_kb_version(log):
+    """GE / NAR 跑之前补一次旧样本的 kb_version（RedAttractionQA 来源的没有版本日期，思维链结构校验过不了）。每个进程只补一次。"""
+    if _KB_FILLED:
+        return
+    try:
+        from workbench.services.synth import guide_synth
+        guide_synth.fill_kb_version(log)
+        _KB_FILLED.append(1)
+    except Exception as e:  # noqa: BLE001  补不了不挡任务：这些样本的思维链照旧标需复核
+        log(f"补 kb_version 失败（不影响本次任务）：{type(e).__name__}: {e}")
+
+
 def execute(ds, action, p, cfg, ctx):
     """跑一个任务（在工作线程里）。返回统计。"""
     if ds == "img":
@@ -728,6 +743,8 @@ def execute(ds, action, p, cfg, ctx):
         return _sen(p, cfg, ctx)
     if DATASETS[ds]["kind"] != "gen":
         raise RuntimeError(DATASETS[ds].get("reason") or "还没接入")
+    if ds in ("ge", "nar"):
+        _fill_kb_version(ctx.log)
     if action == "fix":
         return _fix(ds, p, cfg, ctx)
     return _fill(ds, p, cfg, ctx) if action == "fill" else _generate(ds, p, cfg, ctx)
