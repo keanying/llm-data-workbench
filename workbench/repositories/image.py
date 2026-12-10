@@ -411,7 +411,7 @@ def mask_pending(f=None, limit=200, redo=False, after=0):
     """要检测的图：每张图（image_id）一行，按 image_id 往后翻。redo=False 只要还没检测的；人工改过的永远不自动重检。"""
     f = f or {}
     w, params = _image_where(f.get("scenic_id") or None, f.get("poi_id") or None, f.get("city") or None, f.get("q") or None, None,
-                             None if redo else "todo")
+                             (f.get("mask") or None) if redo else "todo")  # 重新检测时可只要某一类（如 face = 有打码区的）
     w += (" AND " if w else "WHERE ") + "(i.mask_source IS NULL OR i.mask_source <> 'manual') AND i.image_id > %s"
     with cursor() as cur:
         cur.execute(f"""SELECT i.image_id, MIN(i.image_url) image_url FROM {IMAGE_TABLE} i {w}
@@ -422,7 +422,7 @@ def mask_pending(f=None, limit=200, redo=False, after=0):
 def mask_count(f=None, redo=False):
     f = f or {}
     w, params = _image_where(f.get("scenic_id") or None, f.get("poi_id") or None, f.get("city") or None, f.get("q") or None, None,
-                             None if redo else "todo")
+                             (f.get("mask") or None) if redo else "todo")  # 重新检测时可只要某一类（如 face = 有打码区的）
     w += (" AND " if w else "WHERE ") + "(i.mask_source IS NULL OR i.mask_source <> 'manual')"
     with cursor() as cur:
         cur.execute(f"SELECT COUNT(DISTINCT i.image_id) n FROM {IMAGE_TABLE} i {w}", params)

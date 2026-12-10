@@ -236,3 +236,6 @@ debug/
 scenic_ctrip_poi_mapping*.csv
 *.xml
 *.iml
+# 真人判断模型（约 88 MB，第一次用时自动下载，不进仓库）
+workbench/models/clip_vit_b32_vision_quantized.onnx
+workbench/models/*.part

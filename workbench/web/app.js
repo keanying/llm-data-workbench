@@ -972,12 +972,15 @@
     };
     const stop = async () => { try { await post('/api/faces/stop', {}); reload(); } catch (e) { say.err(e, '停止失败'); } };
     const st = (d && d.stats) || {};
-    return html`<${Modal} title=${ttl('人脸打码', ['每张图下载一次，用本地模型找人脸，不调 AI、不花钱', '记下打码区（人脸外扩一圈），页面上默认盖住；交付可导出打码区清单',
+    return html`<${Modal} title=${ttl('人脸打码', ['每张图下载一次，用本地模型找人脸，不调 AI、不花钱', '只给真人的脸打码：佛像、石像、蜡像、雕塑、壁画这些本地模型判断不是真人，不打码（拿不准的照样打码）',
+      '记下打码区（人脸外扩一圈），页面上默认盖住；交付可导出打码区清单',
       `采到的新图${d && d.auto ? '每分钟自动检测一次' : '不会自动检测'}，在「设置 → 图片采集」里改`])} visible onCancel=${onClose} width=${620}
         footer=${html`<${Button} onClick=${onClose}>关闭<//>${running ? html`<${Button} type="danger" onClick=${stop}>停止<//>`
           : html`<${Button} theme="solid" loading=${busy} disabled=${!d || !d.available} onClick=${start}>开始检测<//>`}`}>
       ${!d ? html`<${Spin} />` : html`<div>
         ${!d.available && html`<${Notice} type="warning" title="人脸检测用不了" style=${{ marginBottom: 12 }}>${d.unavailable_reason}<//>`}
+        ${d.available && !d.real_check && html`<${Notice} type="info" title="真人判断还没就绪：检测到的脸都会打码（佛像、雕像也会打）" style=${{ marginBottom: 12 }}>
+          ${d.real_reason}；开始检测时会自动下载，下载不了可在服务器上运行 <code>python run.py faces --get-model</code><//>`}
         <div className="face-stats">
           <div><b>${fmt(st.total)}</b><span>张图</span></div>
           <div className="on"><b>${fmt(st.face)}</b><span>有打码区（共 ${fmt(st.regions)} 处）</span></div>
@@ -989,7 +992,7 @@
               <b>${d.kind === 'auto' ? '自动检测新图' : '检测中'} · ${d.scope}</b><span className="grow" style=${{ flex: 1 }}></span>
               <span className="num">${fmt(d.done)} / ${fmt(d.total)}</span></div>
             <${Progress} percent=${pct(d.done, d.total)} showInfo=${false} size="small" style=${{ margin: '8px 0' }} />
-            <div className="muted sm">有人脸 ${fmt(d.face)} · 没有 ${fmt(d.none)}${d.bad ? ` · 打不开 ${fmt(d.bad)}` : ''}${d.fail ? ` · 没下载到 ${fmt(d.fail)}` : ''}</div></div>`
+            <div className="muted sm">有人脸 ${fmt(d.face)} · 没有 ${fmt(d.none)}${d.statue ? ` · 不是真人没打码 ${fmt(d.statue)} 处` : ''}${d.bad ? ` · 打不开 ${fmt(d.bad)}` : ''}${d.fail ? ` · 没下载到 ${fmt(d.fail)}` : ''}</div></div>`
           : html`<div className="form" style=${{ gridTemplateColumns: '72px minmax(0, 1fr)', marginTop: 16 }}>
             <${Field} label="范围"><${RadioGroup} type="button" value=${scope} onChange=${(e) => setScope(e.target.value)}>
               <${Radio} value="cur" disabled=${!(f.city || f.scenic_id || f.poi_id || f.q)}>${scopeName ? `当前筛选：${scopeName}` : '当前筛选（未筛选）'}<//><${Radio} value="all">全部<//><//><//>
