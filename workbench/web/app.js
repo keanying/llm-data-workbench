@@ -735,20 +735,24 @@
     const ref = useRef(null);
     const [g, setG] = useState(null);
     const [draft, setDraft] = useState(null);
+    // 量出图片在容器里实际画在哪（cover 裁掉边、contain 留白边），打码层按这个位置铺。
+    // 量的结果带上 src：换图后旧的位置作废；图从缓存秒出（onLoad 比 effect 早）也会在 effect 里补量一次。
     const measure = () => {
       const el = ref.current; const img = el && el.querySelector('img');
-      if (!img || !img.naturalWidth) return;
+      if (!img || !img.complete || !img.naturalWidth || !el.clientWidth) return;
       const cw = el.clientWidth, ch = el.clientHeight, nw = img.naturalWidth, nh = img.naturalHeight;
       const k = fit === 'cover' ? Math.max(cw / nw, ch / nh) : Math.min(cw / nw, ch / nh);
-      setG({ ox: (cw - nw * k) / 2, oy: (ch - nh * k) / 2, w: nw * k, h: nh * k });
+      const s = img.getAttribute('src');
+      setG((o) => (o && o.s === s && Math.abs(o.w - nw * k) < 0.5 && Math.abs(o.h - nh * k) < 0.5 && Math.abs(o.ox - (cw - nw * k) / 2) < 0.5
+        ? o : { s, ox: (cw - nw * k) / 2, oy: (ch - nh * k) / 2, w: nw * k, h: nh * k }));
     };
     useEffect(() => {
       const el = ref.current;
       if (!el || !window.ResizeObserver) return undefined;
-      const ro = new ResizeObserver(measure); ro.observe(el);
+      const ro = new ResizeObserver(() => measure()); ro.observe(el);
       return () => ro.disconnect();
     }, [fit]); // eslint-disable-line
-    useEffect(() => setG(null), [src]);
+    useEffect(() => { measure(); }, [src, fit]); // eslint-disable-line
     const pos = (b) => ({ left: `${b[0] / 10}%`, top: `${b[1] / 10}%`, width: `${(b[2] - b[0]) / 10}%`, height: `${(b[3] - b[1]) / 10}%` });
     const down = (e) => {
       if (!edit || !g || e.button !== 0) return;
@@ -768,7 +772,7 @@
     const dn = draft && [Math.min(draft[0], draft[2]), Math.min(draft[1], draft[3]), Math.max(draft[0], draft[2]), Math.max(draft[1], draft[3])];
     return html`<div className=${'mimg fit-' + fit} ref=${ref}>
       <img src=${src} referrerPolicy="no-referrer" loading=${lazy ? 'lazy' : undefined} onLoad=${measure} onError=${onError} alt="" draggable=${false} />
-      ${g && ((regions || []).length || edit) ? html`<div className=${'mlayer' + (edit ? ' edit' : '')} onMouseDown=${down}
+      ${g && g.s === src && ((regions || []).length || edit) ? html`<div className=${'mlayer' + (edit ? ' edit' : '')} onMouseDown=${down}
           style=${{ left: g.ox, top: g.oy, width: g.w, height: g.h }}>
         ${(regions || []).map((r, i) => html`<div key=${i} className=${'mreg' + (reveal ? ' reveal' : '') + (edit ? ' editing' : '')} style=${pos(r.bbox)}>
           ${edit && html`<span className="t">${i + 1} · ${r.type || '人脸'}</span>
@@ -779,6 +783,11 @@
     </div>`;
   }
 
+  /** 标注列表里的小图：有打码区就盖上（打码区按原图算，小图用的也是原图，cover 裁切由 MaskedImg 换算） */
+  const lbThumb = (src, regions) => ((regions || []).length
+    ? html`<div className="lb-thumb"><${MaskedImg} lazy src=${src} regions=${regions} /></div>`
+    : html`<img className="lb-thumb" src=${src} referrerpolicy="no-referrer" loading="lazy" alt="" />`);
+
   function Thumb({ x, onOpen, selecting, selected, onToggle }) {
     const [bad, setBad] = useState(false);
     const masked = x.mask_qty > 0;
@@ -786,7 +795,8 @@
         onClick=${(e) => (selecting ? onToggle(e) : onOpen())} title=${`${x.scenic_name} / ${x.poi_name}`}>
       <span className="pick" title=${selected ? '取消选择' : '选择（Shift 连选）'} onClick=${(e) => { e.stopPropagation(); onToggle(e); }}></span>
       ${bad ? html`<div className="broken"><div><${Ic.IconImage} size="extra-large" /><div>图片加载失败</div></div></div>`
-        : html`<${MaskedImg} lazy src=${x.image_thumb_url || x.image_url} regions=${masked ? x.mask_regions : null} onError=${() => setBad(true)} />`}
+        // 打码区是按原图（W_640）算的；缩略图是裁过的，套上去会偏，所以打过码的小图直接用原图
+        : html`<${MaskedImg} lazy src=${masked ? x.image_url : (x.image_thumb_url || x.image_url)} regions=${masked ? x.mask_regions : null} onError=${() => setBad(true)} />`}
       ${x.review_score != null && html`<span className="score">★ ${x.review_score}</span>`}
       ${masked && html`<span className="mbadge" title=${maskState(x)}><${Ic.IconEyeClosed} size="small" /> 已打码</span>`}
       <div className="cap"><b>${x.poi_name}</b><span>${x.scenic_name} · ${(x.review_publish_time || '').slice(0, 10)}</span></div>
@@ -1016,6 +1026,20 @@
     const [fac] = usePoll(() => api(`/api/image_facets?${qs({ city: f.city, scenic_id: f.scenic_id, q: scq })}`), 0, [f.city, f.scenic_id, scq]);
     const facets = fac || { scenics: [], pois: [], cities: [] };
     const list = useInfinite('/api/images', f, 60);
+    // 后台在检测人脸（新采的图自动检测）：每 8 秒查一下还没检测的小图，检测完的直接补上打码，不用重开页面
+    const listRef = useRef(list); listRef.current = list;
+    useEffect(() => {
+      const t = setInterval(async () => {
+        if (document.hidden) return;
+        const ids = [...new Set(listRef.current.items.filter((y) => y.mask_qty == null).map((y) => String(y.image_id)))].slice(0, 500);
+        if (!ids.length) return;
+        try {
+          const m = await post('/api/images/masks', { image_ids: ids });
+          if (Object.values(m).some((v) => v.mask_qty != null)) listRef.current.patch((y) => m[y.image_id] && m[y.image_id].mask_qty != null, (y) => m[y.image_id]);
+        } catch (e) { /* 下次再试 */ }
+      }, 8000);
+      return () => clearInterval(t);
+    }, []);
     const box = useRef(null); const sentinel = useRef(null);
     const [vi, setVi] = useState(-1);
     const [expOpen, setExpOpen] = useState(false);
@@ -1636,6 +1660,8 @@
         <div className="lb-img">
           <div className="lb-imgbox">
             <img src=${rec.image.image_url} referrerpolicy="no-referrer" onClick=${() => setBig(true)} alt="" />
+            ${(d.mask_regions || []).map((r, i) => html`<div key=${'m' + i} className="mreg" title="人脸已打码"
+              style=${{ left: r.bbox[0] / 10 + '%', top: r.bbox[1] / 10 + '%', width: (r.bbox[2] - r.bbox[0]) / 10 + '%', height: (r.bbox[3] - r.bbox[1]) / 10 + '%' }}></div>`)}
             ${boxes.map((f) => html`<div key=${f.seq} className=${'lb-box' + (hl === f.seq ? ' on' : '')}
               style=${{ left: f.bbox[0] / 10 + '%', top: f.bbox[1] / 10 + '%', width: (f.bbox[2] - f.bbox[0]) / 10 + '%', height: (f.bbox[3] - f.bbox[1]) / 10 + '%' }}><span>${f.seq}</span></div>`)}
           </div>
@@ -1681,7 +1707,7 @@
         </div>`)}</div><//>
         <${TabPane} tab="模型原始输出" itemKey="raw"><pre className="log lb-pre">${d.model_raw || '—'}</pre><//>
       <//>
-      ${big && html`<${ImagePreview} src=${rec.image.image_url} visible=${big} onVisibleChange=${setBig} />`}
+      ${big && html`<${ImagePreview} src=${(d.mask_regions || []).length ? `/api/images/masked?image_id=${rec.image.image_id}` : rec.image.image_url} visible=${big} onVisibleChange=${setBig} />`}
     </div>`;
   }
 
@@ -1723,7 +1749,7 @@
       ${!d ? html`<${Spin} />` : html`<div className="xchg">
         <div className="col">
           <h4>① 图片与候选</h4>
-          ${d.img && html`<img className="lb-thumb-l" src=${d.img.image_url} referrerpolicy="no-referrer" alt="" />`}
+          ${d.img && html`<div className="lb-thumb-l"><${MaskedImg} fit="contain" src=${d.img.image_url} regions=${ex.masks} /></div>`}
           ${(ex.candidates || []).map((c) => html`<div key=${c.no} className="sm" style=${{ marginTop: 4 }}><b>${c.no}.</b> ${c.scenic_name} <span className="muted">${c.role}${c.role === '来源' ? '' : ' · ' + c.pick_rule}</span></div>`)}
         </div>
         <div className="col">
@@ -1916,7 +1942,7 @@
       { title: '用时', dataIndex: 'elapsed', width: 60, align: 'right', render: (v) => html`<span className="num sm">${v != null ? v + 's' : ''}</span>` },
     ] : img ? [
       { title: '#', dataIndex: 'n', width: 72, render: (v) => html`<span className="num muted nw">${v}</span>` },
-      { title: '图片', dataIndex: 'image_url', width: 74, render: (v) => html`<img className="lb-thumb" src=${v} referrerpolicy="no-referrer" loading="lazy" alt="" />` },
+      { title: '图片', dataIndex: 'image_url', width: 74, render: (v, r) => lbThumb(v, r.mask_regions) },
       { title: '来源景区', dataIndex: 'scenic_name', render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div><div className="d ell">${r.poi_name || ''}</div></div>` },
       { title: '结果', dataIndex: 'result', width: 200, render: (v, r) => (r.kind === 'fail' ? stTag('red', '失败')
         : html`<div className="cell-2"><div className="ell">${lbResultTag(r)} ${r.result_type === 'match' ? v : ''}</div><div className="d">${lbConsist(r.consistent)}</div></div>`) },
@@ -2460,7 +2486,7 @@
       else if (list.hasMore) { list.loadMore(); say.info('正在加载下一页', '稍后再按一次'); }
     };
     const cols = [
-      { title: '图片', dataIndex: 'image_url', width: 84, render: (v) => html`<img className="lb-thumb" src=${v} referrerpolicy="no-referrer" loading="lazy" alt="" />` },
+      { title: '图片', dataIndex: 'image_url', width: 84, render: (v, r) => lbThumb(v, r.mask_regions) },
       { title: '来源景区', dataIndex: 'scenic_name', width: 190, render: (v, r) => html`<div className="cell-2"><div className="t ell">${v || '—'}</div>
         <div className="d ell">${[shortCity(r.city), r.poi_name !== v ? r.poi_name : ''].filter(Boolean).join(' · ')}</div></div>` },
       { title: '标注结果', dataIndex: 'label_result', width: 190, render: (v, r) => html`<div className="cell-2"><div className="ell">${lbResultTag(r)} ${r.label_result_type === 'match' ? v : ''}</div>

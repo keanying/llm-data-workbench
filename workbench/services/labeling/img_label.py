@@ -861,7 +861,7 @@ def _where(f):
     return (" WHERE " + " AND ".join(w) if w else ""), p
 
 
-LIST_COLS = ("label_task_id, record_id, image_url, poi_name, scenic_id, scenic_name, city, label_result, label_result_type, label_candidate_no, "
+LIST_COLS = ("label_task_id, record_id, image_id, image_url, poi_name, scenic_id, scenic_name, city, label_result, label_result_type, label_candidate_no, "
              "source_candidate_no, is_consistent, boundary_type, reasoning_text, reasoning_char_qty, confidence, precheck_status, model_called, "
              "needs_review, check_flags, retry_qty, model_name, variant_no, labeled_at, travel_date")
 
@@ -883,8 +883,15 @@ def list_page(f, offset=0, limit=50):
                         f"WHERE label_task_id IN ({','.join(['%s'] * len(ids))}) ORDER BY candidate_no", ids)
             for c in cur.fetchall():
                 cands.setdefault(c["label_task_id"], []).append(dict(no=c["candidate_no"], name=c["scenic_name"], role=c["candidate_role"], decision=c["ai_decision"]))
+    masks = {}
+    try:  # 列表小图也盖上打码区（图片库里记的）
+        from workbench.repositories import image as image_repo
+        masks = image_repo.mask_many([r.get("image_id") for r in items])
+    except Exception:  # noqa: BLE001
+        pass
     for r in items:
         r["id"] = r.pop("label_task_id")
+        r["mask_regions"] = (masks.get(str(r.get("image_id"))) or {}).get("mask_regions") or []
         r["flags"] = _js(r.pop("check_flags"))
         r["candidates"] = cands.get(r["id"], [])
         r["labeled_at"] = str(r["labeled_at"] or "")
@@ -915,7 +922,20 @@ def get_item(tid):
     rec = assemble(rows)
     raw = rows["task"].pop("model_raw", None)
     tables = {TABLE_OF[k]: [_plain(r) for r in ([rows[k]] if k == "task" else rows[k])] for k in TABLE_OF}
-    return dict(record=rec, tables=tables, sft=sft_sample(rec) if rows["task"]["model_called"] else None, model_raw=raw)
+    return dict(record=rec, tables=tables, sft=sft_sample(rec) if rows["task"]["model_called"] else None, model_raw=raw,
+                mask_regions=_mask_regions(rec["image"].get("image_id")))
+
+
+def _mask_regions(image_id):
+    """页面上显示图片时盖住的打码区（图片库里记的，和送模型前打的码一致）；查不到返回 []。不进标注记录。"""
+    if not str(image_id or "").isdigit():
+        return []
+    try:
+        from workbench.repositories import image as image_repo
+        cur = image_repo.mask_get(int(image_id))
+        return (cur or {}).get("mask_regions") or []
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _plain(r):

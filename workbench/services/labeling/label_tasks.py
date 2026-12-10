@@ -255,7 +255,8 @@ def img_light(it):
     return dict(n=it["n"], time=it["time"], kind=it["kind"], id=rec.get("label_task_id"), scenic_name=img.get("scenic_name"), poi_name=img.get("poi_name"),
                 image_url=img.get("image_url"), result=lb.get("result"), result_type=lb.get("result_type"), consistent=lb.get("is_consistent"),
                 needs_review=bool(q.get("needs_review")), flags=q.get("check_flags") or [], error=it.get("error"),
-                elapsed=(rec.get("source") or {}).get("elapsed_s"), calls=len((it.get("exchange") or {}).get("calls") or []))
+                elapsed=(rec.get("source") or {}).get("elapsed_s"), calls=len((it.get("exchange") or {}).get("calls") or []),
+                mask_regions=(it.get("exchange") or {}).get("masks") or [])
 
 
 # ---------------------------------------------------------------- 执行

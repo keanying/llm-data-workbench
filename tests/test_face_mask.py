@@ -121,3 +121,45 @@ def test_real_judge_on_crops_if_model_present():
         pytest.skip("真人判断模型没下载")
     out = face_real.judge(Image.new("RGB", (400, 300), (120, 120, 120)), [{"bbox": [100, 100, 300, 400]}])
     assert len(out) == 1 and 0 <= out[0][0] <= 1 and isinstance(out[0][1], str)
+
+
+def test_mosaic_follows_exif_orientation():
+    """手机照片带 EXIF 方向：打码区按摆正后的图（网页上看到的样子）算，马赛克也打在摆正后的同一块上，不偏。"""
+    from PIL import ImageStat
+    up = Image.open(io.BytesIO(png(400, 300))).convert("RGB")
+    ex = Image.Exif()
+    ex[0x0112] = 6  # 显示时顺时针转 90°
+    buf = io.BytesIO()
+    up.transpose(Image.ROTATE_90).save(buf, "JPEG", quality=95, exif=ex)
+    out = Image.open(io.BytesIO(face.mosaic(buf.getvalue(), [{"bbox": [0, 0, 500, 1000]}]))).convert("RGB")
+    assert out.size == (400, 300)
+    left, right = (20, 20, 180, 280), (220, 20, 380, 280)
+    assert max(ImageStat.Stat(out.crop(left)).stddev) < max(ImageStat.Stat(up.crop(left)).stddev) / 3
+    assert max(ImageStat.Stat(out.crop(right)).stddev) > max(ImageStat.Stat(up.crop(right)).stddev) * 0.7
+
+
+def test_mask_many_prefers_manual_and_latest(monkeypatch):
+    """图片库页面补小图打码用：同一张图在几个景区下各有一行，取人工改过的 / 最新的那行。"""
+    from contextlib import contextmanager
+
+    from workbench.repositories import image as image_repo
+    seen = {}
+
+    class Cur:
+        def execute(self, sql, p):
+            seen["sql"], seen["p"] = sql, p
+
+        def fetchall(self):
+            return [dict(image_id=7, mask_qty=1, mask_regions='[{"bbox":[1,2,30,40]}]', mask_source="auto", mask_at="2026-12-01"),
+                    dict(image_id=7, mask_qty=2, mask_regions='[{"bbox":[1,2,30,40]},{"bbox":[50,50,90,90]}]', mask_source="manual", mask_at="2026-12-02"),
+                    dict(image_id=8, mask_qty=0, mask_regions="[]", mask_source="auto", mask_at="2026-12-02")]
+
+    @contextmanager
+    def cursor():
+        yield Cur()
+    monkeypatch.setattr(image_repo, "cursor", cursor)
+    got = image_repo.mask_many(["7", 8, "x", 7])
+    assert seen["p"] == [7, 8] and "IN (%s,%s)" in seen["sql"]
+    assert got["7"]["mask_qty"] == 2 and got["7"]["mask_source"] == "manual" and len(got["7"]["mask_regions"]) == 2
+    assert got["8"]["mask_regions"] == []
+    assert image_repo.mask_many([]) == {}

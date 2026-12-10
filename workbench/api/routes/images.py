@@ -109,6 +109,12 @@ def register(app, svc):
             raise HTTPException(502, info)
         return dict(image_repo.mask_get(iid), result=res)
 
+    @app.post("/api/images/masks")
+    def masks_of(payload: dict = Body(...)):
+        """一批图当前的打码区：{"image_ids": [...]} → {image_id: {mask_qty, mask_regions, mask_source, mask_at}}。
+        图片库页面用它把后台刚检测完的小图补上打码，不用整页重载。"""
+        return image_repo.mask_many(payload.get("image_ids") or [])
+
     @app.get("/api/images/masked")
     async def masked_image(image_id: str = ""):
         """打码后的图（JPEG）：按库里的打码区打马赛克；没有打码区的原样转成 JPEG。"""

@@ -396,6 +396,22 @@ def mask_get(image_id):
     return r
 
 
+def mask_many(image_ids):
+    """一批图的打码区：{image_id: dict(mask_qty, mask_regions, mask_source, mask_at)}（图片库页面刷新小图用）。"""
+    ids = sorted({int(i) for i in image_ids if str(i).isdigit()})[:500]
+    if not ids:
+        return {}
+    with cursor() as cur:
+        cur.execute(f"""SELECT image_id, mask_qty, mask_regions, mask_source, mask_at FROM {IMAGE_TABLE}
+                        WHERE image_id IN ({",".join(["%s"] * len(ids))}) ORDER BY (mask_source = 'manual'), mask_at""", ids)
+        rows = _jsonable(cur.fetchall())
+    out = {}
+    for r in rows:  # 人工改过的、最新的排在后面，覆盖前面的
+        r["mask_regions"] = _regions(r["mask_regions"])
+        out[str(r.pop("image_id"))] = r
+    return out
+
+
 def mask_set(image_id, regions, source="auto", qty=None, keep_manual=True):
     """写打码区：同一张图（image_id 相同）在各景区下的行一起改。
     regions=None 且 qty=-1 表示图片打不开；keep_manual=True 时人工改过的不覆盖（自动检测用）。返回改了几行。"""
