@@ -107,6 +107,24 @@ def test_real_only_falls_back_to_mask_all(monkeypatch):
     assert face._real_only(Image.new("RGB", (400, 300)), regs, {}) == regs
 
 
+def test_face_only_drops_boxes_recheck_cannot_find(monkeypatch):
+    """复检：放大后找不到脸的框（栏杆、花草、发髻这类纹理误检）不打码，记进 skipped；复检出错时宁可全打。"""
+    regs = [{"bbox": [10, 10, 200, 300], "type": "人脸", "src": "auto", "score": 0.9}, {"bbox": [500, 100, 700, 400], "type": "人脸", "src": "auto", "score": 0.7}]
+    monkeypatch.setattr(face, "recheck", lambda im, b: 0.86 if b[0] == 10 else 0.0)
+    info = {"skipped": []}
+    keep = face._face_only(Image.new("RGB", (400, 300)), regs, info)
+    assert keep == regs[:1]
+    assert info["skipped"] == [dict(bbox=[500, 100, 700, 400], kind="不是人脸", real=None, score=0.7, recheck=0.0)]
+    monkeypatch.setattr(face, "recheck", lambda im, b: 1 / 0)
+    assert face._face_only(Image.new("RGB", (400, 300)), regs, {}) == regs
+
+
+def test_recheck_finds_nothing_in_texture():
+    """复检本身：条纹图放大后没有脸，得 0。"""
+    im = Image.open(io.BytesIO(png(400, 300))).convert("RGB")
+    assert face.recheck(im, [300, 300, 400, 420]) == 0.0
+
+
 def test_real_text_vectors_match_prompts():
     import numpy as np
     from workbench.core import face_real

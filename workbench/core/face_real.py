@@ -21,7 +21,7 @@ REV = "6b7c523703ae26e39be4b03774966f8571c7f523"  # Xenova/clip-vit-base-patch32
 SHA256 = "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299"
 PATH = f"Xenova/clip-vit-base-patch32/resolve/{REV}/onnx/vision_model_quantized.onnx"
 MIRRORS = ("https://hf-mirror.com", "https://huggingface.co")  # 环境变量 HF_ENDPOINT 有值时先用它
-VERSION = "clip-b32-v1"  # 判断口径改了就加一：之前自动打码过的图会按新口径重新检测一次
+VERSION = "clip-b32-v2"  # 判断口径改了就加一：之前自动打码过的图会按新口径重新检测一次。v2 加了复检（core/face.py recheck）
 REAL_MIN = 0.2
 
 REAL = ["a photo of a real person's face", "a candid photo of a tourist's face", "a close-up photo of a living human face", "a selfie of a person",

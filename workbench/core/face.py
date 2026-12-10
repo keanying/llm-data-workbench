@@ -14,6 +14,8 @@ MIN_SCORE = 0.6     # 人脸置信度下限：低于这个不算
 PAD = 0.22          # 打码区 = 人脸框各边外扩 22%（上边多扩一点盖住头发）
 SCALES = (640, 1600)  # YuNet 适合 10~300 像素的脸：缩到长边 640 找大脸、1600 找小脸，合并去重
 TYPES = ("人脸", "人像", "车牌", "其他")  # 人工框可选的类型
+RECHECK_MIN = 0.3   # 复检：把框（连周围）放大到 256 像素再找一次脸，最高分低于这个算「不是人脸」（栏杆、花草、发髻这类纹理误检）
+RECHECK_SIDE = 256
 
 _local = threading.local()
 _err = None
@@ -35,14 +37,14 @@ def available():
 
 def _detector(w, h, score):
     import cv2
-    d = getattr(_local, "det", None)
-    if d is None or getattr(_local, "score", None) != score:
+    dets = _local.__dict__.setdefault("dets", {})  # 按置信度下限各留一个（检测和复检用的下限不同）
+    d = dets.get(score)
+    if d is None:
         try:
             cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # 不刷「Targets are not supported」之类的提示
         except AttributeError:
             pass
-        d = cv2.FaceDetectorYN.create(str(MODEL), "", (w, h), score, 0.3, 5000)
-        _local.det, _local.score = d, score
+        d = dets[score] = cv2.FaceDetectorYN.create(str(MODEL), "", (w, h), score, 0.3, 5000)
     d.setInputSize((w, h))
     return d
 
@@ -99,8 +101,47 @@ def detect(data, min_score=MIN_SCORE, real=True, info=None):
     if info is not None:
         info.update(real_check=False, skipped=[])
     if real and regions:
+        regions = _face_only(im, regions, info)
+    if real and regions:
         regions = _real_only(im, regions, info)
     return regions
+
+
+def recheck(im, bbox):
+    """复检一个框：以它为中心截 2.5 倍边长的方块、放大到 256 像素再找脸，返回中心附近那张脸的最高分（没找到 0）。
+    真人的脸放大后照样找得到（实测侧脸最低 0.47，其余 ≥ 0.7）；栏杆、花草、玻璃反光、发髻这类远看像脸的纹理，放大后就不像了（≈0）。"""
+    import cv2
+    import numpy as np
+    from PIL import Image
+    W, H = im.size
+    x1, y1, x2, y2 = (v / 1000 for v in bbox)
+    cx, cy, half = (x1 + x2) / 2 * W, (y1 + y2) / 2 * H, max((x2 - x1) * W, (y2 - y1) * H) * 1.25
+    n = RECHECK_SIDE
+    c = im.crop((int(cx - half), int(cy - half), int(cx + half), int(cy + half))).resize((n, n), Image.BICUBIC)
+    _, out = _detector(n, n, RECHECK_MIN).detect(cv2.cvtColor(np.asarray(c), cv2.COLOR_RGB2BGR))
+    best = 0.0
+    for r in (out if out is not None else []):
+        if abs(r[0] + r[2] / 2 - n / 2) < n / 4 and abs(r[1] + r[3] / 2 - n / 2) < n / 4:
+            best = max(best, float(r[-1]))
+    return best
+
+
+def _face_only(im, regions, info):
+    """去掉复检找不到脸的框（误检）。复检出错时原样返回（宁可多打码）。"""
+    keep, skip = [], []
+    try:
+        for r in regions:
+            sc = recheck(im, r["bbox"])
+            if sc >= RECHECK_MIN:
+                keep.append(r)
+            else:
+                skip.append(dict(bbox=r["bbox"], kind="不是人脸", real=None, score=r.get("score"), recheck=round(sc, 3)))
+    except Exception as e:  # noqa: BLE001
+        print(f"人脸复检出错，这张图的框全部照旧打码：{type(e).__name__}: {e}", flush=True)
+        return regions
+    if info is not None:
+        info["skipped"] = info.get("skipped", []) + skip
+    return keep
 
 
 def _real_only(im, regions, info):
@@ -120,7 +161,7 @@ def _real_only(im, regions, info):
         else:
             skip.append(dict(bbox=r["bbox"], kind=label, real=p, score=r.get("score")))
     if info is not None:
-        info.update(real_check=True, skipped=skip)
+        info.update(real_check=True, skipped=info.get("skipped", []) + skip)
     return keep
 
 

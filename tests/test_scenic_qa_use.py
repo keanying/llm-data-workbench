@@ -97,3 +97,13 @@ def test_narr_check_allows_policy_reminder():
     assert not any("推销" in f or "数字" in f for f in flags)
     _, flags = G.narr_check(u, plan, dict(text="这座塔始建于明代，记得去门口买票。"))
     assert any("推销「买票」" in f for f in flags)
+
+
+def test_narr_check_advice_superlative_is_not_absolute():
+    """「春秋来最舒服」「最适合带孩子」是游览建议（和「最好」一类），不算绝对化；「最美」「唯一」照样算。"""
+    u = dict(facts=[dict(attr="最佳游玩季节", value="春季、秋季")])
+    plan = dict(task_params={"字数上限": 200, "讲解风格": None}, visit_rules=[], taboos=[])
+    _, flags = G.narr_check(u, plan, dict(text="春秋来最舒服，这里也最适合带孩子慢慢看碑刻。"))
+    assert not any(f.startswith("绝对化") for f in flags), flags
+    _, flags = G.narr_check(u, plan, dict(text="这是全国最美的碑林，唯一的。"))
+    assert any("最美" in f for f in flags) and any("唯一" in f for f in flags)
