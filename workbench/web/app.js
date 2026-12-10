@@ -1490,8 +1490,8 @@
             <${Field} label="超时" help="单次请求最多等多久没返回算超时；连接被断开（10054）调大超时没用，调下面的重试"><${InputNumber} hideButtons value=${st.ai_timeout_s} onChange=${set('ai_timeout_s')} min=${10} max=${600} style=${{ width: 100 }} suffix="秒" /><//>
             <${Field} label="失败重试" help=${['连接被断开（10054）/ 超时 / 限流 / 服务端 5xx 自动重试', '间隔 2、4、8、16、30 秒', '全部失败才记为这条失败']}><${InputNumber} hideButtons value=${st.ai_retries} onChange=${set('ai_retries')} min=${0} max=${10} style=${{ width: 100 }} suffix="次" /><//>
             <${Field} label="标注任务并行" help=${['AI 标注任务同时最多跑几个，默认 3', '不同数据集（CS / GE / NAR / SEN / IMG）并行；同一个数据集的任务一个一个跑，避免重复标同一批数据', '每个任务里还有自己的「并发」：总的同时调用数 ≈ 并行任务数 × 每个任务的并发，模型限流时调小', '改了立即生效：在跑的不受影响，排队的按新的上限开']}><${InputNumber} hideButtons value=${st.label_parallel} onChange=${set('label_parallel')} min=${1} max=${5} style=${{ width: 100 }} suffix="个" /><//>
-            <${Field} label="启动时自检修复" help=${['服务启动后，库里以前生成、标了需复核的数据自动建「自检修复历史需复核」任务排队跑（CS / GE / NAR 各一个）',
-              'CS 样本：会话设定改成实际 → 模型自查自修 → 复检；会话改了思维链跟着重写', '思维链：程序改对轮次、槽位类型 → 带着校验问题让模型自修',
+            <${Field} label="启动时自检修复" help=${['服务启动后，库里以前生成、标了需复核的数据自动建「自修复_数据集_…」任务排队跑（CS / GE / NAR 各一个）',
+              'CS 样本：会话设定改成实际 → 模型自查自修 → 复检；GE / NAR 样本：模型对照知识自查自修 → 按生成规则复检；样本改了思维链跟着重写', '思维链：程序改对轮次、槽位类型 → 带着校验问题让模型自修',
               '每条只自动修一次；修不好的仍是需复核，留给人工', '要用模型、会占同一数据集的排队，不想跑就关掉；在跑的任务可以直接停止']}>${sw('lt_auto_fix')}<//>
             <${Field} label="">
               <${Button} onClick=${runTest} loading=${test && test.loading} icon=${html`<${Ic.IconPulse} />`}>测试连接<//>
@@ -1789,7 +1789,7 @@
       + (c && c['s_正面'] == null ? `通过 ${n('ok')}` : `正面 ${n('s_正面')} · 中性 ${n('s_中性')} · 负面 ${n('s_负面')} · 剔除 ${n('s_剔除')}`)
       + ` · 需复核 ${n('review')}${s.failed ? ` · 失败 ${fmt(s.failed)}` : ''}`);
     if (t.dataset === 'img') return head(`选中 ${n('match')} · 无法判断 ${n('unsure')} · 错配 ${n('mismatch')} · 无效 ${n('invalid')} · 需复核 ${n('review')}${s.fail ? ` · 失败 ${fmt(s.fail)}` : ''}`);
-    if (t.action === 'fix') return `${t.dataset === 'cs' ? `样本 修好 ${fmt(s.self_fixed || 0)}${s.samples != null ? ` / ${fmt(s.samples)}` : ''} · 仍需复核 ${fmt(s.still_review || 0)} · ` : ''}`
+    if (t.action === 'fix') return `样本 修好 ${fmt(s.self_fixed || 0)}${s.samples != null ? ` / ${fmt(s.samples)}` : ''} · 仍需复核 ${fmt(s.still_review || 0)} · `
       + `思维链${s.cot_todo != null ? ` ${fmt(s.cot_todo)} 条` : ''} 通过 ${fmt(s.cot_ok || 0)} · 需复核 ${fmt(s.cot_review || 0)} · 失败 ${fmt(s.cot_failed || 0)}`;
     if (t.action === 'fill') return `补写 ${fmt(s.total || 0)}${s.todo != null ? ` / ${fmt(s.todo)}` : ''} · 通过 ${fmt(s.cot_ok || 0)} · 需复核 ${fmt(s.cot_review || 0)} · 失败 ${fmt(s.cot_failed || 0)}${s.outdated ? ` · 不符口径 ${fmt(s.outdated)}` : ''}`;
     const target = (t.params || {}).count;
@@ -1891,7 +1891,7 @@
       chip('正面', v('s_正面')), chip('中性', v('s_中性')), chip('负面', v('s_负面')), chip('剔除', v('s_剔除')), chip('写回评论表', s.written || 0)]
       : img ? [chip('选中', v('match')), chip('与来源一致', v('consistent')), chip('不一致', v('inconsistent'), 'warn'), chip('无法判断', v('unsure')),
       chip('错配', v('mismatch')), chip('预检无效', v('invalid')), chip('需复核', v('review'), 'warn'), chip('失败', s.fail || 0, 'bad')]
-      : t.action === 'fix' ? [...(t.dataset === 'cs' ? [chip('要修的样本', s.samples ?? '—'), chip('样本修好', s.self_fixed || 0), chip('样本仍需复核', s.still_review || 0, 'warn')] : []),
+      : t.action === 'fix' ? [chip('要修的样本', s.samples ?? '—'), chip('样本修好', s.self_fixed || 0), chip('样本仍需复核', s.still_review || 0, 'warn'),
         chip('要修的思维链', s.cot_todo ?? '—'), chip('思维链通过', s.cot_ok || 0), chip('思维链需复核', s.cot_review || 0, 'warn'), chip('思维链失败', s.cot_failed || 0, 'bad'),
         ...(s.cot_fixed ? [chip('程序改对', s.cot_fixed)] : [])]
       : t.action === 'fill' ? [chip('要补写', s.todo ?? '—'), chip('已补写', s.total || 0), chip('通过', s.cot_ok || 0), chip('需复核', s.cot_review || 0, 'warn'),

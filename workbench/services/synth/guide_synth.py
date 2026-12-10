@@ -784,6 +784,9 @@ def _export_where(task, f):
     if task == "eval" and f.get("verdict"):
         where.append("verdict = %s")
         params.append(f["verdict"])
+    if f.get("self_fix") == "none":  # 还没自检自修过的（历史需复核自动修用）
+        where.append("record_json NOT LIKE %s")
+        params.append('%"self_fix":%')
     gd = cs_synth.gen_day(f.get("gen_date"))
     if gd:  # 生成日期 = source.generated_at 的日期（和客服对话一致；补写进库的批次 created_at 会是补写那天）
         where.append("record_json LIKE %s")
@@ -977,6 +980,9 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
             rec = build_record(task, row, u, v, plan, js, cfg)
             watermark.stamp(rec["source"], ds, f"{u['unit_id']}|{v}", run_id)
             rec["source"].update(scenic_name=row["_name"], elapsed=round(time.time() - t0, 1), request_id_llm=meta.get("request_id"))
+            if rec["source"].get("needs_review") and getattr(args, "self_fix", True) and not should_stop():  # 质检没过：模型自查自修
+                from workbench.services.synth import guide_fix
+                ex_["self_fix"] = guide_fix.run(rec, cfg)
             cot_gen.safe_attach(task, rec, cfg, run_id, getattr(args, "cot", True), log)  # 附带多模态思维链（再调一次模型）
             return ("ok", sid, u, v, plan, rec, ex_)
         except Exception as e:  # noqa: BLE001
@@ -1017,6 +1023,8 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
                 f.write(key + "\n")
             stats["ok"] += 1
             stats["review"] += int(g["needs_review"])
+            if (g.get("self_fix") or {}).get("status") == "fixed":
+                stats["self_fixed"] = stats.get("self_fixed", 0) + 1
             cot_gen.count(stats, cot_res)
             if cot_res and ex_ is not None:
                 ex_["cot"] = dict(status=cot_res["status"], problems=cot_res["problems"][:10], elapsed=cot_res.get("elapsed"),
@@ -1052,7 +1060,7 @@ def run(args, cfg, log=print, should_stop=lambda: False, progress=lambda done, t
     if conn is not None:
         conn.close()
     cs_expand.write_stats(out, stats)
-    log(f"完成：成功 {stats['ok']}（其中需复核 {stats['review']}），不合格 {stats['rejected']}，调用失败 {stats['failed']}"
+    log(f"完成：成功 {stats['ok']}（其中需复核 {stats['review']}，自检自修好 {stats.get('self_fixed', 0)}），不合格 {stats['rejected']}，调用失败 {stats['failed']}"
         + (f"，停止前未处理 {stats['cancelled']}" if stats["cancelled"] else "") + "。" + cot_gen.summary(stats) + f"\n  输出：{out}")
     return stats
 
@@ -1074,6 +1082,7 @@ def main(argv=None):
     ap.add_argument("--preview", action="store_true")
     ap.add_argument("--profile", default=str(settings.rel(settings.browser.profile_dir)))
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--no-self-fix", dest="self_fix", action="store_false", help="质检没过的不做自检自修（默认先让模型自查自修，复检问题少了才用新版）")
     ap.add_argument("--no-cot", dest="cot", action="store_false",
                     help="不附带多模态思维链（默认每条生成后再调一次模型写感知 + 五步推理，存进思维链表 / 批次目录 cot_std.jsonl）")
     args = ap.parse_args(argv)

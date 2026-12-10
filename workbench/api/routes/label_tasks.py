@@ -270,7 +270,7 @@ def register(app, svc, store=None):
                 running[row["id"]] = (asyncio.get_running_loop().create_task(guard(row)), row["dataset"])
 
     def auto_fix():
-        """服务启动后：库里有历史需复核（CS 样本没自修过的、CS / GE / NAR 思维链这一版规则没修过的）就自动建「自检修复」任务排队。
+        """服务启动后：库里有历史需复核（CS / GE / NAR 样本没自修过的、思维链这一版规则没修过的）就自动建「自修复_…」任务排队。
         设置 lt_auto_fix = false 关掉；没有 AI Key 不建；同数据集已有排队的自检修复任务不重复建。"""
         if svc.prefs.get("lt_auto_fix", True) is False or not llm.config(svc.prefs).get("ai_api_key"):
             return []
@@ -287,7 +287,8 @@ def register(app, svc, store=None):
             if not (n["samples"] or n["cot"]):
                 continue
             p = vars(lt.fix_args(dict(auto=True)))
-            tid = store.create(dataset=ds, action="fix", name=lt.default_name(ds, "fix", p), params=p, status="queued", stats={}, log=[],
+            name = f"自修复_{lt.DATASETS[ds]['name'].split()[0]}_样本{n['samples']}_思维链{n['cot']}_{time.strftime('%m%d-%H%M')}"
+            tid = store.create(dataset=ds, action="fix", name=name, params=p, status="queued", stats={}, log=[],
                                created_by="启动时自动")
             made.append(tid)
             print(f"AI 标注：{lt.DATASETS[ds]['name']} 有历史需复核（样本 {n['samples']} 条、思维链 {n['cot']} 条），已自动建自检修复任务 #{tid} 排队", flush=True)

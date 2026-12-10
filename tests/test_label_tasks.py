@@ -615,7 +615,8 @@ def test_normalize_fix_action():
     a, p = lt.normalize("cs", "fix", {})
     assert a == "fix" and p["limit"] == 0 and p["workers"] == 4
     assert [k for k, _ in lt.stages_of("cs", "fix")] == ["fix_samples", "fix_cot"]
-    assert [k for k, _ in lt.stages_of("ge", "fix")] == ["fix_cot"]  # GE / NAR 没有样本自修，只修思维链
+    assert [k for k, _ in lt.stages_of("ge", "fix")] == ["fix_samples", "fix_cot"]  # GE / NAR 也先修样本
+    assert lt.default_name("nar", "fix", dict(auto=True)).startswith("自修复_NAR_启动时自动_")
 
 
 def test_startup_auto_fix_creates_queued_tasks(client, monkeypatch):
@@ -627,7 +628,7 @@ def test_startup_auto_fix_creates_queued_tasks(client, monkeypatch):
     assert wait(client, lambda: len(st.rows) == 2 and all(x["status"] == "done" for x in st.rows.values()))
     rows = sorted(st.rows.values(), key=lambda x: x["dataset"])
     assert [(x["dataset"], x["action"], x["created_by"]) for x in rows] == [("cs", "fix", "启动时自动"), ("ge", "fix", "启动时自动")]
-    assert rows[0]["params"]["auto"] is True and "自检修复" in rows[0]["name"]
+    assert rows[0]["params"]["auto"] is True and rows[0]["name"].startswith("自修复_CS_样本3_思维链2_")
 
 
 def test_startup_auto_fix_off_by_pref(client, monkeypatch):
