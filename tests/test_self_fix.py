@@ -135,7 +135,7 @@ def test_fix_dup_intents_merges_same_category():
 def test_review_fix_run_order_and_stats(monkeypatch):
     from workbench.services.labeling import review_fix
     seen = []
-    monkeypatch.setattr(review_fix, "fix_samples", lambda cfg, *a: seen.append("samples") or dict(samples=2, self_fixed=1, still_review=1, cot_ok=1))
+    monkeypatch.setattr(review_fix, "fix_samples", lambda ds, cfg, *a: seen.append("samples") or dict(samples=2, self_fixed=1, still_review=1, cot_ok=1))
     monkeypatch.setattr(review_fix, "fix_cots", lambda ds, cfg, *a: seen.append("cot:" + ds) or dict(cot_todo=3, cot_ok=2, cot_review=1))
     stages, logs = [], []
     st = review_fix.run("cs", {}, log=logs.append, stage=stages.append)
@@ -144,7 +144,7 @@ def test_review_fix_run_order_and_stats(monkeypatch):
     assert "样本修好 1" in logs[-1]
     seen.clear()
     st = review_fix.run("ge", {}, log=logs.append, stage=stages.append)
-    assert seen == ["cot:ge"] and "self_fixed" not in st  # GE 只修思维链
+    assert seen == ["samples", "cot:ge"]  # GE / NAR 也先修样本
 
 
 def test_review_fix_checks_without_source():
@@ -158,3 +158,50 @@ def test_review_fix_checks_without_source():
                source=dict(generate_method="llm_rewrite", session_plan=dict(n=2), check_flags=["消息条数 2 条，和会话设定的 8 条差太多（最多允许差 2 条）", "客服回复里出现原文没有的金额"]))
     checks, ref = review_fix.cs_checks(rec, NoSrc())
     assert ref == "" and checks(rec) == ["客服回复里出现原文没有的金额"]
+
+
+# ---------------------------------------------------------------- GE / NAR 讲解样本自检自修
+def _narr_rec(text):
+    from workbench.services.synth import guide_synth as G
+    u = dict(facts=[dict(seq="S1", attr="建成", value="始建于明代"), dict(seq="S2", attr="高度", value="塔高 45 米")])
+    plan = dict(task_params={"字数上限": 120, "讲解风格": None, "禁止事项": ["编造未收录事实"]}, visit_rules=[], taboos=["不得编造具体数字"])
+    ref, flags = G.narr_check(u, plan, dict(text=text, used_attrs=["高度"]))
+    return {"request_id": "nar_20261201_00000001", "task_params": plan["task_params"],
+            "sub_poi_knowledge": dict(facts=[dict(attr=f["attr"], value=f["value"]) for f in u["facts"]], taboos=plan["taboos"], visit_rules=[]),
+            "reference_narration": ref, "source": dict(needs_review=bool(flags), check_flags=flags, model="m")}
+
+
+def test_guide_fix_narr_fixed_by_model():
+    """NAR 讲解词有知识外的数字、绝对化：模型自查自修，复检通过 → 用新版，记 self_fix。"""
+    from workbench.services.synth import guide_fix
+    rec = _narr_rec("这座塔高 80 米，是全国最古老的塔。")
+    assert rec["source"]["needs_review"]
+    prompts = []
+
+    def call(p):
+        prompts.append(p)
+        return {"self_check": [{"problem": "80 米知识里没有"}], "text": "这座塔始建于明代，塔高 45 米，值得细看。", "used_attrs": ["建成", "高度"]}
+    out = guide_fix.run(rec, {}, call=call)
+    assert out["status"] == "fixed" and out["calls"] == 1 and "80 米知识里没有" in out["self_check"]
+    assert rec["reference_narration"]["text"].startswith("这座塔始建于明代") and not rec["source"]["needs_review"]
+    assert "知识没有的数字" in prompts[0] and "塔高 45 米" in prompts[0]
+
+
+def test_guide_fix_keeps_old_when_not_better():
+    from workbench.services.synth import guide_fix
+    rec = _narr_rec("这座塔高 80 米。")
+    out = guide_fix.run(rec, {}, call=lambda p: {"text": "这座塔高 90 米，全国第一。"})
+    assert out["status"] == "partial" and rec["reference_narration"]["text"] == "这座塔高 80 米。" and rec["source"]["needs_review"]
+    assert "没有变少" in out["actions"][-1]
+
+
+def test_guide_fix_eval_refuse_rule():
+    """GE 拒答样本标了问题：程序直接清掉问题标注，不调模型。"""
+    from workbench.services.synth import guide_fix
+    text = "嗯这个[听不清]那个塔呢，呃，[听不清]大概是明代的，啊，那个[听不清]……" * 3
+    rec = {"eval_task_id": "ge_20261201_00000001", "kb_entry": dict(facts=[dict(attr="建成", value="始建于明代")], gaps=["塔内楼梯"]),
+           "guide_clip": dict(source="录音笔", asr_confidence=0.5, asr_text=text, duration_sec=40),
+           "eval_result": dict(issues=[dict(type="年代错误", attr="建成", guide_said="明代", kb_value="明代")]),
+           "source": dict(category="拒答（低置信度）", planned_issues=[], needs_review=True, check_flags=["拒答样本不应标问题"])}
+    out = guide_fix.run(rec, {}, call=lambda p: (_ for _ in ()).throw(AssertionError("不该调模型")))
+    assert out["status"] == "fixed" and out["calls"] == 0 and rec["eval_result"]["verdict"] == "拒答" and not rec["source"]["needs_review"]

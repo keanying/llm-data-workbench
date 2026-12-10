@@ -6,3 +6,4 @@ uvicorn>=0.29
 playwright>=1.65.3      # 服务端浏览器（核对搜索、图片采集）；首次运行 run.py 会装 Chromium
 pillow>=10.0          # AI 标注：图片预检（纯色图、过小）；人脸打码
 opencv-python-headless>=4.8   # 人脸打码：本地检测人脸（模型在 workbench/models，不联网）
+onnxruntime>=1.17               # 人脸打码：判断是不是真人的脸（CLIP 图像编码器，本地跑；佛像 / 雕像 / 蜡像不打码）

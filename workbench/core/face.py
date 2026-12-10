@@ -1,4 +1,5 @@
-"""人脸打码：本地检测人脸（OpenCV YuNet 模型，随仓库提供，CPU 即可，不调 AI、不联网）+ 马赛克。
+"""人脸打码：本地检测人脸（OpenCV YuNet 模型，随仓库提供，CPU 即可，不调 AI、不联网）+ 只留真人的脸（core/face_real.py，
+佛像 / 石像 / 蜡像 / 雕塑 / 壁画不打码）+ 马赛克。
 
 打码区（mask region）统一写成 {"bbox": [x1, y1, x2, y2], "type": "人脸", "src": "auto" | "manual", "score": 0.93}：
 bbox 按图片宽高归一化到 0~1000、左上角为原点（和 IMG 图特征的 bbox 同一口径），是「要打码的范围」——
@@ -61,8 +62,10 @@ def _iou(a, b):
     return inter / u if u > 0 else 0
 
 
-def detect(data, min_score=MIN_SCORE):
-    """图片（bytes 或 PIL.Image）→ 打码区列表（按置信度从高到低）。没有人脸返回 []。"""
+def detect(data, min_score=MIN_SCORE, real=True, info=None):
+    """图片（bytes 或 PIL.Image）→ 打码区列表（按置信度从高到低）。没有人脸返回 []。
+    real=True：再判断是不是真人的脸（core/face_real.py），佛像、石像、蜡像、雕塑、壁画这些不打码；判断模型用不了时全部照旧打码。
+    info（dict）会填上：real_check（这次判断了没有）、skipped（没打码的非真人脸：bbox、类别、真人概率）。"""
     global _err
     import cv2
     import numpy as np
@@ -93,7 +96,32 @@ def detect(data, min_score=MIN_SCORE):
         regions.append(dict(bbox=[int(round(box[0] / W * 1000)), int(round(box[1] / H * 1000)),
                                   int(round(box[2] / W * 1000)), int(round(box[3] / H * 1000))],
                             type="人脸", src="auto", score=round(sc, 3)))
+    if info is not None:
+        info.update(real_check=False, skipped=[])
+    if real and regions:
+        regions = _real_only(im, regions, info)
     return regions
+
+
+def _real_only(im, regions, info):
+    """只留真人的脸；判断不了（没装 / 没下载到模型、推理出错）时原样返回（宁可多打码）。"""
+    from workbench.core import face_real
+    try:
+        if not face_real.ensure():
+            return regions
+        judged = face_real.judge(im, regions)
+    except Exception as e:  # noqa: BLE001
+        print(f"真人判断出错，这张图的脸全部照旧打码：{type(e).__name__}: {e}", flush=True)
+        return regions
+    keep, skip = [], []
+    for r, (p, label) in zip(regions, judged):
+        if p >= face_real.REAL_MIN:
+            keep.append(dict(r, real=p))
+        else:
+            skip.append(dict(bbox=r["bbox"], kind=label, real=p, score=r.get("score")))
+    if info is not None:
+        info.update(real_check=True, skipped=skip)
+    return keep
 
 
 def clean(regions):
@@ -113,8 +141,9 @@ def clean(regions):
             continue
         t = r.get("type") if r.get("type") in TYPES else "人脸"
         item = dict(bbox=[x1, y1, x2, y2], type=t, src="auto" if r.get("src") == "auto" else "manual")
-        if isinstance(r.get("score"), (int, float)):
-            item["score"] = round(float(r["score"]), 3)
+        for k in ("score", "real"):
+            if isinstance(r.get(k), (int, float)):
+                item[k] = round(float(r[k]), 3)
         out.append(item)
     return out[:50]
 

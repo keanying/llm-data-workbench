@@ -58,8 +58,6 @@ IMG_DEFAULTS = dict(file="", city="", scenic="", per_poi=5, variants=1, limit=20
 
 
 def stages_of(ds, action):
-    if action == "fix" and ds != "cs":  # GE / NAR 没有样本自修，只修思维链
-        return STAGES["fix"][1:]
     return DS_STAGES.get(ds) or STAGES.get(action, [])
 
 
@@ -169,8 +167,8 @@ def default_name(ds, action, p):
             f" · {sen_codes.channel_text(p['channel'])}" if p.get("channel") else "")
     elif action == "label":
         what = f"标注 {p.get('limit') or '全部'} 条" + (f" · {p['city']}" if p.get("city") else "")
-    elif action == "fix":
-        what = ("启动时自动 · " if p.get("auto") else "") + "自检修复历史需复核" + f" · {p.get('limit') or '全部'}"
+    elif action == "fix":  # 自检修复：统一「自修复_」开头，一眼认出来
+        return f"自修复_{short}_{'启动时自动' if p.get('auto') else (str(p.get('limit')) + ' 条' if p.get('limit') else '全部')}_{time.strftime('%m%d-%H%M')}"
     elif action == "fill":
         what = ("按当前口径复查" if p.get("recheck") else "补写思维链") + (f" · {CS_MODES[p['method']]}" if p.get("method") in CS_MODES else "")
         what += f" · {p.get('limit') or '全部'} 条"
@@ -257,7 +255,8 @@ def img_light(it):
     return dict(n=it["n"], time=it["time"], kind=it["kind"], id=rec.get("label_task_id"), scenic_name=img.get("scenic_name"), poi_name=img.get("poi_name"),
                 image_url=img.get("image_url"), result=lb.get("result"), result_type=lb.get("result_type"), consistent=lb.get("is_consistent"),
                 needs_review=bool(q.get("needs_review")), flags=q.get("check_flags") or [], error=it.get("error"),
-                elapsed=(rec.get("source") or {}).get("elapsed_s"), calls=len((it.get("exchange") or {}).get("calls") or []))
+                elapsed=(rec.get("source") or {}).get("elapsed_s"), calls=len((it.get("exchange") or {}).get("calls") or []),
+                mask_regions=(it.get("exchange") or {}).get("masks") or [])
 
 
 # ---------------------------------------------------------------- 执行

@@ -20,8 +20,8 @@ def fetch(url):
     return fetch_image(url, timeout=20, tries=2)[0]
 
 
-def detect_one(image_id, url, log=None):
-    """下载 → 检测 → 写库。返回 ('face'|'none'|'bad'|'fail', 打码区)。"""
+def detect_one(image_id, url, log=None, info=None):
+    """下载 → 检测（只留真人的脸）→ 写库。返回 ('face'|'none'|'bad'|'fail', 打码区)；info 填上没打码的非真人脸（skipped）。"""
     from workbench.services.labeling.img_label import DeadImage
     try:
         data = fetch(url)
@@ -31,7 +31,7 @@ def detect_one(image_id, url, log=None):
     except Exception as e:  # noqa: BLE001  网络问题：这张不记，下次再试
         return "fail", f"下载失败：{type(e).__name__}: {e}"
     try:
-        regions = face.detect(data)
+        regions = face.detect(data, info=info)
     except Exception as e:  # noqa: BLE001  图片打不开等
         if not face.available()[0]:
             raise
@@ -50,7 +50,7 @@ class Runner:
         self.wake = threading.Event()
         self.stop_flag = False
         self.job = None  # 手动任务的参数
-        self.state = dict(status="idle", kind="", scope="", done=0, total=0, face=0, none=0, bad=0, fail=0,
+        self.state = dict(status="idle", kind="", scope="", done=0, total=0, face=0, none=0, bad=0, fail=0, statue=0,
                           started=None, finished=None, message="")
         self.log = collections.deque(maxlen=200)
         self.thread = None
@@ -75,7 +75,7 @@ class Runner:
                 raise RuntimeError("已有检测在跑，等它跑完或先停止")
             self.job = dict(f=f or {}, redo=bool(redo), scope=scope or "全部")  # 自动检测在跑：跑完这一批让给手动的
             if self.state["status"] != "running":
-                self.state.update(status="running", kind="manual", scope=self.job["scope"], done=0, total=0, face=0, none=0, bad=0, fail=0,
+                self.state.update(status="running", kind="manual", scope=self.job["scope"], done=0, total=0, face=0, none=0, bad=0, fail=0, statue=0,
                                   started=time.strftime("%Y-%m-%d %H:%M:%S"), finished=None, message="准备中")
         self.ensure_thread()
         self.wake.set()
@@ -86,8 +86,10 @@ class Runner:
         return self.public()
 
     def public(self):
+        from workbench.core import face_real
+        ok, why = face_real.available()
         return dict(self.state, log=list(self.log)[-60:], auto=self.auto_on(), available=face.available()[0],
-                    unavailable_reason=face.available()[1])
+                    unavailable_reason=face.available()[1], real_check=ok, real_reason=why)
 
     def _loop(self):
         last_auto = 0.0
@@ -102,16 +104,37 @@ class Runner:
                     last_auto = time.time()
                     if image_repo.mask_count({}) > 0:
                         self._run({}, False, "auto", "新采到的图")
+                    self._recheck_real()
             except Exception as e:  # noqa: BLE001  数据库断了等：记下来，下一轮再试
                 self.state.update(status="error", message=f"{type(e).__name__}: {e}", finished=time.strftime("%Y-%m-%d %H:%M:%S"))
                 self.say(f"出错：{type(e).__name__}: {e}")
 
+    def _recheck_real(self):
+        """真人判断（或它的口径）是新上的：之前自动打码过的图（有打码区、不是人工改的）按新口径重新检测一次，佛像 / 雕像的码去掉。"""
+        from workbench.core import face_real
+        if not self.prefs or self.prefs.get("face_real_ver") == face_real.VERSION or self.stop_flag:
+            return
+        if not face_real.ensure(log=self.say):
+            return
+        if image_repo.mask_count(dict(mask="face"), True) > 0:
+            self._run(dict(mask="face"), True, "auto", "按真人判断重新检测已打码的图")
+            if self.state["status"] != "done":  # 停了 / 被手动任务打断：下次接着来
+                return
+        self.prefs["face_real_ver"] = face_real.VERSION
+        try:
+            self.prefs.save()
+        except Exception:  # noqa: BLE001
+            pass
+
     def _run(self, f, redo, kind, scope):
         total = image_repo.mask_count(f, redo)
         st = self.state
-        st.update(status="running", kind=kind, scope=scope, done=0, total=total, face=0, none=0, bad=0, fail=0,
+        st.update(status="running", kind=kind, scope=scope, done=0, total=total, face=0, none=0, bad=0, fail=0, statue=0,
                   started=time.strftime("%Y-%m-%d %H:%M:%S"), finished=None, message="")
-        self.say(f"开始检测人脸：{scope}，{total:,} 张图{'（重新检测，人工改过的不动）' if redo else ''}")
+        from workbench.core import face_real
+        real = face_real.ensure(log=self.say)
+        self.say(f"开始检测人脸：{scope}，{total:,} 张图{'（重新检测，人工改过的不动）' if redo else ''}"
+                 + ("；只给真人的脸打码（佛像、雕像、蜡像不打）" if real else f"；真人判断用不了（{face_real.available()[1]}），检测到的脸都打码"))
         after = 0
         while not self.stop_flag:
             rows = image_repo.mask_pending(f, BATCH, redo, after)
@@ -121,9 +144,14 @@ class Runner:
                 if self.stop_flag:
                     break
                 after = r["image_id"]
-                res, info = detect_one(r["image_id"], r["image_url"])
+                extra = {}
+                res, info = detect_one(r["image_id"], r["image_url"], info=extra)
                 st[res] += 1
                 st["done"] += 1
+                sk = extra.get("skipped") or []
+                st["statue"] += len(sk)
+                if sk:
+                    self.say(f"{len(sk)} 处不是真人（{'、'.join(dict.fromkeys(x['kind'] for x in sk))}），不打码 · {r['image_url']}")
                 if res == "face":
                     self.say(f"{len(info)} 处打码 · {r['image_url']}")
                 elif res in ("bad", "fail"):
@@ -134,6 +162,7 @@ class Runner:
         self.stop_flag = False
         st.update(status="stopped" if stopped else "done", finished=time.strftime("%Y-%m-%d %H:%M:%S"),
                   message=f"检测 {st['done']:,} 张：{st['face']:,} 张有人脸，{st['none']:,} 张没有"
+                          + (f"，{st['statue']:,} 处佛像 / 雕像等不是真人、没打码" if st["statue"] else "")
                           + (f"，{st['bad']:,} 张打不开" if st["bad"] else "") + (f"，{st['fail']:,} 张没下载到（下次再试）" if st["fail"] else ""))
         self.say(("已停止。" if stopped else "完成。") + st["message"])
         if self.job:
@@ -151,15 +180,26 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=0, help="最多检测几张，0 = 不限")
     ap.add_argument("--file", default="", help="只检测这一个本地图片文件，不写库")
     ap.add_argument("--out", default="", help="和 --file 一起用：打码后的图存到这里")
+    ap.add_argument("--get-model", action="store_true", help="只下载真人判断模型（约 88 MB，放到 workbench/models/）")
     a = ap.parse_args(argv)
+    from workbench.core import face_real
+    if a.get_model:
+        raise SystemExit(0 if face_real.download(force=False) else "下载失败：可以手动下载后放到 " + str(face_real.MODEL)
+                         + f"（地址 https://huggingface.co/{face_real.PATH}，sha256 {face_real.SHA256}）")
     ok, why = face.available()
     if not ok:
         raise SystemExit(why)
+    if not face_real.ensure():
+        print(f"真人判断用不了：{face_real.available()[1]}；检测到的脸都打码（佛像、雕像也会打）", flush=True)
     if a.file:
         from pathlib import Path
         data = Path(a.file).read_bytes()
-        regions = face.detect(data)
-        print(f"{len(regions)} 处打码区：" + "；".join(f"{r['type']} {r['bbox']} 置信度 {r['score']}" for r in regions) if regions else "没有人脸")
+        info = {}
+        regions = face.detect(data, info=info)
+        print(f"{len(regions)} 处打码区：" + "；".join(f"{r['type']} {r['bbox']} 置信度 {r['score']} 真人概率 {r.get('real', '—')}" for r in regions)
+              if regions else "没有要打码的真人脸")
+        for x in info.get("skipped") or []:
+            print(f"  不是真人、不打码：{x['kind']} {x['bbox']} 真人概率 {x['real']}")
         if a.out:
             Path(a.out).write_bytes(face.mosaic(data, regions))
             print(f"打码后的图：{a.out}")
