@@ -454,6 +454,9 @@ def test_skill_scripts_tickets_prefill_and_fix(tmp_path):
         w.writeheader()
         w.writerows(rows)
     assert new_sample.main(["REC", "--raw", str(tmp_path / "raw.json"), "--tickets", str(tmp_path / "t.csv"), "-o", str(tmp_path / "s.json")]) == 0
+    (tmp_path / "t_gbk.csv").write_text((tmp_path / "t.csv").read_text(encoding="utf-8-sig"), encoding="gb18030")  # Excel 另存的 GBK
+    assert new_sample.main(["REC", "--raw", str(tmp_path / "raw.json"), "--tickets", str(tmp_path / "t_gbk.csv"), "-o", str(tmp_path / "s2.json")]) == 0
+    assert (tmp_path / "s2.json").read_text(encoding="utf-8") == (tmp_path / "s.json").read_text(encoding="utf-8")
     x = json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))
     assert x["raw"] == raw and [t["ticket_id"] for t in x["knowledge"]["scenic_tickets"]] == ["901", "902", "903", "904"]
     assert [(i["target_id"], i["verdict"]) for i in x["reasoning"]["steps"][1]["items"]][-4:] == [("901", "不推"), ("902", "不推"), ("903", ""), ("904", "不推")]

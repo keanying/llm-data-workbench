@@ -150,10 +150,16 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
 
 
 def read_tickets(path):
-    """票种表导出：.csv（UTF-8，可带 BOM）按表头读；.json / .jsonl 同 read_samples。"""
+    """票种表导出：.csv 按表头读（UTF-8 可带 BOM；Excel 另存的 GBK 也认）；.json / .jsonl 同 read_samples。"""
     if str(path).lower().endswith(".csv"):
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            return [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
+        csv.field_size_limit(2 ** 31 - 1)  # 票种说明可能很长
+        for enc in ("utf-8-sig", "gb18030"):
+            try:
+                with open(path, encoding=enc, newline="") as f:
+                    return [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
+            except UnicodeDecodeError:
+                continue
+        raise SystemExit(f"{path} 不是 UTF-8 / GBK 编码的 CSV")
     return read_samples(path)
 
 
