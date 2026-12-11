@@ -254,8 +254,9 @@ def label_one(model, refs, skel, tries, log):
         mm = standard.mm_checks(std)
     except Exception as e:  # noqa: BLE001
         mm, probs = [], probs + [f"校验异常 {type(e).__name__}: {e}"]
-    std["quality"] = {"needs_review": bool(probs), "checks": [{"rule": "标准 JSON 校验（Schema + 通用规则 + MM1~MM7 + 任务规则）", "pass": not probs}] + mm,
-                      "flags": probs[:30]}
+    review = standard.review_reasons(std) if not probs else []  # 校验通过但协议要人工复核（分差接近）
+    std["quality"] = {"needs_review": bool(probs or review), "checks": [{"rule": "标准 JSON 校验（Schema + 通用规则 + MM1~MM7 + 任务规则）", "pass": not probs}] + mm,
+                      "flags": (probs + review)[:30]}
     return std, probs, round(time.time() - t0, 1)
 
 
@@ -294,7 +295,7 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=8, help="并发条数，默认 8")
     ap.add_argument("--tries", type=int, default=4, help="每条最多写几版，默认 4")
     ap.add_argument("--timeout", type=float, default=300, help="单次调用超时秒数，默认 300")
-    ap.add_argument("--redo-failed", action="store_true", help="-o 里没通过（quality.needs_review = true）的样本删掉重标，通过的保留")
+    ap.add_argument("--redo-failed", action="store_true", help="-o 里校验没通过的样本删掉重标（通过的、分差接近待人工复核的保留）")
     ap.add_argument("--only", help="只标这些 sample_id（逗号分隔，可写前缀）")
     ap.add_argument("--annotator", default="llm", help="写进 meta.annotator_id，默认 llm")
     ap.add_argument("--origin", default="真实", choices=["真实", "构造"])
@@ -317,7 +318,7 @@ def main(argv=None):
     if os.path.exists(a.out):
         prev = read_samples(a.out)
         if a.redo_failed:
-            keep = [x for x in prev if not (x.get("quality") or {}).get("needs_review")]
+            keep = [x for x in prev if ((x.get("quality") or {}).get("checks") or [{}])[0].get("pass")]  # 分差接近的不重标，留给人看
             with open(a.out, "w", encoding="utf-8") as f:
                 f.write("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in keep))
             print(f"--redo-failed：{len(prev) - len(keep)} 条没通过的删掉重标", file=sys.stderr)
@@ -339,13 +340,14 @@ def main(argv=None):
                 f.write(json.dumps(std, ensure_ascii=False) + "\n")
         o = (std or {}).get("output") or {}
         rc = o.get("recommend") or {}
-        log(f"{'通过' if not probs else '待复核'} {x['sample_id']} {el}s {o.get('decision') or ''} {rc.get('ticket_name') or ''} {rc.get('score') or ''}"
+        tag = "不通过" if probs else "通过·分差接近待人工复核" if (std or {}).get("quality", {}).get("needs_review") else "通过"
+        log(f"{tag} {x['sample_id']} {el}s {o.get('decision') or ''} {rc.get('ticket_name') or ''} {rc.get('score') or ''}"
             + "".join(f"\n      {p[:160]}" for p in probs[:4]))
         return not probs
     with ThreadPoolExecutor(max(1, a.workers)) as ex:
         ok = list(ex.map(run, todo_))
-    log(f"完成：本次 {len(ok)} 条，通过 {sum(ok)}，待复核 {len(ok) - sum(ok)}；用时 {round(time.time() - t0)}s → {a.out}")
-    log("待复核的样本 quality.needs_review = true，问题写在 quality.flags；通过的也要人看：痛点、客群 / 痛点系数、话术里的事实是否超出输入")
+    log(f"完成：本次 {len(ok)} 条，校验通过 {sum(ok)}，不通过 {len(ok) - sum(ok)}；用时 {round(time.time() - t0)}s → {a.out}")
+    log("不通过和分差接近的样本 quality.needs_review = true（原因在 quality.flags），render.py 默认不导出；通过的也要人看：痛点、客群 / 痛点系数、话术里的事实是否超出输入")
     return 0
 
 

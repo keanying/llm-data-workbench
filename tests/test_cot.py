@@ -334,6 +334,17 @@ def test_rec_scenic_tickets_rules():
     # 推荐携程夜游票：产品名取票组名、价格锚点取 ticket_price_num、说明里的金额也能写；在售 1.0，状态未知 0.85
     rec, _ = _rec_with_tickets("推荐")
     assert cot.check_rec(rec, tpl) == ([], [])
+    # 产品适配客群（游客客群字典里的值）和游客客群不一致，客群系数不能 1.0；分差接近的校验通过但要人工复核
+    std = copy.deepcopy(DEMO)
+    rid = cot.item_key(std["output"]["recommend"])
+    prod = next(p for p in std["raw"]["available_products"] if cot.item_key(p) == rid)
+    prod["applicable_tourist_group_name"] = "学生团体"
+    calc4 = std["reasoning"]["steps"][3]["calc"]
+    if next(t for t in calc4["terms"] if t["name"] == "客群")["coef"] == 1.0:
+        assert any("和游客客群" in e for e in standard.validate(std))
+    std = copy.deepcopy(DEMO)
+    std["reasoning"]["steps"][3]["calc"]["compare"].update(status="接近")
+    assert standard.review_reasons(std) and standard.review_reasons(DEMO) == []
     full = copy.deepcopy(rec)  # 不限人群的票客群系数写成 1.0：协议 5.4 泛化客群只能 0.6
     t0 = full["reasoning_content"]["steps"][2]["calc"]["terms"][0]
     t0.update(coef=1.0, value=40.0)

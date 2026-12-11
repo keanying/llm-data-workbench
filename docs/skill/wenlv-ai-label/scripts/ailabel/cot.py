@@ -364,6 +364,7 @@ REC_KINDS = (("adult", "成人"), ("child", "儿童"), ("elder", "长者"))
 REC_NIGHT_ENTRY = re.compile(r"(\d{1,2}[:：]\d{2}|\d{1,2}\s*点)\s*(以?后|之后)入园")
 REC_ANYONE = ("不限人群", "单人票", "可选人群")
 REC_GENERIC_GROUP = ("全客群", "不限人群", "可选人群", "不限")  # 协议 5.4：泛化客群，客群系数 0.6
+REC_PERSON_GROUP = ("成人", "儿童", "长者", "老人", "学生")  # 产品适配客群里的人群类型（不是游客客群字典里的值）
 
 
 def rec_ticket_face(name):
@@ -677,8 +678,12 @@ def check_rec(sample, tpl):
                 errs.append(f"第 4 步「{name}」系数 {coef[name]} 不在分档 {sorted(allowed, reverse=True)} 内")
         if p:
             grp = str(p.get("applicable_tourist_group_name") or "").strip()
+            vgrp = str((inp.get("user_profile") or {}).get("visitor_group_name") or "").strip()
             if grp in REC_GENERIC_GROUP and "客群" in coef and coef["客群"] != 0.6:
                 errs.append(f"第 4 步「客群」系数应为 0.6（推荐的票适用人群「{grp}」是泛化客群，协议 5.4：完全一致 1.0、泛化 0.6）")
+            elif p.get("source") != "scenic_tickets" and grp and vgrp and grp not in REC_GENERIC_GROUP + REC_PERSON_GROUP and grp != vgrp \
+                    and coef.get("客群") == 1.0:
+                errs.append(f"第 4 步「客群」系数不能是 1.0：产品适配客群「{grp}」和游客客群「{vgrp}」不一致（协议 5.4：1.0 只给完全一致；不适合就按客群不符排除）")
             want, why = rec_stock_of(p)
             if "库存" in coef and coef["库存"] != want:
                 errs.append(f"第 4 步「库存」系数应为 {want}（{why}：余量 ≥500 → 1.0，100~499 → 0.85，1~99 → 0.7；携程票种在售 1.0、状态未知 0.85）")

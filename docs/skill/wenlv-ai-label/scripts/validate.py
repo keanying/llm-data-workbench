@@ -32,10 +32,12 @@ MANUAL = {
 
 
 def fill_quality(std, problems):
-    """按质检结果填 quality：checks = MM1~MM7 逐条 + 总体；needs_review = 有问题；flags = 问题清单（最多 30 条）。"""
-    std["quality"] = {"needs_review": bool(problems),
+    """按质检结果填 quality：checks = MM1~MM7 逐条 + 总体；needs_review = 有问题，或校验通过但协议要求人工复核（REC 分差接近）；
+    flags = 问题清单 + 复核原因（最多 30 条）。"""
+    review = standard.review_reasons(std) if not problems else []
+    std["quality"] = {"needs_review": bool(problems or review),
                       "checks": [{"rule": "标准 JSON 校验（Schema + 通用规则 + MM1~MM7 + 任务规则）", "pass": not problems}] + standard.mm_checks(std),
-                      "flags": problems[:30]}
+                      "flags": (problems + review)[:30]}
     return std
 
 
@@ -79,12 +81,16 @@ def main(argv=None):
         if x.get("sample_id") in dup:
             probs.append(f"sample_id「{x.get('sample_id')}」重复")
         ok = not probs
+        review = standard.review_reasons(x) if ok and x.get("schema") == standard.SCHEMA_VERSION else []
         stat["PASS" if ok else "FAIL"] += 1
+        stat["REVIEW"] += bool(review)
         stat[(x.get("task"), ok)] += 1
         if not ok or not a.quiet:
             print(f"[{'PASS' if ok else 'FAIL'}] {x.get('task')} {x.get('sample_id')}")
             for p in probs:
                 print("   ✗", p)
+            for r in review:
+                print("   ？", r)
         if a.write and x.get("schema") == standard.SCHEMA_VERSION:
             try:
                 fill_quality(x, probs)
@@ -93,6 +99,8 @@ def main(argv=None):
     tasks = sorted({t for t, _ in (k for k in stat if isinstance(k, tuple))}, key=lambda t: (t not in standard.TASK_NAME, str(t)))
     print(f"\n共 {len(samples)} 条：通过 {stat['PASS']}，不通过 {stat['FAIL']}"
           + ("（" + "；".join(f"{t} {stat[(t, True)]}/{stat[(t, True)] + stat[(t, False)]}" for t in tasks) + "）" if tasks else ""))
+    if stat["REVIEW"]:
+        print(f"  其中 {stat['REVIEW']} 条校验通过但按协议要人工复核（标了 ？；--write 后 quality.needs_review = true，render.py 默认不导出）")
     for t in tasks:
         if t in MANUAL:
             print(f"  {t} 脚本查不了、审核时要人看：{MANUAL[t]}")
