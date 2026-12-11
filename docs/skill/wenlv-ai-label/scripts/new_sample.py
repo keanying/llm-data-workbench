@@ -3,14 +3,18 @@
     python scripts/new_sample.py CS --raw 会话.json -o CS_样本.json
     python scripts/new_sample.py IMG --raw 图片行.json --prelabel 候选.json --annotator A01 -o IMG_样本.json
     python scripts/new_sample.py SEN --raw 评论.jsonl -o SEN_待标.jsonl      # 一个文件多条原始记录：一条出一个骨架
+    python scripts/new_sample.py REC --raw 推荐请求.jsonl --tickets 票种.csv -o REC_待标.jsonl   # 挂上携程票种（ods_prd_scenic_tickets_d_f 导出）
 
 raw 文件就是交付数据 / 客户语料的原始记录（字段名、层级不改）；.jsonl 一行一条，.json 单条或数组。
 PRI 例外：客户导出里和字段手册（对接版）不同名的字段自动换成手册名（channel_price → supply.channel_prices，
 pricing_rules.prev_change_date → pricing_rules.last_adjust_time），取值不改，换了什么写进 meta.notes。
+REC 给了 --tickets（票种表导出的 .csv / .json / .jsonl）时，按景区 ID（匹配不到按景区名）给每条请求挂上 raw.scenic_tickets，
+原有字段不动；按景区名匹配的写进 meta.notes，请人核对是不是同一个景区。
 骨架本身校验不过（感知、推理、结果都是空的），写完再跑 scripts/validate.py。
 """
 import argparse
 import copy
+import csv
 import functools
 import json
 import os
@@ -143,6 +147,14 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
     return std
 
 
+def read_tickets(path):
+    """票种表导出：.csv（UTF-8，可带 BOM）按表头读；.json / .jsonl 同 read_samples。"""
+    if str(path).lower().endswith(".csv"):
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            return [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
+    return read_samples(path)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="生成空白标注样本（ai-label/2.0 骨架）")
     ap.add_argument("task", choices=TASKS, help="数据集代码：" + "、".join(f"{t} {standard.TASK_NAME[t]}" for t in TASKS))
@@ -150,6 +162,7 @@ def main(argv=None):
     ap.add_argument("--prelabel", help="IMG：3 个候选（{\"candidates\": [...]}，和平台给标注员看的一致）")
     ap.add_argument("--id", help="sample_id（只有一条原始记录时可指定；默认 <数据集>l_<主键>_v1）")
     ap.add_argument("--annotator", help="标注员 ID（写进 meta.annotator_id）")
+    ap.add_argument("--tickets", help="REC：携程票种表导出（.csv / .json / .jsonl），按景区挂到 raw.scenic_tickets")
     ap.add_argument("--origin", default="真实", choices=["真实", "构造"], help="数据来源，默认 真实")
     ap.add_argument("-o", "--out", help="输出文件（.json / .jsonl）；不给就打印")
     a = ap.parse_args(argv)
@@ -157,7 +170,21 @@ def main(argv=None):
     pre = read_samples(a.prelabel)[0] if a.prelabel else None
     if a.id and len(raws) > 1:
         raise SystemExit("--id 只能在一条原始记录时用")
+    how = [None] * len(raws)
+    if a.tickets:
+        if a.task != "REC":
+            raise SystemExit("--tickets 只用于 REC")
+        raws, how = cot.rec_attach_tickets(raws, read_tickets(a.tickets))
+        n = sum(h is not None for h in how)
+        print(f"票种：{n}/{len(raws)} 条请求挂上了携程票种" + ("" if n == len(raws) else "；没挂上的景区：" + "、".join(
+            sorted({f"{(r.get('scenic') or {}).get('scenic_name')}（{(r.get('scenic') or {}).get('scenic_id')}）" for r, h in zip(raws, how) if h is None}))),
+            file=sys.stderr)
+        for h in sorted({h for h in how if h and not h.startswith("按景区 ID")}):
+            print("  " + h + "，请核对是不是同一个景区", file=sys.stderr)
     out = [skeleton(a.task, r, a.id, pre, a.annotator, a.origin) for r in raws]
+    for x, h in zip(out, how):
+        if h and not h.startswith("按景区 ID"):
+            x["meta"]["notes"] = "；".join(filter(None, [x["meta"].get("notes"), "携程票种：" + h]))
     if a.out:
         write_samples(a.out, out)
         print(f"已生成 {len(out)} 个骨架 → {a.out}", file=sys.stderr)

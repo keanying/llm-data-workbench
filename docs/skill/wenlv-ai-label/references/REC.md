@@ -8,6 +8,21 @@
 - 产品用筛选路径引用：`available_products[ticket_id=1405830].applicable_tourist_group_name`；没有票 ID 的产品按 `product_id` 认。
 - 输入只做格式清洗（HTML 实体、空白、重复标签），不改字词、不补标点；被截断的说明、缺失字段在 `meta.data_flags` 上报。
 
+## 携程票种（scenic_tickets，2026-12 接入）
+
+上游可售列表大多只有同园入园票的各渠道版本，按客户 PPT「列表里挑最契合痛点的」，再按景区挂上携程在售票种当候选。拿到票种表导出（`ods_prd_scenic_tickets_d_f` 的 CSV / JSON）后：
+
+```bash
+python scripts/new_sample.py REC --raw 推荐请求.jsonl --tickets 票种.csv -o REC_待标.jsonl
+```
+
+- 按 `scenic.scenic_id` 挂到 `raw.scenic_tickets`；票种表没有这个 ID 时按景区名匹配，并写进 `meta.notes`，**要人核对是不是同一个景区**。原有字段不动。
+- 第 ② 步要把 `available_products` 和 `scenic_tickets` **全部**逐项写结论；引用 `scenic_tickets[ticket_id=88119870].people_type`。
+- 推荐携程票种：`recommend.product_id` = 票种 `product_id`，`product_name` = `ticket_group_name`（没有取景区名），`ticket_id`（字符串）/ `ticket_name` 原样，`price_anchor` = `ticket_price_num`。权益只取 `ticket_desc`、`included_elements`。
+- 票面人数按 `people_type` + 票名（「亲子票1大1小」= 1 成人 1 儿童，「老人票」= 1 长者）。已含权益同上：同行已有的那类人的门票、精选票是已含；体验、联票、年卡、套票、夜游、讲解、交通、VIP 照常打分。
+- 库存：`stock_status` 为 1 在售（系数 1.0），为空按在售（系数 0.85），其他值按售罄否决。
+- 没有推荐时话术可以引导买某张票（如「下次带老人来，老人票 100 元」），金额必须是候选里的票价或说明里的金额。
+
 ## 核销 / 已购后的推荐（协议修订 1.2.2，按客户真实语料补）
 
 客户语料的 `trigger_event` 多是「核销」（游客已经入园），`trigger_product` 是本次核销的票，`available_products` 是同一供应商的全部产品（每个产品只展示一张票：触发产品展示游客买的那张，其余展示销量最高的）。所以：
@@ -68,7 +83,7 @@ python scripts/rec_protocol.py check 协议标注样本.json
 
 ## 待客户确认（交付时提醒）
 
-见 `rec_protocol.md` 第 8 节：四维系数分档（目前为反推的暂定值）、「接近」的分差阈值、完整归因规则编号表、没有已购订单的样本是否纳入、库存少于 3 个时「至少排除 2 个」怎么执行、缺「费用包含」字段。
+见 `rec_protocol.md` 第 8 节：四维系数分档（目前为反推的暂定值）、「接近」的分差阈值、完整归因规则编号表、没有已购订单的样本是否纳入、库存少于 3 个时「至少排除 2 个」怎么执行、缺「费用包含」字段、携程票种 `stock_status` 码值。
 
 ## 常见退回
 

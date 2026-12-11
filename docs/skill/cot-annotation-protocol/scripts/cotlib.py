@@ -186,7 +186,7 @@ def clean_desc(text):
 def clean_rec_input(raw, truncated=()):
     """REC 原始请求 → 清洗后的 input（字段顺序按协议样例）：
     trigger_product / travel_date 没有填 null；已购订单（purchased_products 或 purchased_orders）统一为 purchased_products，缺失为 []；
-    产品说明格式清洗；truncated 里的产品编号（ticket_id，没有则 product_id）加 desc_truncated: true，其余 false。"""
+    产品说明格式清洗；携程票种 scenic_tickets 有就带上（说明格式清洗）；truncated 里的产品编号（ticket_id，没有则 product_id）加 desc_truncated: true，其余 false。"""
     truncated = {str(x) for x in truncated}
     out = {k: raw.get(k) for k in ("request_id", "request_time", "trigger_event", "trigger_product", "travel_date", "scenic", "user_profile")}
     prods = []
@@ -201,6 +201,9 @@ def clean_rec_input(raw, truncated=()):
         x.setdefault("desc_truncated", item_key(q) in truncated or bool(q.get("desc_truncated")))
         prods.append(x)
     out["available_products"] = prods
+    if raw.get("scenic_tickets") is not None:  # 携程票种（按票种表挂上的；没挂就没有这个键）：说明再做一遍格式清洗
+        out["scenic_tickets"] = [dict(t, ticket_desc=clean_desc(t["ticket_desc"])) if isinstance(t.get("ticket_desc"), str) else dict(t)
+                                 for t in raw["scenic_tickets"]]
     keys = ("order_id", "product_id", "ticket_id", "product_name", "ticket_name", "ticket_qty", "paid_amount", "visit_date", "order_status")
     out["purchased_products"] = [{k: o.get(k) for k in keys} for o in raw.get("purchased_products") or raw.get("purchased_orders") or []]
     return out
