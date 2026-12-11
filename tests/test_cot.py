@@ -413,7 +413,9 @@ def test_rec_autofix_calc_aliases_and_step3():
     std["reasoning"]["steps"][2]["content"] = std["reasoning"]["steps"][2]["content"].replace(no[-1]["target_id"], "")
     yes = next(it for it in std["reasoning"]["steps"][1]["items"] if it["verdict"] == "推")
     yes["reason_code"] = None
+    std["reasoning"]["steps"][3]["evidence"] = []
     changes = cot.rec_autofix(std)
+    assert std["reasoning"]["steps"][3]["evidence"][0]["ref"] == "REC-四维评分"
     got = std["reasoning"]["steps"][3]["calc"]
     assert [t["name"] for t in got["terms"]] == [t["name"] for t in calc["terms"]] and got["result"] == calc["result"]
     assert got["target_id"] == calc["target_id"] and got["compare"] == cmp_

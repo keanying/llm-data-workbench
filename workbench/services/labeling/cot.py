@@ -914,6 +914,10 @@ def rec_autofix(std):
             if why:
                 changes.append(f"第 {s.get('no')} 步 calc {why}")
                 s["calc"] = c
+    for s in steps:  # 写了评分却没写证据：补上四维评分的规则引用（固定写法）
+        if isinstance(s.get("calc"), dict) and s["calc"].get("terms") and not s.get("evidence"):
+            s["evidence"] = [{"type": "rule", "ref": "REC-四维评分", "quote": "总分 = 客群 40×系数 + 痛点 30×系数 + 库存 15×系数 + 价格 15×系数"}]
+            changes.append(f"第 {s.get('no')} 步补上四维评分的规则证据")
     calc = next((s.get("calc") for s in steps if isinstance(s.get("calc"), dict) and s["calc"].get("terms")), None)
     if calc:
         for t in calc["terms"]:
