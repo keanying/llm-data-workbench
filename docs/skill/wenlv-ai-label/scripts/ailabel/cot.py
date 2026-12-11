@@ -876,6 +876,10 @@ def _ev_value(inp, ev):
     except RefError:
         return None
     q = ev.get("quote")
+    if isinstance(q, list):  # 模型偶尔把数组字段的 quote 写成数组
+        q = "、".join(str(x) for x in q)
+    elif q is not None and not isinstance(q, str):
+        q = str(q) if not isinstance(q, float) else f"{q:g}"
     whole = q is None or (q == str(val) if not isinstance(val, list) else set(q.split("、")) == {str(x) for x in val}) \
         or (isinstance(val, (int, float)) and not isinstance(val, bool) and q in (str(val), f"{val:g}"))
     return {"ref": ref, "value": val} if whole else None

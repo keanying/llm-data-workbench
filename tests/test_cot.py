@@ -342,3 +342,12 @@ def test_rec_scenic_tickets_rules():
         assert validate.check_rec(x, tpl) == cot.check_rec(x, tpl)
     assert cotlib.clean_rec_input(s["input"]) == cot._clean_rec(s["input"], set())
     assert validate.cover_items(inp, ["available_products[*]", "scenic_tickets[*]"]) == cot.cover_items(inp, ["available_products[*]", "scenic_tickets[*]"])
+
+
+def test_ev_value_tolerates_non_string_quote():
+    """模型把数组字段的 quote 写成数组、数字写成数字时，按原值比对，不报异常。"""
+    inp = {"user_profile": {"interest_tags_top3": ["主题游乐", "古建美学"], "visitor_age": 35}}
+    ev = lambda ref, q: {"type": "raw", "ref": ref, "quote": q}
+    assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐", "古建美学"]))["value"] == ["主题游乐", "古建美学"]
+    assert cot._ev_value(inp, ev("user_profile.visitor_age", 35))["value"] == 35
+    assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐"])) is None
