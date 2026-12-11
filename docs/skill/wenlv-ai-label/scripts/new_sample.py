@@ -8,8 +8,8 @@
 raw 文件就是交付数据 / 客户语料的原始记录（字段名、层级不改）；.jsonl 一行一条，.json 单条或数组。
 PRI 例外：客户导出里和字段手册（对接版）不同名的字段自动换成手册名（channel_price → supply.channel_prices，
 pricing_rules.prev_change_date → pricing_rules.last_adjust_time），取值不改，换了什么写进 meta.notes。
-REC 给了 --tickets（票种表导出的 .csv / .json / .jsonl）时，按景区 ID（匹配不到按景区名）给每条请求挂上 raw.scenic_tickets，
-原有字段不动；按景区名匹配的写进 meta.notes，请人核对是不是同一个景区。
+REC 给了 --tickets（票种表导出的 .csv / .json / .jsonl）时，按景区 ID 给每条请求挂上 raw.scenic_tickets，原有字段不动；
+景区 ID 在票种表里找不到的不挂（可能不是同一个景区）。
 骨架本身校验不过（感知、推理、结果都是空的），写完再跑 scripts/validate.py。
 """
 import argparse
@@ -176,15 +176,10 @@ def main(argv=None):
             raise SystemExit("--tickets 只用于 REC")
         raws, how = cot.rec_attach_tickets(raws, read_tickets(a.tickets))
         n = sum(h is not None for h in how)
-        print(f"票种：{n}/{len(raws)} 条请求挂上了携程票种" + ("" if n == len(raws) else "；没挂上的景区：" + "、".join(
+        print(f"票种：{n}/{len(raws)} 条请求挂上了携程票种（只按景区 ID 匹配）" + ("" if n == len(raws) else "；票种表里没有的景区（不挂）：" + "、".join(
             sorted({f"{(r.get('scenic') or {}).get('scenic_name')}（{(r.get('scenic') or {}).get('scenic_id')}）" for r, h in zip(raws, how) if h is None}))),
             file=sys.stderr)
-        for h in sorted({h for h in how if h and not h.startswith("按景区 ID")}):
-            print("  " + h + "，请核对是不是同一个景区", file=sys.stderr)
     out = [skeleton(a.task, r, a.id, pre, a.annotator, a.origin) for r in raws]
-    for x, h in zip(out, how):
-        if h and not h.startswith("按景区 ID"):
-            x["meta"]["notes"] = "；".join(filter(None, [x["meta"].get("notes"), "携程票种：" + h]))
     if a.out:
         write_samples(a.out, out)
         print(f"已生成 {len(out)} 个骨架 → {a.out}", file=sys.stderr)

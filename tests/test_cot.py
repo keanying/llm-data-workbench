@@ -285,7 +285,7 @@ def _rec_with_tickets(decision="没有推荐", pitch=None, stock_status="1"):
 
 
 def test_rec_scenic_tickets_attach():
-    """携程票种按景区挂到 raw.scenic_tickets：CSV 字符串转类型、同名同价去重、没有价格的不挂；景区 ID 匹配不到按景区名匹配（并说明）；原有字段不动。"""
+    """携程票种按景区 ID 挂到 raw.scenic_tickets：CSV 字符串转类型、同名同价去重、没有价格的不挂；ID 对不上的不挂（名字相近也不挂）；原有字段不动。"""
     raws = [{"request_id": "r1", "scenic": {"scenic_id": "SC1", "scenic_name": "某乐园"}, "available_products": []},
             {"request_id": "r2", "scenic": {"scenic_id": "OTHER", "scenic_name": "某县某岩景区"}, "available_products": []},
             {"request_id": "r3", "scenic": {"scenic_id": "NONE", "scenic_name": "别处"}, "available_products": []}]
@@ -294,8 +294,9 @@ def test_rec_scenic_tickets_attach():
     t = out[0]["scenic_tickets"][0]
     assert t["ticket_price_num"] == 200.0 and t["ticket_type"] == 1 and t["stock_status"] == "1" and t["ticket_desc"] == "适用人群：成人票。| 规则：随买随用"
     assert "scenic_id" not in t and "create_time" not in t and "ctrip_poi_id" not in t
-    assert how[0].startswith("按景区 ID") and "按景区名匹配到「某岩」" in how[1] and out[1]["scenic_tickets"][0]["ticket_id"] == "P77"
-    assert how[2] is None and "scenic_tickets" not in out[2] and "scenic_tickets" not in raws[0]
+    assert how == [4, None, None] and "scenic_tickets" not in out[1] and "scenic_tickets" not in raws[0]
+    out, how = cot.rec_attach_tickets([dict(raws[1], scenic={"scenic_id": "SC2", "scenic_name": "某岩"})], _ticket_rows())
+    assert how == [1] and out[0]["scenic_tickets"][0]["ticket_id"] == "P77"
     assert cot.rec_ticket_row(dict(_ticket_rows()[0], ticket_price_num="", is_free_flag="1"))["ticket_price_num"] == 0.0  # 免费票按 0 元
 
 

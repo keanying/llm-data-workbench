@@ -233,7 +233,7 @@ field 模式没有 `<think>` / `<answer>` 标签，system 消息用模板的 `sy
 
 | 项 | 要求 |
 | --- | --- |
-| 匹配 | 按 `scenic.scenic_id`；票种表没有这个 ID 时按景区名（去掉「景区」等后缀，一边包含另一边、只命中一个景区），写进 `meta.notes` 请人核对 |
+| 匹配 | 只按 `scenic.scenic_id`；票种表里没有这个 ID 的不挂（名字相近也可能不是同一个景区） |
 | 留的字段 | `ticket_id`（字符串）、`ticket_type`、`ticket_type_name`、`ticket_group_name`、`ticket_name`、`people_type`、`suitable_people_desc`、`ticket_desc`、`ticket_price`、`ticket_price_num`、`market_price_num`、`is_free_flag`、`is_main_ticket_flag`、`stock_status`、`advance_booking_days`、`reservation_tag`、`refund_tag`、`valid_period_tag`、`promotion_tags`、`included_elements`、`product_id`、`yearly_sale_count`、`fetch_time`；同名同人群同价同类只留一个，每个景区最多 30 个，没有价格的不挂 |
 | 遍历 | 第 ② 步要逐项覆盖 `available_products` **和** `scenic_tickets`（模板 `items_cover` 是两个路径），引用写 `scenic_tickets[ticket_id=88119870].people_type` |
 | 映射 | 推荐携程票种时：`product_id` ← 票种的 `product_id`，`product_name` ← `ticket_group_name`（没有取景区名），`ticket_id` / `ticket_name` 原样，`price_anchor` ← `ticket_price_num`；票面人数按 `people_type` + 票名算；权益只取 `ticket_desc`、`included_elements` |

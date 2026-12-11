@@ -423,32 +423,19 @@ def rec_ticket_row(row):
     return out
 
 
-def _scenic_key(name):
-    return re.sub(r"(风景名胜区|风景区|旅游区|景区|景点|公园)$", "", (name or "").strip())
-
-
 def rec_attach_tickets(raws, rows):
-    """给 REC 原始请求挂上携程票种：按 scenic.scenic_id 匹配；匹配不到时按景区名（去掉「景区」等后缀，一边包含另一边，且只有一个票种表景区命中）。
-    同名同人群同价同类的票只留一个，每个景区最多 REC_TICKET_MAX 个。返回 (新 raw 列表, 每条的匹配说明)；匹配说明 None = 没挂上。raw 原样复制，不改原有字段。"""
-    by_id, names = {}, {}
+    """给 REC 原始请求挂上携程票种：只按 scenic.scenic_id 匹配（ID 对不上可能不是同一个景区，不挂）。
+    同名同人群同价同类的票只留一个，每个景区最多 REC_TICKET_MAX 个。返回 (新 raw 列表, 每条挂上的票种数；None = 票种表里没有这个景区)。raw 原样复制，不改原有字段。"""
+    by_id = {}
     for r in rows:
         sid = str(r.get("scenic_id") or "").strip()
         if sid:
             by_id.setdefault(sid, []).append(r)
-            names.setdefault(sid, (r.get("scenic_name") or "").strip())
-    out, how = [], []
+    out, n = [], []
     for raw in raws:
-        sc = raw.get("scenic") or {}
-        sid, note = str(sc.get("scenic_id") or ""), None
-        if sid in by_id:
-            note = f"按景区 ID {sid} 匹配"
-        else:
-            k = _scenic_key(sc.get("scenic_name"))
-            hit = [i for i, n in names.items() if k and _scenic_key(n) and (_scenic_key(n) in k or k in _scenic_key(n))]
-            if len(hit) == 1:
-                sid, note = hit[0], f"票种表没有景区 ID {sc.get('scenic_id')}，按景区名匹配到「{names[hit[0]]}」（{hit[0]}）"
+        sid = str((raw.get("scenic") or {}).get("scenic_id") or "")
         x = dict(raw)
-        if note:
+        if sid in by_id:
             seen, ts = set(), []
             cand = sorted(by_id[sid], key=lambda r: (-(int(float(r.get("is_main_ticket_flag") or 0))),
                                                      -(int(float(r.get("yearly_sale_count") or 0)))))
@@ -463,8 +450,8 @@ def rec_attach_tickets(raws, rows):
                 ts.append(t)
             x["scenic_tickets"] = ts[:REC_TICKET_MAX]
         out.append(x)
-        how.append(note)
-    return out, how
+        n.append(len(x["scenic_tickets"]) if "scenic_tickets" in x else None)
+    return out, n
 
 
 def rec_ticket_sold_out(t):

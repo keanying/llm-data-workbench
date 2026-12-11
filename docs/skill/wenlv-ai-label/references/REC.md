@@ -16,7 +16,7 @@
 python scripts/new_sample.py REC --raw 推荐请求.jsonl --tickets 票种.csv -o REC_待标.jsonl
 ```
 
-- 按 `scenic.scenic_id` 挂到 `raw.scenic_tickets`；票种表没有这个 ID 时按景区名匹配，并写进 `meta.notes`，**要人核对是不是同一个景区**。原有字段不动。
+- 只按 `scenic.scenic_id` 挂到 `raw.scenic_tickets`；票种表里没有这个 ID 的不挂（名字相近也可能不是同一个景区）。原有字段不动。
 - 第 ② 步要把 `available_products` 和 `scenic_tickets` **全部**逐项写结论；引用 `scenic_tickets[ticket_id=88119870].people_type`。
 - 推荐携程票种：`recommend.product_id` = 票种 `product_id`，`product_name` = `ticket_group_name`（没有取景区名），`ticket_id`（字符串）/ `ticket_name` 原样，`price_anchor` = `ticket_price_num`。权益只取 `ticket_desc`、`included_elements`。
 - 票面人数按 `people_type` + 票名（「亲子票1大1小」= 1 成人 1 儿童，「老人票」= 1 长者）。已含权益同上：同行已有的那类人的门票、精选票是已含；体验、联票、年卡、套票、夜游、讲解、交通、VIP 照常打分。
