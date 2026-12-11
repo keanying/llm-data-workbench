@@ -32,10 +32,10 @@ MANUAL = {
 
 
 def fill_quality(std, problems):
-    """按质检结果填 quality：checks = MM1~MM7 逐条 + 总体；needs_review = 有问题，或校验通过但协议要求人工复核（REC 分差接近）；
-    flags = 问题清单 + 复核原因（最多 30 条）。"""
+    """按质检结果填 quality：checks = MM1~MM7 逐条 + 总体；needs_review = 有问题；
+    flags = 问题清单 + 提示（REC 分差接近已按画像选定，可抽查，不挡导出；最多 30 条）。"""
     review = standard.review_reasons(std) if not problems else []
-    std["quality"] = {"needs_review": bool(problems or review),
+    std["quality"] = {"needs_review": bool(problems),
                       "checks": [{"rule": "标准 JSON 校验（Schema + 通用规则 + MM1~MM7 + 任务规则）", "pass": not problems}] + standard.mm_checks(std),
                       "flags": (problems + review)[:30]}
     return std
@@ -100,7 +100,7 @@ def main(argv=None):
     print(f"\n共 {len(samples)} 条：通过 {stat['PASS']}，不通过 {stat['FAIL']}"
           + ("（" + "；".join(f"{t} {stat[(t, True)]}/{stat[(t, True)] + stat[(t, False)]}" for t in tasks) + "）" if tasks else ""))
     if stat["REVIEW"]:
-        print(f"  其中 {stat['REVIEW']} 条校验通过但按协议要人工复核（标了 ？；--write 后 quality.needs_review = true，render.py 默认不导出）")
+        print(f"  其中 {stat['REVIEW']} 条分差接近（标了 ？）：已按画像选定推荐，照常导出，可抽查")
     for t in tasks:
         if t in MANUAL:
             print(f"  {t} 脚本查不了、审核时要人看：{MANUAL[t]}")

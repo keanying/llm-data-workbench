@@ -675,6 +675,9 @@ def check_rec(sample, tpl):
             errs.append("没有推荐时 runner_up 须为 null")
         if not any(w in (ans.get("pitch") or "") for w in REC_NONE_GUIDE):
             errs.append("没有推荐时话术要引导买基础票或下次再来")
+        left = [i["target_id"] for i in items.values() if i.get("reason_code") not in tpl["reason_codes"]["veto"]]
+        if left:  # 客户口径：一定要给一个推荐，只有候选全被一票否决才能「没有推荐」
+            errs.append(f"{'、'.join(left[:6])} 没被一票否决，不能「没有推荐」：必须推一个，分数相近时按画像选最合适的")
 
     calc = steps["score"]["calc"]
     if ans.get("decision") == "推荐" and calc and rcm:

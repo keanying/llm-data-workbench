@@ -342,6 +342,11 @@ def test_rec_scenic_tickets_rules():
     assert any(e["ref"] == "scenic.scenic_name" for e in j21["evidence"])
     joint["reasoning_content"]["steps"][0]["items"] += [{"target_id": "21", "verdict": "推", "reason": "…"}]
     assert any("21 是含本景区门票的联票" in e for e in cot.check_rec(joint, tpl)[0])
+    # 一定要给一个推荐：还有没被一票否决的候选（评分较低）就不能「没有推荐」
+    left = copy.deepcopy(s)
+    it903 = next(i for i in left["reasoning_content"]["steps"][0]["items"] if i["target_id"] == "903")
+    it903.update(reason_code="评分较低")
+    assert any("903 没被一票否决，不能「没有推荐」" in e for e in cot.check_rec(left, tpl)[0])
     # 没有推荐时引导买票可以写票价，但要是候选里的价格
     ok, _ = _rec_with_tickets(pitch="这次买的「【秋假】1大1小亲子票」已经含入园。下次带家里老人一起来，老人票 100 元，记得提前预订门票。")
     assert cot.check_rec(ok, tpl) == ([], [])

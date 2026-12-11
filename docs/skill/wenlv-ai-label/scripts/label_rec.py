@@ -35,7 +35,7 @@ PPT_POINTS = """1. 场景：购基础票后按画像从给定库存挑最契合�
 2. 第 ① 步痛点要具体（PPT 例：「古建看不懂、家长讲太累、孩子逛半小时就想走」），只用输入里有的信息，不编年龄、不编行程。
 3. 第 ② 步每个候选一行「推 / 不推 —— 一句归因到字段原文」。
 4. 一票否决：重复消费、已含权益、客群不符、售罄、年龄不符；非否决：价格过高、评分较低。
-5. 唯一推荐；全不匹配就「没有推荐」，话术引导一张具体的票（下次买哪张、为什么），不硬凑。
+5. 唯一推荐，一定要给一个：只要还有没被一票否决的候选就必须推一个；分数相同或相近、摸不清时，按画像（客群、兴趣标签、年龄、出行方式、消费习惯）推相对最合适的那个。只有候选全被一票否决才「没有推荐」，话术引导一张具体的票（下次买哪张、为什么）。
 6. 第 ④ 步四维 客群40 痛点30 库存15 价格15，写次优与分差。
 7. 话术 80~150 字：先痛点、再权益（只用说明 / 包含项目原文）、价格锚点与列表一致，禁绝对化、禁虚构稀缺、不写同行人数，最后一句行动召唤。"""
 LEN_RE = re.compile(r"is too( long| short)?\s*$|^推理描述 \d+ 字")  # 只有字数问题：schema 的 maxLength / minLength 和推理描述字数
@@ -133,7 +133,8 @@ def build(std, refs, problems=None):
 核心痛点是第 ① 步从画像提炼的游玩困扰，「想再加一个项目」是推荐本身，不算命中核心痛点；
 推荐时话术只写这一张票，不顺带推别的票；时间要对应这张票（夜场票不要照抄景区白天开放时间）；
 summary 120~180 字（超过 200 字不合格）：一句游客与已购，一句否决概况（不逐个列编号），一句推荐理由和总分，一句次优与分差；
-全部否决时 decision「没有推荐」、第 ④ 步 calc 写 null；话术 80~150 字。"""
+一定要给一个推荐：还有没被一票否决的候选（含「评分较低」「价格过高」）就必须 decision「推荐」；分数相同或相近时按画像选最合适的，并在第 ④ 步 content 写一句为什么按画像选它而不是次优；
+只有全部候选都被一票否决才 decision「没有推荐」、第 ④ 步 calc 写 null；话术 80~150 字。"""
     if problems:
         p += "\n\n# 上一版没通过质检，问题如下，逐条改正后重新输出完整 JSON：\n" + "\n".join("- " + x for x in problems[:30])
     return p
@@ -255,8 +256,8 @@ def label_one(model, refs, skel, tries, log):
         mm = standard.mm_checks(std)
     except Exception as e:  # noqa: BLE001
         mm, probs = [], probs + [f"校验异常 {type(e).__name__}: {e}"]
-    review = standard.review_reasons(std) if not probs else []  # 校验通过但协议要人工复核（分差接近）
-    std["quality"] = {"needs_review": bool(probs or review), "checks": [{"rule": "标准 JSON 校验（Schema + 通用规则 + MM1~MM7 + 任务规则）", "pass": not probs}] + mm,
+    review = standard.review_reasons(std) if not probs else []  # 分差接近：已按画像选定，只作提示，不挡导出
+    std["quality"] = {"needs_review": bool(probs), "checks": [{"rule": "标准 JSON 校验（Schema + 通用规则 + MM1~MM7 + 任务规则）", "pass": not probs}] + mm,
                       "flags": (probs + review)[:30]}
     return std, probs, round(time.time() - t0, 1)
 
@@ -296,7 +297,7 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=8, help="并发条数，默认 8")
     ap.add_argument("--tries", type=int, default=4, help="每条最多写几版，默认 4")
     ap.add_argument("--timeout", type=float, default=300, help="单次调用超时秒数，默认 300")
-    ap.add_argument("--redo-failed", action="store_true", help="-o 里校验没通过的样本删掉重标（通过的、分差接近待人工复核的保留）")
+    ap.add_argument("--redo-failed", action="store_true", help="-o 里校验没通过的样本删掉重标（通过的保留）")
     ap.add_argument("--only", help="只标这些 sample_id（逗号分隔，可写前缀）")
     ap.add_argument("--annotator", default="llm", help="写进 meta.annotator_id，默认 llm")
     ap.add_argument("--origin", default="真实", choices=["真实", "构造"])
@@ -319,7 +320,7 @@ def main(argv=None):
     if os.path.exists(a.out):
         prev = read_samples(a.out)
         if a.redo_failed:
-            keep = [x for x in prev if ((x.get("quality") or {}).get("checks") or [{}])[0].get("pass")]  # 分差接近的不重标，留给人看
+            keep = [x for x in prev if ((x.get("quality") or {}).get("checks") or [{}])[0].get("pass")]  # 通过的不重标
             with open(a.out, "w", encoding="utf-8") as f:
                 f.write("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in keep))
             print(f"--redo-failed：{len(prev) - len(keep)} 条没通过的删掉重标", file=sys.stderr)
@@ -341,14 +342,14 @@ def main(argv=None):
                 f.write(json.dumps(std, ensure_ascii=False) + "\n")
         o = (std or {}).get("output") or {}
         rc = o.get("recommend") or {}
-        tag = "不通过" if probs else "通过·分差接近待人工复核" if (std or {}).get("quality", {}).get("needs_review") else "通过"
+        tag = "不通过" if probs else "通过·分差接近（已按画像选定）" if any(str(f).startswith("提示：") for f in (std or {}).get("quality", {}).get("flags") or []) else "通过"
         log(f"{tag} {x['sample_id']} {el}s {o.get('decision') or ''} {rc.get('ticket_name') or ''} {rc.get('score') or ''}"
             + "".join(f"\n      {p[:160]}" for p in probs[:4]))
         return not probs
     with ThreadPoolExecutor(max(1, a.workers)) as ex:
         ok = list(ex.map(run, todo_))
     log(f"完成：本次 {len(ok)} 条，校验通过 {sum(ok)}，不通过 {len(ok) - sum(ok)}；用时 {round(time.time() - t0)}s → {a.out}")
-    log("不通过和分差接近的样本 quality.needs_review = true（原因在 quality.flags），render.py 默认不导出；通过的也要人看：痛点、客群 / 痛点系数、话术里的事实是否超出输入")
+    log("不通过的样本 quality.needs_review = true（原因在 quality.flags），render.py 默认不导出；分差接近的已按画像选定、照常导出；通过的也要人看：痛点、客群 / 痛点系数、话术里的事实是否超出输入")
     return 0
 
 

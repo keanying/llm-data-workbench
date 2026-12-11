@@ -118,13 +118,13 @@ def _norm_name(n):
 
 # ---------------------------------------------------------------- 路径：在 raw / prelabel 里取值
 def review_reasons(std):
-    """校验通过、但按协议还要人工复核的情形（不算错误）：REC 第 ④ 步分差 < 10（接近）。"""
+    """校验通过、可以抽查的提示（不算错误，不挡导出）：REC 第 ④ 步分差 < 10（接近），已按画像选了一个。"""
     out = []
     if std.get("task") == "REC":
         for s in (std.get("reasoning") or {}).get("steps") or []:
             c = s.get("calc")
             if isinstance(c, dict) and (c.get("compare") or {}).get("status") == "接近":
-                out.append(f"分差 {c['compare'].get('gap')} < 10（接近），按协议送人工复核：确认推荐与次优 {c['compare'].get('runner_up_id')} 谁更合适")
+                out.append(f"提示：分差 {c['compare'].get('gap')} < 10（接近），已按画像在推荐与次优 {c['compare'].get('runner_up_id')} 里选了一个，可抽查")
     return out
 
 
