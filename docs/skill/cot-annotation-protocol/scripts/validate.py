@@ -10,6 +10,7 @@
   3. 任务规则：目前实现 REC（客户 PPT 第 24~27 页 + 协议第 5 节，含系数分档回查），其余任务待补
 有 FAIL 时退出码为 1。
 """
+import json
 import re
 import sys
 
@@ -118,6 +119,7 @@ REC_BANNED = ["第一", "唯一", "独家", "顶级", "限时", "仅剩", "抢�
 REC_ABSOLUTE = re.compile(r"最(便宜|低价?|划算|美|好|佳|全|强|优|热门?|火|大|值|棒|受欢迎|超值)|最后\d*(张|个|名|份|天)")
 REC_PROFILE_LEAK = ["价格敏感", "会员等级", "V1", "V2", "V3", "画像", "标签"]
 REC_CTA = ["加入行程", "下单", "点击", "预订", "购买", "立即", "现在就", "加购"]
+REC_RULE_WORDS = ["无需取票", "免取票", "无忧退", "随时退", "未使用可退", "免费退", "携程优惠", "随买随用", "电子票", "无需预约", "免预约"]
 REC_AGE_UNKNOWN = re.compile(r"未登记|没登记|没有登记|未填|无法核对|无法确认|不能确认|无法判断|不详|未知|不清楚|没法核对")
 REC_NONE_GUIDE = ["基础票", "门票", "下次", "再来", "改天", "下回"]  # 没有推荐时话术要引导买基础票或下次再来
 REC_COEF = {"客群": {1.0, 0.6}, "痛点": {1.0, 0.5, 0.0}}
@@ -498,9 +500,8 @@ def check_rec(sample, tpl):
             vgrp = str((inp.get("user_profile") or {}).get("visitor_group_name") or "").strip()
             if grp in REC_GENERIC_GROUP and "客群" in coef and coef["客群"] != 0.6:
                 errs.append(f"第 4 步「客群」系数应为 0.6（推荐的票适用人群「{grp}」是泛化客群，协议 5.4：完全一致 1.0、泛化 0.6）")
-            elif p.get("source") != "scenic_tickets" and grp and vgrp and grp not in REC_GENERIC_GROUP + REC_PERSON_GROUP and grp != vgrp \
-                    and coef.get("客群") == 1.0:
-                errs.append(f"第 4 步「客群」系数不能是 1.0：产品适配客群「{grp}」和游客客群「{vgrp}」不一致（协议 5.4：1.0 只给完全一致；不适合就按客群不符排除）")
+            elif p.get("source") != "scenic_tickets" and grp and vgrp and grp not in REC_GENERIC_GROUP + REC_PERSON_GROUP and grp != vgrp:
+                errs.append(f"推荐品适配客群「{grp}」和游客客群「{vgrp}」不一致：协议 5.4 客群只有完全一致 1.0、泛化 0.6 两档，明确不一致的按「客群不符」排除，换一个推荐")
             want, why = rec_stock_of(p)
             if "库存" in coef and coef["库存"] != want:
                 errs.append(f"第 4 步「库存」系数应为 {want}（{why}：余量 ≥500 → 1.0，100~499 → 0.85，1~99 → 0.7；携程票种在售 1.0、状态未知 0.85）")
@@ -551,6 +552,10 @@ def check_rec(sample, tpl):
         errs.append("话术最后一句没有行动召唤")
     if ans.get("decision") == "推荐" and rcm and item_key(rcm) in prods:
         p = prods[item_key(rcm)]
+        own = re.sub(r"\s", "", json.dumps(p, ensure_ascii=False))
+        for w in REC_RULE_WORDS:  # 票务规则只能写推荐这张票自己说明里有的，别串用其他票的
+            if w in re.sub(r"\s", "", pitch) and w not in own:
+                errs.append(f"话术写了「{w}」，但推荐的票自己的说明里没有：票务规则只写这张票说明里有的，不要串用其他票的")
         for num in re.findall(r"(\d+(?:\.\d+)?)\s*元", pitch):
             if float(num) not in rec_amounts(p):
                 errs.append(f"话术金额 {num} 元与列表价/说明不一致")
