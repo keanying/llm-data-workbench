@@ -116,6 +116,17 @@ def _norm_name(n):
 
 
 # ---------------------------------------------------------------- 路径：在 raw / prelabel 里取值
+def review_reasons(std):
+    """校验通过、可以抽查的提示（不算错误，不挡导出）：REC 第 ④ 步分差 < 10（接近），已按画像选了一个。"""
+    out = []
+    if std.get("task") == "REC":
+        for s in (std.get("reasoning") or {}).get("steps") or []:
+            c = s.get("calc")
+            if isinstance(c, dict) and (c.get("compare") or {}).get("status") == "接近":
+                out.append(f"提示：分差 {c['compare'].get('gap')} < 10（接近），已按画像在推荐与次优 {c['compare'].get('runner_up_id')} 里选了一个，可抽查")
+    return out
+
+
 def _ref_hint(std, ref):
     """引用取不到时给个方向：按 [键=值] 找这一项实际在哪个列表（REC：raw.available_products / knowledge.scenic_tickets），或这一项有哪些字段。"""
     m = re.match(r"(\w+)\[(\w+)=([^\]]+)\]\.?(\w*)", ref or "")

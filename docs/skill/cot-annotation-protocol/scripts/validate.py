@@ -10,6 +10,7 @@
   3. 任务规则：目前实现 REC（客户 PPT 第 24~27 页 + 协议第 5 节，含系数分档回查），其余任务待补
 有 FAIL 时退出码为 1。
 """
+import json
 import re
 import sys
 
@@ -22,7 +23,10 @@ def _schema_errors(validator, obj, prefix=""):
     out = []
     for e in sorted(validator.iter_errors(obj), key=lambda e: list(e.path)):
         path = "/".join(str(p) for p in e.path) or "(根)"
-        out.append(f"{prefix}结构错误 @ {path}: {e.message[:160]}")
+        msg = e.message[:160]
+        if e.validator in ("maxLength", "minLength") and isinstance(e.instance, str):  # 长文本截断后看不出是字数问题：只报字数
+            msg = f"{len(e.instance)} 字（{'上限' if e.validator == 'maxLength' else '下限'} {e.validator_value}）is too {'long' if e.validator == 'maxLength' else 'short'}"
+        out.append(f"{prefix}结构错误 @ {path}: {msg}")
     return out
 
 
@@ -115,6 +119,8 @@ REC_BANNED = ["第一", "唯一", "独家", "顶级", "限时", "仅剩", "抢�
 REC_ABSOLUTE = re.compile(r"最(便宜|低价?|划算|美|好|佳|全|强|优|热门?|火|大|值|棒|受欢迎|超值)|最后\d*(张|个|名|份|天)")
 REC_PROFILE_LEAK = ["价格敏感", "会员等级", "V1", "V2", "V3", "画像", "标签"]
 REC_CTA = ["加入行程", "下单", "点击", "预订", "购买", "立即", "现在就", "加购"]
+REC_RULE_WORDS = ["无需取票", "免取票", "无忧退", "随时退", "未使用可退", "免费退", "携程优惠", "随买随用", "电子票", "无需预约", "免预约"]
+REC_AGE_UNKNOWN = re.compile(r"未登记|没登记|没有登记|未填|无法核对|无法确认|不能确认|无法判断|不详|未知|不清楚|没法核对")
 REC_NONE_GUIDE = ["基础票", "门票", "下次", "再来", "改天", "下回"]  # 没有推荐时话术要引导买基础票或下次再来
 REC_COEF = {"客群": {1.0, 0.6}, "痛点": {1.0, 0.5, 0.0}}
 
@@ -153,6 +159,7 @@ REC_KINDS = (("adult", "成人"), ("child", "儿童"), ("elder", "长者"))
 REC_NIGHT_ENTRY = re.compile(r"(\d{1,2}[:：]\d{2}|\d{1,2}\s*点)\s*(以?后|之后)入园")
 REC_ANYONE = ("不限人群", "单人票", "可选人群")
 REC_GENERIC_GROUP = ("全客群", "不限人群", "可选人群", "不限")  # 协议 5.4：泛化客群，客群系数 0.6
+REC_PERSON_GROUP = ("成人", "儿童", "长者", "老人", "学生")  # 产品适配客群里的人群类型（不是游客客群字典里的值）
 
 
 def rec_ticket_face(name):
@@ -334,6 +341,19 @@ def rec_night_entry(p):
     return bool(REC_NIGHT_ENTRY.search(name)) and not REC_UPGRADE.search(name) and not p.get("fee_include")
 
 
+def rec_joint_here(inp, p):
+    """含本景区门票的多景区联票（「长沙海底世界门票+长沙世界之窗门票」）：已购本景区全天入园时其中一半重复，按「已含权益」排除（客户口径）。
+    只认名称里有本景区名、又是「A门票+B门票」这种多个景区组合的；同园的全景联票 / 通票、门票加讲解手工的套票照常打分（PPT 示例推了含门票的研学套票）。"""
+    here = re.sub(r"(风景名胜区|风景区|旅游区|景区)$", "", str((inp.get("scenic") or {}).get("scenic_name") or "").strip())
+    if len(here) < 2:
+        return False
+    for name in (p.get("ticket_name"), p.get("product_name"), (p.get("row") or {}).get("ticket_group_name")):
+        parts = re.split(r"[+＋]", str(name or ""))  # 「+」两边：一边是本景区，另一边是别的景区的门票（「门票+儿童讲解」不算）
+        if len(parts) > 1 and any(here in x for x in parts) and any(here not in x and re.search(r"门票|入园", x) for x in parts):
+            return True
+    return False
+
+
 def rec_addon_only(p):
     """只有附加项目（夜场、游船……），不含入园、也不是套票联票。"""
     name = f"{p.get('ticket_name') or ''} {p.get('product_name') or ''}"
@@ -360,6 +380,9 @@ def rec_covered(inp):
                 out[item_key(p)] = tp
         return out
     for p in rec_products(inp):
+        if item_key(p) != item_key(tp) and rec_joint_here(inp, p):
+            out[item_key(p)] = tp
+            continue
         if item_key(p) == item_key(tp) or (rec_extra(p) and not rec_night_entry(p)):
             continue
         if p.get("source") == "scenic_tickets" and (p["row"].get("people_type") or "") in REC_ANYONE:
@@ -398,6 +421,9 @@ def check_rec(sample, tpl):
     items = {it["target_id"]: it for it in steps["traverse"]["items"]}
     yes = [i for i in items.values() if i["verdict"] == "推"]
     no = [i for i in items.values() if i["verdict"] == "不推"]
+    for i in no:  # 年龄 / 身高没登记只是没法核对，不是不符：不能拿来一票否决（照常打分，话术提醒以说明为准）
+        if i.get("reason_code") == "年龄不符" and REC_AGE_UNKNOWN.search(str(i.get("reason") or "")):
+            errs.append(f"{i['target_id']} 判「年龄不符」的理由是年龄 / 身高没登记、无法核对：没登记不算不符，不能一票否决，要照常打分")
     for tid, p in prods.items():
         it = items.get(tid)
         if not it:
@@ -407,7 +433,9 @@ def check_rec(sample, tpl):
         if tid in purchased and it["verdict"] != "不推":
             errs.append(f"{tid} 已购却未排除（重复消费）")
         elif tid in covered and it["verdict"] != "不推":
-            errs.append(f"{tid} 是晚入园的夜场门票，本次已购「{covered[tid].get('ticket_name')}」是全天入园票，应按「已含权益」排除"
+            errs.append(f"{tid} 是含本景区门票的联票，本次已购「{covered[tid].get('ticket_name')}」已含本景区入园，应按「已含权益」排除"
+                        if rec_joint_here(inp, p) and not rec_addon_only(covered[tid]) else
+                        f"{tid} 是晚入园的夜场门票，本次已购「{covered[tid].get('ticket_name')}」是全天入园票，应按「已含权益」排除"
                         if rec_night_entry(p) else
                         f"{tid} 是同园的普通入园票，本次已购「{covered[tid].get('ticket_name')}」的订单已含同行这些人的入园，应按「已含权益」排除"
                         if not rec_addon_only(covered[tid]) else
@@ -442,6 +470,9 @@ def check_rec(sample, tpl):
             errs.append("没有推荐时 runner_up 须为 null")
         if not any(w in (ans.get("pitch") or "") for w in REC_NONE_GUIDE):
             errs.append("没有推荐时话术要引导买基础票或下次再来")
+        left = [i["target_id"] for i in items.values() if i.get("reason_code") not in tpl["reason_codes"]["veto"]]
+        if left:  # 客户口径：一定要给一个推荐，只有候选全被一票否决才能「没有推荐」
+            errs.append(f"{'、'.join(left[:6])} 没被一票否决，不能「没有推荐」：必须推一个，分数相近时按画像选最合适的")
 
     calc = steps["score"]["calc"]
     if ans.get("decision") == "推荐" and calc and rcm:
@@ -466,8 +497,11 @@ def check_rec(sample, tpl):
                 errs.append(f"第 4 步「{name}」系数 {coef[name]} 不在分档 {sorted(allowed, reverse=True)} 内")
         if p:
             grp = str(p.get("applicable_tourist_group_name") or "").strip()
+            vgrp = str((inp.get("user_profile") or {}).get("visitor_group_name") or "").strip()
             if grp in REC_GENERIC_GROUP and "客群" in coef and coef["客群"] != 0.6:
                 errs.append(f"第 4 步「客群」系数应为 0.6（推荐的票适用人群「{grp}」是泛化客群，协议 5.4：完全一致 1.0、泛化 0.6）")
+            elif p.get("source") != "scenic_tickets" and grp and vgrp and grp not in REC_GENERIC_GROUP + REC_PERSON_GROUP and grp != vgrp:
+                errs.append(f"推荐品适配客群「{grp}」和游客客群「{vgrp}」不一致：协议 5.4 客群只有完全一致 1.0、泛化 0.6 两档，明确不一致的按「客群不符」排除，换一个推荐")
             want, why = rec_stock_of(p)
             if "库存" in coef and coef["库存"] != want:
                 errs.append(f"第 4 步「库存」系数应为 {want}（{why}：余量 ≥500 → 1.0，100~499 → 0.85，1~99 → 0.7；携程票种在售 1.0、状态未知 0.85）")
@@ -518,6 +552,10 @@ def check_rec(sample, tpl):
         errs.append("话术最后一句没有行动召唤")
     if ans.get("decision") == "推荐" and rcm and item_key(rcm) in prods:
         p = prods[item_key(rcm)]
+        own = re.sub(r"\s", "", json.dumps(p, ensure_ascii=False))
+        for w in REC_RULE_WORDS:  # 票务规则只能写推荐这张票自己说明里有的，别串用其他票的
+            if w in re.sub(r"\s", "", pitch) and w not in own:
+                errs.append(f"话术写了「{w}」，但推荐的票自己的说明里没有：票务规则只写这张票说明里有的，不要串用其他票的")
         for num in re.findall(r"(\d+(?:\.\d+)?)\s*元", pitch):
             if float(num) not in rec_amounts(p):
                 errs.append(f"话术金额 {num} 元与列表价/说明不一致")
@@ -578,11 +616,14 @@ def rec_prefill(inp):
         elif k in covered:
             t = covered[k]
             why = (f"含本次已购「{t.get('ticket_name')}」的同一个项目，已购产品不再推" if rec_addon_only(t)
+                   else f"含本景区门票的联票，本次已购「{t.get('ticket_name')}」已含本景区入园，联票里这部分重复" if rec_joint_here(inp, p)
                    else f"晚入园的夜场门票，本次已购「{t.get('ticket_name')}」是全天入园，已含" if rec_night_entry(p)
                    else f"同园入园票，本次已购「{t.get('ticket_name')}」的订单已含{have}的入园")
+            joint = rec_joint_here(inp, p) and not rec_addon_only(t)
             it.update(verdict="不推", reason_code="已含权益", reason=why,
                       evidence=[{"type": "raw", "ref": "trigger_product.ticket_id", "quote": _quote((inp.get("trigger_product") or {}).get("ticket_id"))},
-                                _std_ref(p, "people_type" if p.get("source") == "scenic_tickets" else "ticket_name")])
+                                _std_ref(p, "ticket_name" if joint or p.get("source") != "scenic_tickets" else "people_type")]
+                      + ([{"type": "raw", "ref": "scenic.scenic_name", "quote": _quote((inp.get("scenic") or {}).get("scenic_name"))}] if joint else []))
         elif not rec_extra(p) and (f := rec_face_of(p))["known"] and [kk for kk, _ in REC_KINDS if f[kk]] \
                 and not any(g[kk] for kk, _ in REC_KINDS if f[kk]) \
                 and not (p.get("source") == "scenic_tickets" and (p["row"].get("people_type") or "") in REC_ANYONE):

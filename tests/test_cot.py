@@ -326,6 +326,29 @@ def test_rec_scenic_tickets_rules():
     bad = copy.deepcopy(s)
     bad["reasoning_content"]["steps"][0]["items"][6].update(verdict="推", reason_code=None)
     assert any("904 携程票种不可售（stock_status 0）却未排除" in e for e in cot.check_rec(bad, tpl)[0])
+    # 含本景区门票的多景区联票（A门票+本景区门票）：本景区入园已含 → 已含权益；同园套票 / 全景联票照常打分（PPT P102、P103）
+    joint = copy.deepcopy(s)
+    prods = joint["input"]["available_products"]
+    base = dict(prods[0], applicable_tourist_group_name="不限人群", ticket_price=260.0)
+    prods += [dict(base, product_id=7, ticket_id=21, product_name="某水世界+某乐园", ticket_name="某水世界门票+某乐园门票"),
+              dict(base, product_id=8, ticket_id=22, product_name="某乐园", ticket_name="某乐园亲子研学套票（门票+儿童讲解+手工）"),
+              dict(base, product_id=9, ticket_id=23, product_name="某乐园", ticket_name="某乐园全景深度游联票")]
+    jinp = cot.clean_rec_input(joint["input"])
+    cov = cot.rec_covered(jinp)
+    assert "21" in cov and "22" not in cov and "23" not in cov
+    items, fixed = cot.rec_prefill(jinp)
+    j21 = next(i for i in items if i["target_id"] == "21")
+    assert "21" in fixed and j21["reason_code"] == "已含权益" and "联票" in j21["reason"]
+    assert any(e["ref"] == "scenic.scenic_name" for e in j21["evidence"])
+    joint["reasoning_content"]["steps"][0]["items"] += [{"target_id": "21", "verdict": "推", "reason": "…"}]
+    assert any("21 是含本景区门票的联票" in e for e in cot.check_rec(joint, tpl)[0])
+    # 一定要给一个推荐：还有没被一票否决的候选（评分较低）就不能「没有推荐」
+    left = copy.deepcopy(s)
+    it903 = next(i for i in left["reasoning_content"]["steps"][0]["items"] if i["target_id"] == "903")
+    it903.update(reason_code="评分较低")
+    assert any("903 没被一票否决，不能「没有推荐」" in e for e in cot.check_rec(left, tpl)[0])
+    it903.update(reason_code="年龄不符", reason="说明限 7 周岁以上，同行儿童年龄未登记，无法核对")
+    assert any("903 判「年龄不符」的理由是年龄 / 身高没登记" in e for e in cot.check_rec(left, tpl)[0])
     # 没有推荐时引导买票可以写票价，但要是候选里的价格
     ok, _ = _rec_with_tickets(pitch="这次买的「【秋假】1大1小亲子票」已经含入园。下次带家里老人一起来，老人票 100 元，记得提前预订门票。")
     assert cot.check_rec(ok, tpl) == ([], [])
@@ -334,6 +357,18 @@ def test_rec_scenic_tickets_rules():
     # 推荐携程夜游票：产品名取票组名、价格锚点取 ticket_price_num、说明里的金额也能写；在售 1.0，状态未知 0.85
     rec, _ = _rec_with_tickets("推荐")
     assert cot.check_rec(rec, tpl) == ([], [])
+    leak = copy.deepcopy(rec)  # 话术写了推荐票自己说明里没有的票务规则（串用别的票）
+    leak["content"]["pitch"] = leak["content"]["pitch"].replace("现在就加购", "无需取票，现在就加购")
+    assert any("话术写了「无需取票」" in e for e in cot.check_rec(leak, tpl)[0])
+    # 产品适配客群（游客客群字典里的值）和游客客群不一致，客群系数不能 1.0；分差接近的校验通过但要人工复核
+    std = copy.deepcopy(DEMO)
+    rid = cot.item_key(std["output"]["recommend"])
+    prod = next(p for p in std["raw"]["available_products"] if cot.item_key(p) == rid)
+    prod["applicable_tourist_group_name"] = "学生团体"
+    assert any("和游客客群「" in e and "客群不符" in e for e in standard.validate(std))  # 明确不一致：不管系数几档都要排除
+    std = copy.deepcopy(DEMO)
+    std["reasoning"]["steps"][3]["calc"]["compare"].update(status="接近")
+    assert standard.review_reasons(std) and standard.review_reasons(DEMO) == []
     full = copy.deepcopy(rec)  # 不限人群的票客群系数写成 1.0：协议 5.4 泛化客群只能 0.6
     t0 = full["reasoning_content"]["steps"][2]["calc"]["terms"][0]
     t0.update(coef=1.0, value=40.0)
@@ -538,6 +573,38 @@ def test_skill_label_rec_offline(tmp_path, capsys, monkeypatch):
     std, probs, _ = lr.label_one(fake, lr.load_refs(), skel, 4, lambda m: None)
     assert probs == [] and fake.calls == 2 and std["quality"]["needs_review"] is False and std["meta"]["model"] == "fake-model"
     assert std["raw"] == DEMO["raw"] and std["output"]["recommend"] == DEMO["output"]["recommend"]
+    # 第一版问题少但要模型改（两个「推」），第二版只剩话术超长：取第二版交给压缩，不退回第一版
+    two = copy.deepcopy(answer)
+    i = next(k for k, it in enumerate(two["items"]) if it["verdict"] == "不推" and it["target_id"] != DEMO["output"]["recommend"].get("product_id"))
+    two["items"][i] = dict(two["items"][i], verdict="推", reason_code=None)
+    long_ = copy.deepcopy(answer)
+    pitch = DEMO["output"]["pitch"]
+    long_["output"] = dict(long_["output"], pitch="园区环境很好，适合慢慢逛。" * 8 + pitch)
+
+    class Fake2:
+        model, calls, short = "fake-model", 0, 0
+
+        def json(self, prompt):
+            self.calls += 1
+            if prompt.startswith("把下面这段改写到"):
+                self.short += 1
+                return {"text": DEMO["output"]["pitch"]}
+            return copy.deepcopy(two if self.calls == 1 else long_)
+    fake = Fake2()
+    std, probs, _ = lr.label_one(fake, lr.load_refs(), skel, 4, lambda m: None)
+    assert probs == [] and fake.short >= 1 and std["output"]["pitch"] == DEMO["output"]["pitch"]
+    # 程序按规则改了系数、总分变了，正文还写着模型原来的总分：交回模型同步
+    stale = copy.deepcopy(answer)
+    calc = stale["steps"][3]["calc"]
+    price = next(t for t in calc["terms"] if t["name"] == "价格")
+    old = calc["result"] + 15 * (1 - price["coef"]) if price["coef"] < 1 else calc["result"] - 15 * 0.3
+    price.update(coef=1.0 if price["coef"] < 1 else 0.7, value=15 * (1.0 if price["coef"] < 1 else 0.7))
+    calc["result"] = old
+    stale["steps"][3]["content"] = f"推荐总分 {old:g} 分。"
+    got = lr.assemble(skel, stale)
+    if abs(got["reasoning"]["steps"][3]["calc"]["result"] - old) > 0.01:
+        assert any(f"总分从 {old:g} 改成了" in x for x in got.pop("_stale"))
+    assert lr.assemble(skel, copy.deepcopy(answer)).pop("_stale") == []
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     with __import__("pytest").raises(SystemExit):
         lr.Model(lr.argparse.Namespace(base_url="http://127.0.0.1:9", model="m", timeout=1, extra={}, key_env="LLM_API_KEY"))
