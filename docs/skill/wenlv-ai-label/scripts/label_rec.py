@@ -207,19 +207,23 @@ def problems_of(std):
 
 
 def shorten(model, std, probs):
-    """只剩 summary / 话术字数问题时：让模型只压缩那一段（意思、商品名、价格、分数不变）。"""
-    for field, lo, hi, path in (("summary", 120, 180, ("reasoning", "summary")), ("pitch", 90, 140, ("output", "pitch"))):
+    """只剩 summary / 话术字数问题时：让模型只改写那一段（意思、商品名、价格、分数不变）；目标比上限收紧一些，落在质检范围内就收，
+    没落进去就把实际字数告诉模型再改。"""
+    for field, lo, hi, ok_lo, ok_hi, path in (("summary", 120, 170, 80, 200, ("reasoning", "summary")),
+                                              ("pitch", 90, 130, 80, 150, ("output", "pitch"))):
         if not any(LEN_RE.search(p) and (field in p or (field == "summary" and p.startswith("推理描述"))) for p in probs):
             continue
+        text, note = std[path[0]][path[1]], ""
         for _ in range(6):
             try:
-                t = str(model.json(f"把下面这段改写到 {lo}~{hi} 字（按字符数），意思、商品名、价格、分数一字不改，不加新信息。"
-                                   f"只输出 JSON {{\"text\": \"...\"}}。\n\n{std[path[0]][path[1]]}").get("text") or "")
+                t = str(model.json(f"把下面这段改写到 {lo}~{hi} 字（按字符数，标点也算），意思、商品名、价格、分数一字不改，不加新信息，"
+                                   f"{'最后一句保留行动召唤，' if field == 'pitch' else ''}只删冗余。{note}只输出 JSON {{\"text\": \"...\"}}。\n\n{text}").get("text") or "")
             except Exception:  # noqa: BLE001
                 continue
-            if lo - 20 <= len(t) <= hi + 15:
+            if ok_lo <= len(t) <= ok_hi:
                 std[path[0]][path[1]] = t
                 break
+            note = f"上一次改写后是 {len(t)} 字，不在 {lo}~{hi} 字内，请{'再删减' if len(t) > ok_hi else '补足'}。"
     return problems_of(std)
 
 

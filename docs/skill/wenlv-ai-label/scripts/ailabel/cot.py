@@ -924,6 +924,20 @@ def rec_autofix(std):
             s["evidence"] = [{"type": "rule", "ref": "REC-四维评分", "quote": "总分 = 客群 40×系数 + 痛点 30×系数 + 库存 15×系数 + 价格 15×系数"}]
             changes.append(f"第 {s.get('no')} 步补上四维评分的规则证据")
     calc = next((s.get("calc") for s in steps if isinstance(s.get("calc"), dict) and s["calc"].get("terms")), None)
+    rcm = out.get("recommend") if isinstance(out.get("recommend"), dict) else None
+    if calc and rcm:  # 规则能算出来的系数（协议 5.4）：库存、价格按输入算；泛化客群只能 0.6
+        prods = rec_products(inp)
+        p = next((q for q in prods if item_key(q) == item_key(rcm)), None)
+        if p:
+            on_sale = [q["ticket_price"] for q in prods if rec_on_sale(q)]
+            want = {"库存": rec_stock_of(p)[0], "价格": rec_price_coef(p.get("ticket_price"), (inp.get("user_profile") or {}).get("price_sensitivity"), on_sale)}
+            if str(p.get("applicable_tourist_group_name") or "").strip() in REC_GENERIC_GROUP:
+                want["客群"] = 0.6
+            for t in calc["terms"]:
+                w = want.get(t.get("name"))
+                if w is not None and t.get("coef") != w:
+                    changes.append(f"第 4 步「{t['name']}」系数按规则改为 {w}（原 {t.get('coef')}）")
+                    t["coef"] = w
     if calc:
         for t in calc["terms"]:
             if isinstance(t.get("weight"), (int, float)) and isinstance(t.get("coef"), (int, float)):
