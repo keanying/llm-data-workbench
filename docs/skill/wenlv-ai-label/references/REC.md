@@ -93,7 +93,7 @@ LLM_API_KEY=… python scripts/label_rec.py --raw raw.jsonl --tickets 票种.csv
 |---|---|
 | `decision` | 推荐 / 没有推荐 |
 | `recommend` | `{product_id, ticket_id, product_name, ticket_name, price_anchor, score}`，score = 第 ④ 步总分；没有推荐时为 null，话术引导买基础票或下次再来 |
-| `runner_up` | 次优 `{ticket_id, score, gap}`（没有票 ID 写 product_id），与第 ④ 步 `compare` 一致；只在未被否决的产品里取（已定稿：否决项不能卖给这位游客，不参与比较）；没有为 null；分差 <10 记「接近」（暂定），接近时没有固定的优先规则，看情况推荐，样本会标「需复核」交人工确认 |
+| `runner_up` | 次优 `{ticket_id, score, gap}`（没有票 ID 写 product_id），与第 ④ 步 `compare` 一致；只在未被否决的产品里取（已定稿：否决项不能卖给这位游客，不参与比较）；没有为 null；分差 <10 记「接近」（暂定），接近时没有固定的优先规则，看情况推荐，样本会标「需复核」交人工确认；同分（分差 0）也一样：看游客情况选一个推，另一个写成次优，不用纠结 |
 | `pitch` | 话术 80~150 字：价格与列表价一致，权益只取产品说明，不用绝对化用语（「最晚入园」这类事实不算），不虚构稀缺，不暴露画像字段，最后一句是行动召唤 |
 
 ## 质检
