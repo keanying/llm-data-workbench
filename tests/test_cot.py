@@ -185,6 +185,7 @@ def test_rec_ticket_face_trigger_and_covered():
     assert face("情侣双人票") == {"adult": 2, "known": True} and face("家庭套票") == {}
     assert face("儿童票(美团自营随买随用)") == {"child": 1, "known": True} and face("长者票") == {"elder": 1, "known": True}
     assert face("【常规】美团大学生票(随买随用)") == face("【常规】全价(抖音期票)") == {"adult": 1, "known": True}
+    assert face("【遛娃节】大童|半价随买随用(美团期票)") == face("【遛娃节】小童|半价随买随用(新微信扫码)") == {"child": 1, "known": True}
     s = _rec_after_checkin()
     inp = s["input"]
     assert cot.item_key(cot.rec_trigger(inp)) == "11" and set(cot.rec_covered(inp)) == {"12", "13"}
@@ -231,4 +232,10 @@ def test_rec_covered_by_order_not_by_ticket_face():
     assert set(cot.rec_covered(inp)) == {"2", "3"}  # 2 个大人：触发票票面只有 1 大，另一位的票在同一订单里，全价票照样算已含
     night = dict(inp, trigger_product={"product_id": 7, "ticket_id": 7})
     assert cot.rec_covered(night) == {}  # 只买了夜场，白天入园票不算已含
+    # 只买了游船：含同一个游船项目的组合票算已含（客户 PPT「已购产品不再推」）；不含游船的桨板、含游船的套票照常打分
+    boat = [P(21, "汉仙湖游船票(线上)", "全客群"), P(22, "汉仙湖游船票+景区交通", "全客群"), P(23, "汉仙山+汉仙湖+游船(套票)", "全客群"),
+            P(24, "桨板/皮划艇(单人票)", "独自旅行")]
+    one = {"companion_adult_num": 1, "companion_child_num": 0, "companion_elder_num": 0, "companion_child_age": []}
+    binp = {"trigger_event": "核销", "trigger_product": {"product_id": 21, "ticket_id": 21}, "user_profile": one, "available_products": boat}
+    assert set(cot.rec_covered(binp)) == {"22"}
     assert cot.rec_extra(P(8, "门票+索道套票", "全客群")) and not cot.rec_extra(P(9, "【常规】美团成人票(随买随用)", "成人"))

@@ -128,7 +128,7 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
         trig, covered = cot.rec_trigger(inp), cot.rec_covered(inp)
         if trig:
             print(f"{sid}：触发票 {cot.item_key(trig)}「{trig.get('ticket_name')}」是本次已购，按「重复消费」排除"
-                  + (f"；{'、'.join(covered)} 是同行已含的同园普通入园票，按「已含权益」排除" if covered else ""), file=sys.stderr)
+                  + (f"；{'、'.join(covered)} 已含在本次已购里（同行已有的那类人的同园普通入园票，或含同一个附加项目），按「已含权益」排除" if covered else ""), file=sys.stderr)
     if annotator:
         meta.update(annotator_id=annotator, review_status="submitted")
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": sid, "task": task, "task_name": standard.TASK_NAME[task], "modalities": [],
