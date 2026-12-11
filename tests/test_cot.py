@@ -270,11 +270,11 @@ def _rec_with_tickets(decision="没有推荐", pitch=None, stock_status="1"):
     concl["conclusion"] = "重复消费：11；已含权益：12、13、901；客群不符：14、902；售罄：904。"
     if decision == "推荐":
         items.append(it("903", "推"))
-        terms = [{"name": n, "weight": w, "coef": 1.0, "value": float(w)} for n, w in (("客群", 40), ("痛点", 30), ("库存", 15), ("价格", 15))]
-        s["reasoning_content"]["steps"][2]["calc"] = {"target_id": "903", "terms": terms, "result": 100.0,
+        terms = [{"name": n, "weight": w, "coef": c, "value": w * c} for n, w, c in (("客群", 40, 0.6), ("痛点", 30, 1.0), ("库存", 15, 1.0), ("价格", 15, 1.0))]
+        s["reasoning_content"]["steps"][2]["calc"] = {"target_id": "903", "terms": terms, "result": 84.0,  # 903 不限人群：泛化客群 0.6
                                                        "compare": {"runner_up_id": None, "runner_up_score": None, "gap": None, "status": "无次优"}}
         s["content"] = {"decision": "推荐", "recommend": {"product_id": "903", "ticket_id": "903", "product_name": "夜游", "ticket_name": "夜游票",
-                                                          "price_anchor": 80.0, "score": 100.0}, "runner_up": None,
+                                                          "price_anchor": 80.0, "score": 84.0}, "runner_up": None,
                         "pitch": pitch or "白天玩累了也别急着走，夜游票 19:00 入园，含灯光秀，加购 80 元就能把这一天延长到晚上。现在就加购夜游票吧。"}
     else:
         items.append(it("903", "不推", "客群不符"))
@@ -334,6 +334,11 @@ def test_rec_scenic_tickets_rules():
     # 推荐携程夜游票：产品名取票组名、价格锚点取 ticket_price_num、说明里的金额也能写；在售 1.0，状态未知 0.85
     rec, _ = _rec_with_tickets("推荐")
     assert cot.check_rec(rec, tpl) == ([], [])
+    full = copy.deepcopy(rec)  # 不限人群的票客群系数写成 1.0：协议 5.4 泛化客群只能 0.6
+    t0 = full["reasoning_content"]["steps"][2]["calc"]["terms"][0]
+    t0.update(coef=1.0, value=40.0)
+    full["reasoning_content"]["steps"][2]["calc"]["result"] = full["content"]["recommend"]["score"] = 100.0
+    assert any("「客群」系数应为 0.6" in e for e in cot.check_rec(full, tpl)[0])
     bad = copy.deepcopy(rec)
     bad["content"]["recommend"]["product_name"] = "某乐园"
     assert "推荐品名称与库存不一致" in cot.check_rec(bad, tpl)[0]
@@ -362,6 +367,9 @@ def test_ev_value_tolerates_non_string_quote():
     assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐", "古建美学"]))["value"] == ["主题游乐", "古建美学"]
     assert cot._ev_value(inp, ev("user_profile.visitor_age", 35))["value"] == 35
     assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐"])) is None
+    long = {"scenic_tickets": [{"ticket_id": "9", "suitable_people_desc": "此票适用于1名成人+1名儿童共同使用，2人须同时入园。1.3米以下免票。"}]}
+    assert cot._ev_value(long, {"type": "knowledge", "ref": "scenic_tickets[ticket_id=9].suitable_people_desc", "quote": "2人须同时入园"})["value"].startswith("此票")
+    assert cot._ev_value(long, {"type": "knowledge", "ref": "scenic_tickets[ticket_id=9].suitable_people_desc", "quote": "3人须同时入园"}) is None
 
 
 def test_rec_night_entry_ticket_is_covered():
@@ -398,6 +406,14 @@ def test_rec_prefill_and_autofix():
     assert calc["result"] == DEMO["reasoning"]["steps"][3]["calc"]["result"] == std["output"]["recommend"]["score"] and changes
     assert std["output"]["pitch"] == DEMO["output"]["pitch"] and e0 == DEMO["reasoning"]["steps"][0]["evidence"] and num
     assert cot.rec_autofix(copy.deepcopy(DEMO)) == []
+    # 长说明里两段原文调了顺序：quote 换成原文里覆盖这几段的那一整段
+    std = copy.deepcopy(DEMO)
+    prod = std["raw"]["available_products"][0]
+    prod["product_desc"] = "【开放时间】09:00-17:00 【取票地点】景区售票处 【入园凭证】商家电子票 【联系电话】0000"
+    ref = f"available_products[ticket_id={prod['ticket_id']}].product_desc"
+    std["reasoning"]["steps"][4]["evidence"].append({"type": "raw", "ref": ref, "quote": "【入园凭证】商家电子票 【取票地点】景区售票处"})
+    assert any("换成原文" in c for c in cot.rec_autofix(std))
+    assert std["reasoning"]["steps"][4]["evidence"][-1]["quote"] == "【取票地点】景区售票处 【入园凭证】商家电子票"
 
 
 def test_rec_autofix_calc_aliases_and_step3():
@@ -467,3 +483,44 @@ def test_skill_scripts_tickets_prefill_and_fix(tmp_path):
         sk_validate.main([str(tmp_path / "d.json"), "--fix"])  # 不给 --write 不改
     sk_validate.main([str(tmp_path / "d.json"), "--fix", "--write", str(tmp_path / "d2.json")])
     assert json.loads((tmp_path / "d2.json").read_text(encoding="utf-8"))["reasoning"]["steps"][3]["calc"]["result"] == DEMO["reasoning"]["steps"][3]["calc"]["result"]
+
+
+def test_skill_label_rec_offline(tmp_path, capsys, monkeypatch):
+    """skill 的 label_rec.py（不联网，用假模型）：--raw 自动生成骨架和预填；模型只回待判项和其余步骤，程序并回预填、--fix、质检通过；
+    第一版输出不是 JSON 时把问题交回重写；--dry-run 只打印提示词；没设 Key 环境变量时报错。"""
+    import importlib.util
+    sk = ROOT / "docs" / "skill" / "wenlv-ai-label" / "scripts"
+    spec = importlib.util.spec_from_file_location("wenlv_label_rec", sk / "label_rec.py")
+    lr = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(sk))
+    try:
+        spec.loader.exec_module(lr)
+    finally:
+        sys.path.remove(str(sk))
+    (tmp_path / "raw.jsonl").write_text(json.dumps(DEMO["raw"], ensure_ascii=False) + "\n", encoding="utf-8")
+    lr.main(["--raw", str(tmp_path / "raw.jsonl"), "--dry-run"])
+    assert "# 程序算好的提示" in capsys.readouterr().out
+    a = lr.argparse.Namespace(raw=str(tmp_path / "raw.jsonl"), tickets=None, skeletons=None, annotator="llm", origin="真实")
+    skel = lr.load_skeletons(a)[0]
+    left = {it["target_id"] for it in lr.todo(skel)}
+    steps = DEMO["reasoning"]["steps"]
+    answer = {"items": [it for it in steps[1]["items"] if it["target_id"] in left],
+              "steps": [{k: v for k, v in s.items() if k != "items"} for s in steps], "summary": DEMO["reasoning"]["summary"],
+              "output": DEMO["output"], "data_flags": DEMO["meta"].get("data_flags") or [], "tags": ["测试"], "difficulty": "中", "notes": "假模型"}
+
+    class Fake:
+        model, calls = "fake-model", 0
+
+        def json(self, prompt):
+            self.calls += 1
+            if self.calls == 1:
+                raise ValueError("模型没有输出 JSON")
+            assert "上一版输出不是合法 JSON" in prompt
+            return copy.deepcopy(answer)
+    fake = Fake()
+    std, probs, _ = lr.label_one(fake, lr.load_refs(), skel, 4, lambda m: None)
+    assert probs == [] and fake.calls == 2 and std["quality"]["needs_review"] is False and std["meta"]["model"] == "fake-model"
+    assert std["raw"] == DEMO["raw"] and std["output"]["recommend"] == DEMO["output"]["recommend"]
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    with __import__("pytest").raises(SystemExit):
+        lr.Model(lr.argparse.Namespace(base_url="http://127.0.0.1:9", model="m", timeout=1, extra={}, key_env="LLM_API_KEY"))

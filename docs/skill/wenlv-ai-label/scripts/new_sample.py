@@ -149,6 +149,25 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
     return std
 
 
+def rec_flag_duplicates(skels):
+    """REC 整批：同一游客、同一天、同一张核销票出现多个 request_id 的，每条都在 meta.data_flags 上报「其他：疑似重复请求」（原地改，返回上报条数）。"""
+    groups = {}
+    for x in skels:
+        r = x["raw"]
+        key = ((r.get("user_profile") or {}).get("visitor_id"), (r.get("trigger_product") or {}).get("ticket_id"), str(r.get("request_time") or "")[:10])
+        if all(key):
+            groups.setdefault(key, []).append(x)
+    n = 0
+    for xs in groups.values():
+        if len(xs) < 2:
+            continue
+        for x in xs:
+            others = "、".join(y["sample_id"] for y in xs if y is not x)
+            x["meta"].setdefault("data_flags", []).append({"code": "其他", "target_id": None, "note": f"与 {others} 是同一游客、同一天、同一张核销票，request_id 不同，疑似重复请求（也可能是两笔订单，待数仓核对）"})
+            n += 1
+    return n
+
+
 def read_tickets(path):
     """票种表导出：.csv 按表头读（UTF-8 可带 BOM；Excel 另存的 GBK 也认）；.json / .jsonl 同 read_samples。"""
     if str(path).lower().endswith(".csv"):
@@ -188,6 +207,8 @@ def main(argv=None):
             sorted({f"{(r.get('scenic') or {}).get('scenic_name')}（{(r.get('scenic') or {}).get('scenic_id')}）" for r, h in zip(raws, how) if h is None}))),
             file=sys.stderr)
     out = [skeleton(a.task, r, a.id, pre, a.annotator, a.origin, tickets) for r, tickets in zip(raws, how)]
+    if a.task == "REC" and rec_flag_duplicates(out):
+        print("疑似重复请求（同一游客、同一天、同一张核销票）已写进 meta.data_flags", file=sys.stderr)
     if a.out:
         write_samples(a.out, out)
         print(f"已生成 {len(out)} 个骨架 → {a.out}", file=sys.stderr)
