@@ -467,3 +467,44 @@ def test_skill_scripts_tickets_prefill_and_fix(tmp_path):
         sk_validate.main([str(tmp_path / "d.json"), "--fix"])  # 不给 --write 不改
     sk_validate.main([str(tmp_path / "d.json"), "--fix", "--write", str(tmp_path / "d2.json")])
     assert json.loads((tmp_path / "d2.json").read_text(encoding="utf-8"))["reasoning"]["steps"][3]["calc"]["result"] == DEMO["reasoning"]["steps"][3]["calc"]["result"]
+
+
+def test_skill_label_rec_offline(tmp_path, capsys, monkeypatch):
+    """skill 的 label_rec.py（不联网，用假模型）：--raw 自动生成骨架和预填；模型只回待判项和其余步骤，程序并回预填、--fix、质检通过；
+    第一版输出不是 JSON 时把问题交回重写；--dry-run 只打印提示词；没设 Key 环境变量时报错。"""
+    import importlib.util
+    sk = ROOT / "docs" / "skill" / "wenlv-ai-label" / "scripts"
+    spec = importlib.util.spec_from_file_location("wenlv_label_rec", sk / "label_rec.py")
+    lr = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(sk))
+    try:
+        spec.loader.exec_module(lr)
+    finally:
+        sys.path.remove(str(sk))
+    (tmp_path / "raw.jsonl").write_text(json.dumps(DEMO["raw"], ensure_ascii=False) + "\n", encoding="utf-8")
+    lr.main(["--raw", str(tmp_path / "raw.jsonl"), "--dry-run"])
+    assert "# 程序算好的提示" in capsys.readouterr().out
+    a = lr.argparse.Namespace(raw=str(tmp_path / "raw.jsonl"), tickets=None, skeletons=None, annotator="llm", origin="真实")
+    skel = lr.load_skeletons(a)[0]
+    left = {it["target_id"] for it in lr.todo(skel)}
+    steps = DEMO["reasoning"]["steps"]
+    answer = {"items": [it for it in steps[1]["items"] if it["target_id"] in left],
+              "steps": [{k: v for k, v in s.items() if k != "items"} for s in steps], "summary": DEMO["reasoning"]["summary"],
+              "output": DEMO["output"], "data_flags": DEMO["meta"].get("data_flags") or [], "tags": ["测试"], "difficulty": "中", "notes": "假模型"}
+
+    class Fake:
+        model, calls = "fake-model", 0
+
+        def json(self, prompt):
+            self.calls += 1
+            if self.calls == 1:
+                raise ValueError("模型没有输出 JSON")
+            assert "上一版输出不是合法 JSON" in prompt
+            return copy.deepcopy(answer)
+    fake = Fake()
+    std, probs, _ = lr.label_one(fake, lr.load_refs(), skel, 4, lambda m: None)
+    assert probs == [] and fake.calls == 2 and std["quality"]["needs_review"] is False and std["meta"]["model"] == "fake-model"
+    assert std["raw"] == DEMO["raw"] and std["output"]["recommend"] == DEMO["output"]["recommend"]
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    with __import__("pytest").raises(SystemExit):
+        lr.Model(lr.argparse.Namespace(base_url="http://127.0.0.1:9", model="m", timeout=1, extra={}, key_env="LLM_API_KEY"))

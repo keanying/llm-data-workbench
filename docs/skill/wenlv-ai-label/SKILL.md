@@ -29,6 +29,7 @@ description: 文旅七个数据集（IMG 景点图像识别、CS 智能客服对
 |---|---|
 | `python scripts/new_sample.py <代码> --raw 原始记录.json -o 样本.json` | 生成空白骨架：raw 原样放入，媒体索引、五步阶段、output 字段、meta 自动填好（IMG 加 `--prelabel 候选.json`；.jsonl 一行一条可批量） |
 | `python scripts/new_sample.py REC --raw 请求.jsonl --tickets 票种.csv -o 待标.jsonl` | REC：按景区 ID 带上携程票种（放在 `knowledge.scenic_tickets`，raw 不动），第 ② 步程序能定的一票否决预填好，只判留空的项 |
+| `LLM_API_KEY=… python scripts/label_rec.py --raw raw.jsonl --tickets 票种.csv -o 已标.jsonl --base-url <接口> --model <模型>` | REC 批量调模型标注（OpenAI 兼容接口：方舟 / 百炼 / DeepSeek / vLLM）：自动生成骨架和预填，模型只写待判项，程序 --fix + 质检，没过把问题交回重写；断点续跑；`--dry-run` 只看提示词 |
 | `python scripts/validate.py 样本.jsonl --fix --write 修正后.jsonl` | REC：先让程序重算每维得分、总分、分差、次优，把 calc 改回协议结构、第 ③ 步补列漏掉的不推项、修正 quote 格式，恢复被改动的预填项（不改判断和话术），再质检 |
 | `python scripts/fill_char.py 样本.json` | 转写 / 语音 / 卡片的感知只写 `quote`，字符区间由脚本按原文定位 |
 | `python scripts/validate.py 样本.json [更多文件…]` | 质检：Schema + 通用规则 + MM1~MM7 + 任务规则；有 FAIL 退出码 1；`--write 输出.jsonl` 把结果写进 quality |

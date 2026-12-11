@@ -47,6 +47,14 @@ python scripts/validate.py 已标.jsonl --fix --write 已标_修正.jsonl       
 python scripts/render.py 已标_修正.jsonl -o 训练.jsonl                                 # 只导出通过的
 ```
 
+用模型批量标时第一、二步合成一条（Key 只放环境变量；方舟的深度思考模型加 `--extra '{"thinking": {"type": "disabled"}}'`，否则很慢）：
+
+```bash
+LLM_API_KEY=… python scripts/label_rec.py --raw raw.jsonl --tickets 票种.csv -o 已标.jsonl --base-url https://ark.cn-beijing.volces.com/api/v3 --model <模型或接入点 ID>
+```
+
+脚本只把每条第 ② 步的待判项、其余步骤和 output 交给模型，程序并回预填项、按 `--fix` 修算术和格式再质检，没过把问题交回重写（默认最多 4 版，8 路并发）；只剩字数超长时让模型只压缩那一段。中断后重跑同一命令接着标，`--only` 只标指定样本。没通过的 `quality.needs_review = true`，问题在 `quality.flags`。
+
 景区 ID 在票种表里找不到的请求不挂票种（只按 ID 匹配，不按名称猜），只在原始可售列表里推。用模型批量标时这几条最容易错：
 - 第 ④ 步 `calc` 结构固定：`{"target_id", "terms": [{"name": "客群", "weight": 40, "coef", "value", "basis"}, 痛点 / 库存 / 价格], "result", "compare": {"runner_up_id", "runner_up_score", "gap", "status"}}`，别换字段名（`--fix` 能改回常见别名，但别依赖它）。
 - `summary` 120~180 字：游客与已购一句、否决概况一句（不逐个列编号）、推荐理由和总分一句、次优与分差一句。
