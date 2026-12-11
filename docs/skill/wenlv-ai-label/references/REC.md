@@ -4,9 +4,25 @@
 
 ## 输入
 
-- **raw**：`request_id, request_time, trigger_event, scenic{…}, user_profile{…}, available_products[{product_id, product_name, product_desc, ticket_id, ticket_name, ticket_price, ticket_stock, applicable_tourist_group_name}]`；可选 `purchased_orders[]`。主键 `request_id`。没有媒体。
+- **raw**：`request_id, request_time, trigger_event, scenic{…}, user_profile{…}, available_products[{product_id, product_name, product_desc, ticket_id, ticket_name, ticket_price, ticket_stock, applicable_tourist_group_name}]`；可选 `trigger_product{product_id, ticket_id}`、`user_profile.avg_ticket_price`、`available_products[].scenic_type / interest_tags`（上游 final_json 原样）、`purchased_orders[]`。主键 `request_id`。没有媒体。
 - 产品用筛选路径引用：`available_products[ticket_id=1405830].applicable_tourist_group_name`；没有票 ID 的产品按 `product_id` 认。
 - 输入只做格式清洗（HTML 实体、空白、重复标签），不改字词、不补标点；被截断的说明、缺失字段在 `meta.data_flags` 上报。
+
+## 核销 / 已购后的推荐（协议修订 1.2.2，按客户真实语料补）
+
+客户语料的 `trigger_event` 多是「核销」（游客已经入园），`trigger_product` 是本次核销的票，`available_products` 是同一供应商的全部产品（每个产品只展示一张票：触发产品展示游客买的那张，其余展示销量最高的）。所以：
+
+| 规则 | 怎么做 |
+|---|---|
+| 触发票 = 已购 | `trigger_product` 对应的产品按「重复消费」不推，证据引用 `trigger_product.ticket_id`。`trigger_event` 为取消、过期时不算已购 |
+| 已含权益 | 触发票已含的**同园普通入园票**按「已含权益」不推：候选票面上的每类人（成人 / 儿童 / 长者）同行里都有、且人数都在触发票覆盖的人数以内。核销了「1大1小」亲子票，再推儿童票、成人票、全价票都是已含权益；核销了 1 张成人 / 学生票的独自出行游客，再推成人票、全价票也是。夜场、演出、讲解、餐饮、索道、观光车等**附加项目**不算同一权益，照常打分 |
+| 票面人数 | 按票名算：「N大M小」按数字；双人 / 情侣 2 个成人；家庭 / 亲子 / 多人没写数字的算未知；儿童票 1 个儿童；老人票 1 个长者；其余（成人、全价、学生、单人）1 个成人 |
+| 同行人数存疑 | 上游按实名游客汇总，一张多人票带进来的人可能没登记（人数偏少、儿童没有年龄）。同行结构取画像和票面的较大值，推理里写「至少」；**儿童人数多于登记的年龄个数，或票面人数多于画像**时，`meta.data_flags` 上报 `{"code": "数据矛盾", "target_id": null, "note": "同行人数存疑：……"}`（`new_sample.py` 骨架会自动填好），这时「年龄不符」没法核对，不要编年龄 |
+| 画像字段 | `avg_ticket_price`、`price_sensitivity`、`member_level`、`prefer_*` 目前混入了未支付订单（待数仓修正）：价格维度只按 `price_sensitivity` 分档，`avg_ticket_price` 不参与评分，推理里不要当成「游客实付」的事实 |
+| 话术 | 不写同行人数（「带1名儿童」「1大1小出行」「独自一人」），引用票名原文不算；全部是已含权益时就是「没有推荐」：话术说清已买的票够这次游玩，引导下次再来时提前预订 |
+| 重复请求 | 同一游客、同一天、同一张核销票出现两个 `request_id` 的，两条都在 `data_flags` 上报「其他：疑似重复请求」 |
+
+`new_sample.py` 生成 REC 骨架时会打印哪张是触发票、哪些是它已含的同园入园票；`validate.py` 对这几条都会拦（漏排除已含权益、同行人数存疑没上报、话术写同行人数）。
 
 ## 五步（stage 仍是 观察 → 提取 → 对照 → 排除 → 结论）
 
@@ -59,3 +75,5 @@ python scripts/rec_protocol.py check 协议标注样本.json
 - 系数不在分档里，或总分 ≠ 各项之和。
 - 话术用了「最划算」「仅剩」「限时」，或价格和列表价不一致，或最后一句不是行动召唤。
 - 全部否决了还硬凑一个推荐；或没有推荐时话术还在报价、没有引导买基础票或下次再来。
+- 核销后又推同园的儿童票 / 成人票 / 全价票（已含权益）；触发票没按重复消费排除。
+- 儿童没登记年龄还写成确定人数、话术写「带1名儿童出行」；用 `avg_ticket_price` 算价格系数；评分权重写成客群 50 / 痛点 35 / 价格 15（权重固定 40 / 30 / 15 / 15）。

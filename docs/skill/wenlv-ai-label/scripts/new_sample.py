@@ -19,6 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 从任何目录运行都能找到 _common / ailabel
 
 from _common import SKILL, TASKS, read_samples, standard, write_samples
+from ailabel import cot  # noqa: E402
 
 _EXAMPLES = {}
 
@@ -119,6 +120,15 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
             "watermark": {"dataset": standard.DATASET[task], "key": sid, "run_id": ""}, "source_record_id": str(rid), "origin": origin}
     if notes:
         meta["notes"] = "；".join(notes)
+    if task == "REC":  # 协议 1.2.2：同行人数存疑的预先上报；触发票已含的同园入园票提示按「已含权益」排除
+        inp = cot.clean_rec_input(raw)
+        _, probs = cot.rec_companion(inp)
+        if probs:
+            meta["data_flags"] = [{"code": "数据矛盾", "target_id": None, "note": "同行人数存疑：" + x} for x in probs]
+        trig, covered = cot.rec_trigger(inp), cot.rec_covered(inp)
+        if trig:
+            print(f"{sid}：触发票 {cot.item_key(trig)}「{trig.get('ticket_name')}」是本次已购，按「重复消费」排除"
+                  + (f"；{'、'.join(covered)} 是它已含的同园入园票，按「已含权益」排除" if covered else ""), file=sys.stderr)
     if annotator:
         meta.update(annotator_id=annotator, review_status="submitted")
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": sid, "task": task, "task_name": standard.TASK_NAME[task], "modalities": [],

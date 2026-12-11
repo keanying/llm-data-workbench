@@ -17,6 +17,8 @@
   - REC 话术：禁用词不再一刀切「最」（「最晚入园」「最怕」是事实 / 叙述），只拦绝对化搭配；行动召唤看最后一句（句号分句）；
   - REC 四维系数：库存、价格系数可由输入算出，按分档回查；客群只能 1.0 / 0.6，痛点只能 1.0 / 0.5 / 0；
   - REC 模板加 input_schema；说明只做格式清洗；说明截断（desc_truncated）的产品没在 meta.data_flags 上报「说明截断」时给提醒。
+修订 1.2.2（客户真实语料，核销事件）：trigger_product 就是已购（重复消费）；它已含的同园普通入园票按已含权益排除，夜场 / 演出等附加项目不算；
+  票名算票面人数，同行结构取画像和票面的较大值，儿童多于登记的年龄、票面多于画像要上报数据矛盾；话术不写同行人数；平均票价不参与评分。
 工作台另有：from_standard（ai-label/2.0 标准 JSON → 协议标注样本）。现在 REC 按本协议出样本；其余 6 类模板还是 draft（且本协议没有媒体 / 感知层），继续用 ai-label/2.0。
 """
 import argparse
@@ -334,6 +336,85 @@ def rec_price_coef(price, sensitivity, on_sale):
     return 1.0 if price <= xs[0] else 0.7 if price <= median else 0.4
 
 
+# 修订 1.2.2（2026-12）：上游同行人数按实名游客汇总，一张「1大1小」这类多人票带进来的人可能没登记（人数偏少、儿童没有年龄）；
+# 触发票（trigger_product）就是本次已购的票：按票名算票面人数，和画像同行人数逐项取大；核销 / 已购 / 预定后，
+# 触发票已经覆盖的同园普通入园票不再推（已含权益）。夜场、演出、讲解、餐饮、索道等附加项目不算同一权益。
+REC_BOUGHT_EVENTS = ("核销", "已购", "预定", "预订", "购买")
+REC_ADDON = re.compile(r"夜场|夜游|演出|表演|讲解|导览|餐|索道|缆车|观光车|小火车|游船|船票|漂流|温泉|住宿|酒店|停车|寄存|年卡|次卡|研学|手工")
+# 话术不写同行人数：上游人数可能按票数算、不准，写出来也是暴露画像
+REC_COMPANION_LEAK = re.compile(r"\d+\s*(名|位|个)\s*(儿童|孩子|小孩|小朋友|老人|长者|成人|大人)|\d+\s*大\s*\d+\s*小|独自一人|一个人出行|独自出行")
+REC_KINDS = (("adult", "成人"), ("child", "儿童"), ("elder", "长者"))
+
+
+def rec_ticket_face(name):
+    """票名 → 每张票可入园的人 {adult, child, elder, known}：「1大1小」按数字；双人 / 情侣 2 个成人；家庭 / 亲子 / 多人没写数字的未知（known=False）；
+    儿童票 1 个儿童，老人票 1 个长者；其余（成人、全价、学生、单人……）1 个成人。"""
+    n = name or ""
+    m = re.search(r"(\d+)\s*大\s*(\d+)\s*小", n)
+    if m:
+        return {"adult": int(m[1]), "child": int(m[2]), "elder": 0, "known": True}
+    if re.search(r"双人|情侣|两人|2人", n):
+        return {"adult": 2, "child": 0, "elder": 0, "known": True}
+    if re.search(r"家庭|亲子|多人", n):
+        return {"adult": 0, "child": 0, "elder": 0, "known": False}
+    if re.search(r"儿童|小童|孩子|学龄前|婴|幼", n):
+        return {"adult": 0, "child": 1, "elder": 0, "known": True}
+    if re.search(r"老人|长者|老年|敬老", n):
+        return {"adult": 0, "child": 0, "elder": 1, "known": True}
+    return {"adult": 1, "child": 0, "elder": 0, "known": True}
+
+
+def rec_trigger(inp):
+    """本次已购的触发票：trigger_event 是核销 / 已购 / 预定，且 trigger_product 在可售列表里找得到（有票 ID 按票比，没有按产品比）；否则 None。"""
+    tp = inp.get("trigger_product")
+    if not isinstance(tp, dict) or not any(w in (inp.get("trigger_event") or "") for w in REC_BOUGHT_EVENTS):
+        return None
+    for p in inp.get("available_products") or []:
+        if (str(p.get("ticket_id")) == str(tp["ticket_id"])) if tp.get("ticket_id") is not None else (str(p.get("product_id")) == str(tp.get("product_id"))):
+            return p
+    return None
+
+
+def rec_companion(inp):
+    """同行结构：画像同行人数和触发票票面人数逐项取大。返回 (人数 {adult, child, elder}, 存疑说明列表)：
+    票面人数多于画像、儿童人数多于登记的年龄个数，都说明人数可能是按票数推的，要在 meta.data_flags 上报。"""
+    up = inp.get("user_profile") or {}
+    g = {"adult": up.get("companion_adult_num") or 0, "child": up.get("companion_child_num") or 0, "elder": up.get("companion_elder_num") or 0}
+    probs = []
+    tp = rec_trigger(inp)
+    if tp:
+        f = rec_ticket_face(tp.get("ticket_name"))
+        more = [f"{zh} {f[k]}（画像 {g[k]}）" for k, zh in REC_KINDS if f["known"] and f[k] > g[k]]
+        if more:
+            probs.append(f"本次已购「{tp.get('ticket_name')}」票面可入园 " + "、".join(more) + "，画像同行人数偏少")
+            g = {k: max(g[k], f[k]) if f["known"] else g[k] for k in g}
+    ages = up.get("companion_child_age") or []
+    if g["child"] > len(ages):
+        probs.append(f"同行儿童 {g['child']} 人只登记了 {len(ages)} 个年龄，儿童人数可能按票面推算，年龄限制没法核对")
+    return g, probs
+
+
+def rec_covered(inp):
+    """核销 / 已购 / 预定后，触发票已含的同园普通入园票（已含权益）：触发票和候选都不是附加项目（REC_ADDON），候选票面上的每类人
+    同行里都有、且人数都在触发票覆盖的人数以内。返回 {产品编号: 触发票}。"""
+    tp = rec_trigger(inp)
+    if not tp or REC_ADDON.search(tp.get("ticket_name") or ""):
+        return {}
+    face = rec_ticket_face(tp.get("ticket_name"))
+    if not face["known"]:
+        return {}
+    g, _ = rec_companion(inp)
+    out = {}
+    for p in inp.get("available_products") or []:
+        if p is tp or REC_ADDON.search(p.get("ticket_name") or ""):
+            continue
+        f = rec_ticket_face(p.get("ticket_name"))
+        kinds = [k for k, _ in REC_KINDS if f[k]]
+        if f["known"] and kinds and all(1 <= g[k] <= face[k] for k in kinds):
+            out[item_key(p)] = tp
+    return out
+
+
 def check_rec(sample, tpl):
     errs, warns = [], []
     inp, ans = sample["input"], sample["content"]
@@ -346,6 +427,10 @@ def check_rec(sample, tpl):
     bought_p = {str(b.get("product_id")) for b in bought if b.get("ticket_id") is None}
     # 重复消费：有票 ID 按票比；已购订单没写票 ID 的按产品比
     purchased = {k for k, p in prods.items() if str(p.get("ticket_id")) in bought_t or str(p.get("product_id")) in bought_p}
+    trig = rec_trigger(inp)  # 1.2.2：触发票就是本次已购
+    if trig:
+        purchased.add(item_key(trig))
+    covered = rec_covered(inp)
     items = {it["target_id"]: it for it in steps["traverse"]["items"]}
     yes = [i for i in items.values() if i["verdict"] == "推"]
     no = [i for i in items.values() if i["verdict"] == "不推"]
@@ -357,6 +442,8 @@ def check_rec(sample, tpl):
             errs.append(f"{tid} 库存为 0 却未排除")
         if tid in purchased and it["verdict"] != "不推":
             errs.append(f"{tid} 已购却未排除（重复消费）")
+        elif tid in covered and it["verdict"] != "不推":
+            errs.append(f"{tid} 是同园的入园票，本次已购的「{covered[tid].get('ticket_name')}」已含这些人的入园，应按「已含权益」排除")
     if len(prods) >= 3 and len(no) < 2:
         errs.append("至少需排除 2 个产品")
     concl3 = steps["exclusion"]["conclusion"]
@@ -448,6 +535,12 @@ def check_rec(sample, tpl):
     for w in REC_PROFILE_LEAK:
         if w in pitch:
             errs.append(f"话术暴露画像字段: {w}")
+    bare = pitch  # 票名、产品名是列表原文（如「1大1小亲子票」），不算写同行人数
+    for q in sorted((x for p in inp["available_products"] for x in (p.get("ticket_name"), p.get("product_name")) if x), key=len, reverse=True):
+        bare = bare.replace(q, "")
+    hit = REC_COMPANION_LEAK.search(bare)
+    if hit:
+        errs.append(f"话术写了同行人数「{hit.group(0)}」：上游同行人数可能按票数推算、不准，也算暴露画像，改成不带人数的说法")
     sentences = [x for x in re.split(r"[。！!？?]", pitch) if x.strip()]
     if not sentences or not any(c in sentences[-1] for c in REC_CTA):
         errs.append("话术最后一句没有行动召唤")
@@ -459,7 +552,13 @@ def check_rec(sample, tpl):
                 errs.append(f"话术金额 {num} 元与列表价/说明不一致")
         if f"{p['ticket_price']:g}" not in pitch:
             warns.append("话术未出现价格锚点")
-    flagged = {(f.get("code"), f.get("target_id")) for f in sample["meta"].get("data_flags") or []}
+    flags = sample["meta"].get("data_flags") or []
+    flagged = {(f.get("code"), f.get("target_id")) for f in flags}
+    _, probs = rec_companion(inp)
+    if probs and not any(f.get("code") in ("数据矛盾", "字段缺失") and "同行" in (f.get("note") or "") for f in flags):
+        errs.append("同行人数存疑没上报：" + "；".join(probs) + "。在 meta.data_flags 上报「数据矛盾」，note 写明同行人数怎么存疑")
+    if calc and any("平均票价" in (t.get("basis") or "") or "avg_ticket_price" in (t.get("basis") or "") for t in calc.get("terms") or []):
+        warns.append("第 4 步用了平均票价：avg_ticket_price 上游混入了未支付订单，价格维度只按 price_sensitivity 分档")
     for tid, p in prods.items():
         if p.get("desc_truncated") and ("说明截断", tid) not in flagged:
             warns.append(f"{tid} 说明被截断，meta.data_flags 没有上报「说明截断」")

@@ -154,3 +154,66 @@ def test_skill_matches_workbench():
     # 清洗：skill 的 clean_input 与工作台一致，客户语料清洗后就是 skill 样例的 input
     assert cotlib.clean_rec_input(CORPUS["raw"], ["1137004"]) == cot._clean_rec(CORPUS["raw"], {"1137004"}) == ex["input"]
     assert cotlib.clean_rec_input(DEMO["raw"]) == cot._clean_rec(DEMO["raw"], set()) == cot.from_standard(DEMO)["input"]
+
+
+def _rec_after_checkin(recommend_child=True, pitch=None, flags=()):
+    """核销后推荐（协议修订 1.2.2）的构造样本：核销了一张「1大1小」亲子票，画像儿童 1 人但没有登记年龄。"""
+    P = lambda pid, tid, name, price, grp: {"product_id": pid, "product_name": "某乐园", "product_desc": "含游乐项目", "ticket_id": tid, "ticket_name": name,
+                                            "ticket_price": price, "ticket_stock": 600, "applicable_tourist_group_name": grp}
+    inp = {"trigger_event": "核销", "trigger_product": {"product_id": 1, "ticket_id": 11},
+           "user_profile": {"companion_adult_num": 1, "companion_child_num": 1, "companion_elder_num": 0, "companion_child_age": [], "price_sensitivity": "低"},
+           "available_products": [P(1, 11, "【秋假】1大1小亲子票", 200.0, "亲子家庭"), P(2, 12, "儿童票", 120.0, "亲子家庭"),
+                                  P(3, 13, "成人票", 195.0, "成人"), P(4, 14, "单人夜场票", 150.0, "独自旅行")]}
+    it = lambda tid, v, code=None: dict({"target_id": tid, "verdict": v, "reason": "…"}, **({"reason_code": code} if code else {}))
+    items = [it("11", "不推", "重复消费"), it("12", "推") if recommend_child else it("12", "不推", "已含权益"), it("13", "不推", "已含权益"), it("14", "不推", "客群不符")]
+    concl3 = "重复消费：11；已含权益：" + ("13" if recommend_child else "12、13") + "；客群不符：14。"
+    rcm = {"product_id": 2, "ticket_id": 12, "product_name": "某乐园", "ticket_name": "儿童票", "price_anchor": 120.0, "score": 100.0}
+    calc = {"target_id": "12", "terms": [{"name": n, "weight": w, "coef": 1.0, "value": float(w)} for n, w in (("客群", 40), ("痛点", 30), ("库存", 15), ("价格", 15))],
+            "result": 100.0, "compare": {"runner_up_id": None, "runner_up_score": None, "gap": None, "status": "无次优"}}
+    return {"input": inp, "meta": {"data_flags": list(flags)},
+            "content": {"decision": "推荐" if recommend_child else "没有推荐", "recommend": rcm if recommend_child else None, "runner_up": None,
+                        "pitch": pitch or "这次买的「【秋假】1大1小亲子票」已经含大人和孩子的入园。下次想带孩子再来，记得提前预订门票。"},
+            "reasoning_content": {"steps": [{"key": "traverse", "items": items}, {"key": "exclusion", "conclusion": concl3},
+                                            {"key": "score", "calc": calc if recommend_child else None}]}}
+
+
+def test_rec_ticket_face_trigger_and_covered():
+    """协议修订 1.2.2：票名算票面人数；核销的触发票按重复消费排除，它已含的同园入园票按已含权益排除，夜场等附加项目不算；同行人数存疑要上报。"""
+    face = lambda n: {k: v for k, v in cot.rec_ticket_face(n).items() if v}
+    assert face("【秋假1】1大1小亲子随买随用(抖音期票)") == {"adult": 1, "child": 1, "known": True}
+    assert face("2大1小家庭票") == {"adult": 2, "child": 1, "known": True}
+    assert face("情侣双人票") == {"adult": 2, "known": True} and face("家庭套票") == {}
+    assert face("儿童票(美团自营随买随用)") == {"child": 1, "known": True} and face("长者票") == {"elder": 1, "known": True}
+    assert face("【常规】美团大学生票(随买随用)") == face("【常规】全价(抖音期票)") == {"adult": 1, "known": True}
+    s = _rec_after_checkin()
+    inp = s["input"]
+    assert cot.item_key(cot.rec_trigger(inp)) == "11" and set(cot.rec_covered(inp)) == {"12", "13"}
+    assert cot.rec_trigger(dict(inp, trigger_event="取消")) is None  # 取消 / 过期的订单不算已购
+    g, probs = cot.rec_companion(inp)
+    assert g == {"adult": 1, "child": 1, "elder": 0} and len(probs) == 1 and "年龄" in probs[0]
+    # 画像只记了 1 人（一张多人票只算 1 人），按票面取大，并说明存疑
+    g, probs = cot.rec_companion(dict(inp, user_profile=dict(inp["user_profile"], companion_child_num=0)))
+    assert g["child"] == 1 and "画像同行人数偏少" in probs[0]
+    tpl = cot.templates()["REC"]
+    errs, _ = cot.check_rec(s, tpl)
+    assert any("12 是同园的入园票" in e for e in errs) and any("同行人数存疑没上报" in e for e in errs)
+    flag = {"code": "数据矛盾", "target_id": None, "note": "同行人数存疑：儿童没有登记年龄"}
+    errs, _ = cot.check_rec(_rec_after_checkin(False, flags=[flag]), tpl)
+    assert errs == []
+    # 话术写同行人数拦下；票名里的「1大1小」是列表原文，不算
+    errs, _ = cot.check_rec(_rec_after_checkin(False, pitch="带1名儿童出行，这次买的「【秋假】1大1小亲子票」已经够了。下次再来记得提前预订门票。", flags=[flag]), tpl)
+    assert errs == ["话术写了同行人数「1名儿童」：上游同行人数可能按票数推算、不准，也算暴露画像，改成不带人数的说法"]
+
+
+def test_rec_after_checkin_skill_matches_workbench():
+    """skill（cot-annotation-protocol）的 REC 任务规则和工作台逐条一致。"""
+    import importlib
+    sk = ROOT / "docs" / "skill" / "cot-annotation-protocol" / "scripts"
+    sys.path.insert(0, str(sk))
+    try:
+        validate = importlib.import_module("validate")
+    finally:
+        sys.path.remove(str(sk))
+    tpl = cot.templates()["REC"]
+    for s in (_rec_after_checkin(), _rec_after_checkin(False), _rec_after_checkin(False, pitch="带1名儿童出行，下次再来记得提前预订门票。")):
+        assert validate.check_rec(s, tpl) == cot.check_rec(s, tpl)
