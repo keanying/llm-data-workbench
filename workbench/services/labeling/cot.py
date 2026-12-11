@@ -378,8 +378,8 @@ def rec_ticket_face(name):
     return {"adult": 1, "child": 0, "elder": 0, "known": True}
 
 
-# 携程票种（ods_prd_scenic_tickets_d_f，2026-12 接入）：raw.scenic_tickets 是本景区在携程在售的票种，和上游可售列表 available_products
-# 一起逐项遍历、打分；推荐它时 recommend 按 rec_products 的映射填（ticket_id 是携程票 ID 字符串，产品名取票组名）。
+# 携程票种（ods_prd_scenic_tickets_d_f，2026-12 接入）：REC 是基于历史（raw，原始流水，不改）推荐新票，本景区在携程在售的票种放在标准 JSON 的
+# knowledge.scenic_tickets，转成协议样本后是 input.scenic_tickets，和上游可售列表 available_products 一起逐项遍历、打分；推荐它时 recommend 按 rec_products 的映射填（ticket_id 是携程票 ID 字符串，产品名取票组名）。
 # 票种表没有余量数字：stock_status「1」在售（库存系数 1.0）；空 = 状态未知，按在售、库存系数 0.85；其他值按售罄（暂定，待数仓确认码值）。
 # 门票 / 精选（ticket_type 1、2）按票名判断是不是普通入园票；体验、联票、年卡、套票、夜游、讲解、交通、VIP 是附加项目或升级票。
 REC_TICKET_TYPE = {1: "门票", 2: "精选", 3: "体验", 4: "联票", 5: "年卡", 6: "套票", 7: "夜游", 8: "讲解", 9: "交通", 10: "VIP及其他"}
@@ -393,7 +393,7 @@ REC_TICKET_MAX = 30  # 每个景区最多挂 30 个票种（按主票、年销�
 
 
 def rec_ticket_row(row):
-    """票种表一行（CSV / JSON，值可能全是字符串）→ raw.scenic_tickets 的一项：只留推荐要用的字段，空串记 null，
+    """票种表一行（CSV / JSON，值可能全是字符串）→ knowledge.scenic_tickets 的一项：只留推荐要用的字段，空串记 null，
     整数 / 金额字段转数字，ticket_id、product_id、stock_status 是字符串，说明做格式清洗。没有票 ID 或价格的返回 None（没法锚定）。"""
     out = {}
     for k in REC_TICKET_KEEP:
@@ -423,35 +423,34 @@ def rec_ticket_row(row):
     return out
 
 
-def rec_attach_tickets(raws, rows):
-    """给 REC 原始请求挂上携程票种：只按 scenic.scenic_id 匹配（ID 对不上可能不是同一个景区，不挂）。
-    同名同人群同价同类的票只留一个，每个景区最多 REC_TICKET_MAX 个。返回 (新 raw 列表, 每条挂上的票种数；None = 票种表里没有这个景区)。raw 原样复制，不改原有字段。"""
+def rec_tickets_for(raws, rows):
+    """按 scenic.scenic_id 给每条 REC 原始请求找携程票种（ID 对不上可能不是同一个景区，不找）。raw 是原始流水，不改；
+    票种放在标准 JSON 的 knowledge.scenic_tickets（转协议样本时并进 input.scenic_tickets）。
+    同名同人群同价同类的票只留一个，每个景区最多 REC_TICKET_MAX 个。返回与 raws 一一对应的票种列表；None = 票种表里没有这个景区。"""
     by_id = {}
     for r in rows:
         sid = str(r.get("scenic_id") or "").strip()
         if sid:
             by_id.setdefault(sid, []).append(r)
-    out, n = [], []
+    out = []
     for raw in raws:
         sid = str((raw.get("scenic") or {}).get("scenic_id") or "")
-        x = dict(raw)
-        if sid in by_id:
-            seen, ts = set(), []
-            cand = sorted(by_id[sid], key=lambda r: (-(int(float(r.get("is_main_ticket_flag") or 0))),
-                                                     -(int(float(r.get("yearly_sale_count") or 0)))))
-            for r in cand:
-                t = rec_ticket_row(r)
-                if not t:
-                    continue
-                dk = (t["ticket_name"], t["people_type"], t["ticket_price_num"], t["ticket_type"], t["ticket_group_name"])
-                if dk in seen or any(q["ticket_id"] == t["ticket_id"] for q in ts):
-                    continue
-                seen.add(dk)
-                ts.append(t)
-            x["scenic_tickets"] = ts[:REC_TICKET_MAX]
-        out.append(x)
-        n.append(len(x["scenic_tickets"]) if "scenic_tickets" in x else None)
-    return out, n
+        if sid not in by_id:
+            out.append(None)
+            continue
+        seen, ts = set(), []
+        cand = sorted(by_id[sid], key=lambda r: (-(int(float(r.get("is_main_ticket_flag") or 0))), -(int(float(r.get("yearly_sale_count") or 0)))))
+        for r in cand:
+            t = rec_ticket_row(r)
+            if not t:
+                continue
+            dk = (t["ticket_name"], t["people_type"], t["ticket_price_num"], t["ticket_type"], t["ticket_group_name"])
+            if dk in seen or any(q["ticket_id"] == t["ticket_id"] for q in ts):
+                continue
+            seen.add(dk)
+            ts.append(t)
+        out.append(ts[:REC_TICKET_MAX])
+    return out
 
 
 def rec_ticket_sold_out(t):
@@ -853,8 +852,8 @@ def selector_ref(inp, ref):
 
 
 def _ev_value(inp, ev):
-    """ai-label 证据 {type, ref, quote} → 协议证据 {ref, value}；只收 raw 证据里引用整个字段值的（quote 只是长文本里一段的、规则 / 感知证据不收）。"""
-    if ev.get("type") != "raw":
+    """ai-label 证据 {type, ref, quote} → 协议证据 {ref, value}；只收 raw / knowledge 证据里引用整个字段值的（quote 只是长文本里一段的、规则 / 感知证据不收）。"""
+    if ev.get("type") not in ("raw", "knowledge"):  # knowledge：raw 之外补充的资料（REC 的携程票种），协议样本里也在 input 下
         return None
     ref = selector_ref(inp, ev["ref"])
     try:
@@ -879,7 +878,11 @@ def from_standard(std):
     meta = std.get("meta") or {}
     flags = [dict(f) for f in meta.get("data_flags") or []]
     raw = std.get("raw") or {}
-    inp = clean_rec_input(raw, flags) if task == "REC" else raw
+    kn = std.get("knowledge") or {}
+    if task == "REC" and kn.get("scenic_tickets") is not None:  # 携程票种不在 raw（原始流水不改）里，并进协议 input
+        inp = clean_rec_input(dict(raw, scenic_tickets=kn["scenic_tickets"]), flags)
+    else:
+        inp = clean_rec_input(raw, flags) if task == "REC" else raw
     if task == "REC":
         if not raw.get("purchased_orders") and not raw.get("purchased_products") \
                 and not any(f.get("code") == "字段缺失" and "purchased" in (f.get("note") or "") for f in flags):

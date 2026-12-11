@@ -8,8 +8,8 @@
 raw 文件就是交付数据 / 客户语料的原始记录（字段名、层级不改）；.jsonl 一行一条，.json 单条或数组。
 PRI 例外：客户导出里和字段手册（对接版）不同名的字段自动换成手册名（channel_price → supply.channel_prices，
 pricing_rules.prev_change_date → pricing_rules.last_adjust_time），取值不改，换了什么写进 meta.notes。
-REC 给了 --tickets（票种表导出的 .csv / .json / .jsonl）时，按景区 ID 给每条请求挂上 raw.scenic_tickets，原有字段不动；
-景区 ID 在票种表里找不到的不挂（可能不是同一个景区）。
+REC 给了 --tickets（票种表导出的 .csv / .json / .jsonl）时，按景区 ID 给每条请求找携程票种，放在样本的 knowledge.scenic_tickets
+（raw 是原始流水，原样不动）；景区 ID 在票种表里找不到的不放（可能不是同一个景区）。
 骨架本身校验不过（感知、推理、结果都是空的），写完再跑 scripts/validate.py。
 """
 import argparse
@@ -89,7 +89,7 @@ def media_of(task, raw):
     return out  # NAR / REC / PRI：纯文本 / 结构化，没有媒体
 
 
-def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="真实"):
+def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="真实", tickets=None):
     exs = example(task)
     ex = exs[0]
     if task == "SEN":  # 评论表导出的一行也能直接用：只留评论本身 20 个字段（其余列丢掉），JSON 文本列解析；文本已有的 AI 标注列没值为 []
@@ -125,7 +125,7 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
     if notes:
         meta["notes"] = "；".join(notes)
     if task == "REC":  # 协议 1.2.2：同行人数存疑的预先上报；同行已含的同园入园票提示按「已含权益」排除
-        inp = cot.clean_rec_input(raw)
+        inp = cot.clean_rec_input(raw if tickets is None else dict(raw, scenic_tickets=tickets))
         _, probs = cot.rec_companion(inp)
         if probs:
             meta["data_flags"] = [{"code": "数据矛盾", "target_id": None, "note": "同行人数存疑：" + x} for x in probs]
@@ -136,7 +136,7 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
     if annotator:
         meta.update(annotator_id=annotator, review_status="submitted")
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": sid, "task": task, "task_name": standard.TASK_NAME[task], "modalities": [],
-           "raw": copy.deepcopy(raw), "raw_hidden": list({"IMG": standard.IMG_HIDDEN, "SEN": standard.SEN_HIDDEN}.get(task, [])),
+           "raw": copy.deepcopy(raw), **({"knowledge": {"scenic_tickets": tickets}} if tickets is not None else {}), "raw_hidden": list({"IMG": standard.IMG_HIDDEN, "SEN": standard.SEN_HIDDEN}.get(task, [])),
            "prelabel": prelabel if task == "IMG" else None, "media": media,
            "perception": [{"id": f"p{i}", "media": m["id"], "aspect": "", "desc": "", "region": {"whole": True}, "clarity": "清晰"}
                           for i, m in enumerate(media, 1)],
@@ -162,7 +162,7 @@ def main(argv=None):
     ap.add_argument("--prelabel", help="IMG：3 个候选（{\"candidates\": [...]}，和平台给标注员看的一致）")
     ap.add_argument("--id", help="sample_id（只有一条原始记录时可指定；默认 <数据集>l_<主键>_v1）")
     ap.add_argument("--annotator", help="标注员 ID（写进 meta.annotator_id）")
-    ap.add_argument("--tickets", help="REC：携程票种表导出（.csv / .json / .jsonl），按景区挂到 raw.scenic_tickets")
+    ap.add_argument("--tickets", help="REC：携程票种表导出（.csv / .json / .jsonl），按景区 ID 放到 knowledge.scenic_tickets（raw 不动）")
     ap.add_argument("--origin", default="真实", choices=["真实", "构造"], help="数据来源，默认 真实")
     ap.add_argument("-o", "--out", help="输出文件（.json / .jsonl）；不给就打印")
     a = ap.parse_args(argv)
@@ -174,12 +174,12 @@ def main(argv=None):
     if a.tickets:
         if a.task != "REC":
             raise SystemExit("--tickets 只用于 REC")
-        raws, how = cot.rec_attach_tickets(raws, read_tickets(a.tickets))
+        how = cot.rec_tickets_for(raws, read_tickets(a.tickets))
         n = sum(h is not None for h in how)
         print(f"票种：{n}/{len(raws)} 条请求挂上了携程票种（只按景区 ID 匹配）" + ("" if n == len(raws) else "；票种表里没有的景区（不挂）：" + "、".join(
             sorted({f"{(r.get('scenic') or {}).get('scenic_name')}（{(r.get('scenic') or {}).get('scenic_id')}）" for r, h in zip(raws, how) if h is None}))),
             file=sys.stderr)
-    out = [skeleton(a.task, r, a.id, pre, a.annotator, a.origin) for r in raws]
+    out = [skeleton(a.task, r, a.id, pre, a.annotator, a.origin, tickets) for r, tickets in zip(raws, how)]
     if a.out:
         write_samples(a.out, out)
         print(f"已生成 {len(out)} 个骨架 → {a.out}", file=sys.stderr)

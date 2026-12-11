@@ -356,6 +356,8 @@ def validate(std):
             elif t in ("raw", "knowledge", "prelabel"):
                 src = raw if t != "prelabel" else (std.get("prelabel") or {})
                 val = get_path(src, ref, _ABSENT)
+                if val is _ABSENT and t == "knowledge":  # raw 之外补充的资料（REC 的携程票种 knowledge.scenic_tickets）
+                    val = get_path(std.get("knowledge") or {}, ref, _ABSENT)
                 if val is _ABSENT:
                     problems.append(f"MM4 第 {s.get('no')} 步引用的 {t} 路径「{ref}」取不到")
                 elif not _quote_ok(val, e.get("quote")):

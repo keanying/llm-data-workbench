@@ -261,8 +261,8 @@ def _ticket_rows():
 def _rec_with_tickets(decision="没有推荐", pitch=None, stock_status="1"):
     s = _rec_after_checkin(False, flags=[{"code": "数据矛盾", "target_id": None, "note": "同行人数存疑：儿童没有登记年龄"}])
     raw = dict(s["input"], scenic={"scenic_id": "SC1", "scenic_name": "某乐园"})
-    (raw,), (how,) = cot.rec_attach_tickets([raw], [r if r["ticket_id"] != "903" else dict(r, stock_status=stock_status) for r in _ticket_rows()])
-    s["input"] = raw
+    (ts,) = cot.rec_tickets_for([raw], [r if r["ticket_id"] != "903" else dict(r, stock_status=stock_status) for r in _ticket_rows()])
+    s["input"] = dict(raw, scenic_tickets=ts)  # 协议 input 里携程票种和可售列表并列（标准 JSON 里在 knowledge，raw 不动）
     it = lambda tid, v, code=None: dict({"target_id": tid, "verdict": v, "reason": "…"}, **({"reason_code": code} if code else {}))
     items = s["reasoning_content"]["steps"][0]["items"]
     items += [it("901", "不推", "已含权益"), it("902", "不推", "客群不符"), it("904", "不推", "售罄")]
@@ -281,23 +281,33 @@ def _rec_with_tickets(decision="没有推荐", pitch=None, stock_status="1"):
         concl["conclusion"] = concl["conclusion"].replace("902；", "902、903；")
         if pitch:
             s["content"]["pitch"] = pitch
-    return s, how
+    return s, ts
 
 
 def test_rec_scenic_tickets_attach():
-    """携程票种按景区 ID 挂到 raw.scenic_tickets：CSV 字符串转类型、同名同价去重、没有价格的不挂；ID 对不上的不挂（名字相近也不挂）；原有字段不动。"""
+    """携程票种按景区 ID 找：CSV 字符串转类型、同名同价去重、没有价格的不要；ID 对不上的不找（名字相近也不找）；raw 不动。
+    标准 JSON 里票种放在 knowledge.scenic_tickets，转协议样本时并进 input；证据 type 写 knowledge。"""
     raws = [{"request_id": "r1", "scenic": {"scenic_id": "SC1", "scenic_name": "某乐园"}, "available_products": []},
-            {"request_id": "r2", "scenic": {"scenic_id": "OTHER", "scenic_name": "某县某岩景区"}, "available_products": []},
-            {"request_id": "r3", "scenic": {"scenic_id": "NONE", "scenic_name": "别处"}, "available_products": []}]
-    out, how = cot.rec_attach_tickets(raws, _ticket_rows())
-    assert [t["ticket_id"] for t in out[0]["scenic_tickets"]] == ["901", "902", "903", "904"]  # 主票、年销量在前；905 重复、906 没价格
-    t = out[0]["scenic_tickets"][0]
+            {"request_id": "r2", "scenic": {"scenic_id": "OTHER", "scenic_name": "某县某岩景区"}, "available_products": []}]
+    before = copy.deepcopy(raws)
+    ts = cot.rec_tickets_for(raws, _ticket_rows())
+    assert raws == before and ts[1] is None
+    assert [t["ticket_id"] for t in ts[0]] == ["901", "902", "903", "904"]  # 主票、年销量在前；905 重复、906 没价格
+    t = ts[0][0]
     assert t["ticket_price_num"] == 200.0 and t["ticket_type"] == 1 and t["stock_status"] == "1" and t["ticket_desc"] == "适用人群：成人票。| 规则：随买随用"
     assert "scenic_id" not in t and "create_time" not in t and "ctrip_poi_id" not in t
-    assert how == [4, None, None] and "scenic_tickets" not in out[1] and "scenic_tickets" not in raws[0]
-    out, how = cot.rec_attach_tickets([dict(raws[1], scenic={"scenic_id": "SC2", "scenic_name": "某岩"})], _ticket_rows())
-    assert how == [1] and out[0]["scenic_tickets"][0]["ticket_id"] == "P77"
+    assert cot.rec_tickets_for([dict(raws[1], scenic={"scenic_id": "SC2", "scenic_name": "某岩"})], _ticket_rows())[0][0]["ticket_id"] == "P77"
     assert cot.rec_ticket_row(dict(_ticket_rows()[0], ticket_price_num="", is_free_flag="1"))["ticket_price_num"] == 0.0  # 免费票按 0 元
+    # 标准 JSON：raw 原样、票种在 knowledge；协议 input 带上票种；knowledge 证据能回查
+    std = copy.deepcopy(DEMO)
+    std["knowledge"] = {"scenic_tickets": ts[0]}
+    st = std["reasoning"]["steps"][0]
+    st["evidence"].append({"type": "knowledge", "ref": "scenic_tickets[0].people_type", "quote": "成人票"})
+    x = cot.from_standard(std)
+    assert x["input"]["scenic_tickets"] == ts[0] and "scenic_tickets" not in std["raw"]
+    assert {"ref": "scenic_tickets[ticket_id=901].people_type", "value": "成人票"} in x["reasoning_content"]["steps"][0]["evidence"]
+    probs = standard.validate(std)
+    assert not [p for p in probs if "knowledge" in p or "scenic_tickets[0]" in p or "Schema" in p], probs
 
 
 def test_rec_scenic_tickets_rules():

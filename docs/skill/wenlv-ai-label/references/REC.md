@@ -8,16 +8,16 @@
 - 产品用筛选路径引用：`available_products[ticket_id=1405830].applicable_tourist_group_name`；没有票 ID 的产品按 `product_id` 认。
 - 输入只做格式清洗（HTML 实体、空白、重复标签），不改字词、不补标点；被截断的说明、缺失字段在 `meta.data_flags` 上报。
 
-## 携程票种（scenic_tickets，2026-12 接入）
+## 携程票种（knowledge.scenic_tickets，2026-12 接入）
 
-上游可售列表大多只有同园入园票的各渠道版本，按客户 PPT「列表里挑最契合痛点的」，再按景区挂上携程在售票种当候选。拿到票种表导出（`ods_prd_scenic_tickets_d_f` 的 CSV / JSON）后：
+REC 是基于历史（raw：原始流水里的请求、画像、已购）推荐新票。**raw 原样不改**；本景区携程在售的票种当作可推荐的新票，放在样本顶层的 `knowledge.scenic_tickets`。拿到票种表导出（`ods_prd_scenic_tickets_d_f` 的 CSV / JSON）后：
 
 ```bash
 python scripts/new_sample.py REC --raw 推荐请求.jsonl --tickets 票种.csv -o REC_待标.jsonl
 ```
 
-- 只按 `scenic.scenic_id` 挂到 `raw.scenic_tickets`；票种表里没有这个 ID 的不挂（名字相近也可能不是同一个景区）。原有字段不动。
-- 第 ② 步要把 `available_products` 和 `scenic_tickets` **全部**逐项写结论；引用 `scenic_tickets[ticket_id=88119870].people_type`。
+- 只按 `scenic.scenic_id` 找，放到 `knowledge.scenic_tickets`；票种表里没有这个 ID 的不放（名字相近也可能不是同一个景区）。
+- 第 ② 步要把 `available_products` 和 `scenic_tickets` **全部**逐项写结论；引用票种的证据 `type` 写 `knowledge`，`ref` 写 `scenic_tickets[ticket_id=88119870].people_type`（不带 knowledge 前缀）。
 - 推荐携程票种：`recommend.product_id` = 票种 `product_id`，`product_name` = `ticket_group_name`（没有取景区名），`ticket_id`（字符串）/ `ticket_name` 原样，`price_anchor` = `ticket_price_num`。权益只取 `ticket_desc`、`included_elements`。
 - 票面人数按 `people_type` + 票名（「亲子票1大1小」= 1 成人 1 儿童，「老人票」= 1 长者）。已含权益同上：同行已有的那类人的门票、精选票是已含；体验、联票、年卡、套票、夜游、讲解、交通、VIP 照常打分。
 - 库存：`stock_status` 为 1 在售（系数 1.0），为空按在售（系数 0.85），其他值按售罄否决。
