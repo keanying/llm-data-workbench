@@ -234,7 +234,10 @@ def _validator(sch):
 def _schema_errors(sch, obj, prefix=""):
     out = []
     for e in sorted(_validator(sch).iter_errors(obj), key=lambda e: list(e.path)):
-        out.append(f"{prefix}结构错误 @ {'/'.join(str(p) for p in e.path) or '(根)'}: {e.message[:160]}")
+        msg = e.message[:160]
+        if e.validator in ("maxLength", "minLength") and isinstance(e.instance, str):  # 长文本截断后看不出是字数问题：只报字数
+            msg = f"{len(e.instance)} 字（{'上限' if e.validator == 'maxLength' else '下限'} {e.validator_value}）is too {'long' if e.validator == 'maxLength' else 'short'}"
+        out.append(f"{prefix}结构错误 @ {'/'.join(str(p) for p in e.path) or '(根)'}: {msg}")
     return out
 
 

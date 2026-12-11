@@ -240,9 +240,10 @@ def label_one(model, refs, skel, tries, log):
         std = assemble(skel, js if isinstance(js, dict) else {})
         probs = problems_of(std)
         log(f"  {sid} 第{k + 1}版 问题 {len(probs)}")
-        if best is None or len(probs) < len(best[1]):
+        fixable = not probs or only_length(probs)  # 只剩字数问题的一版程序能压缩，比问题数更少但要模型改的那版好
+        if best is None or fixable or len(probs) < len(best[1]):
             best = (std, probs)
-        if not probs or only_length(probs):
+        if fixable:
             break
     if best is None:
         return None, ["调用全部失败"], round(time.time() - t0, 1)

@@ -565,6 +565,26 @@ def test_skill_label_rec_offline(tmp_path, capsys, monkeypatch):
     std, probs, _ = lr.label_one(fake, lr.load_refs(), skel, 4, lambda m: None)
     assert probs == [] and fake.calls == 2 and std["quality"]["needs_review"] is False and std["meta"]["model"] == "fake-model"
     assert std["raw"] == DEMO["raw"] and std["output"]["recommend"] == DEMO["output"]["recommend"]
+    # 第一版问题少但要模型改（两个「推」），第二版只剩话术超长：取第二版交给压缩，不退回第一版
+    two = copy.deepcopy(answer)
+    i = next(k for k, it in enumerate(two["items"]) if it["verdict"] == "不推" and it["target_id"] != DEMO["output"]["recommend"].get("product_id"))
+    two["items"][i] = dict(two["items"][i], verdict="推", reason_code=None)
+    long_ = copy.deepcopy(answer)
+    pitch = DEMO["output"]["pitch"]
+    long_["output"] = dict(long_["output"], pitch="园区环境很好，适合慢慢逛。" * 8 + pitch)
+
+    class Fake2:
+        model, calls, short = "fake-model", 0, 0
+
+        def json(self, prompt):
+            self.calls += 1
+            if prompt.startswith("把下面这段改写到"):
+                self.short += 1
+                return {"text": DEMO["output"]["pitch"]}
+            return copy.deepcopy(two if self.calls == 1 else long_)
+    fake = Fake2()
+    std, probs, _ = lr.label_one(fake, lr.load_refs(), skel, 4, lambda m: None)
+    assert probs == [] and fake.short >= 1 and std["output"]["pitch"] == DEMO["output"]["pitch"]
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     with __import__("pytest").raises(SystemExit):
         lr.Model(lr.argparse.Namespace(base_url="http://127.0.0.1:9", model="m", timeout=1, extra={}, key_env="LLM_API_KEY"))
