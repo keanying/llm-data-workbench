@@ -747,6 +747,12 @@ def rec_autofix(std):
                 val = resolve(src, e["ref"])
             except RefError:
                 val = None
+            if isinstance(val, str) and isinstance(e["quote"], str) and e["quote"] not in val:  # 原文几段调了顺序 / 换了分隔：换成原文里覆盖这几段的那一整段
+                segs = [x for x in re.split(r"\s+", e["quote"].strip()) if x]
+                if len(segs) > 1 and all(x in val for x in segs):
+                    a, b = min(val.index(x) for x in segs), max(val.index(x) + len(x) for x in segs)
+                    changes.append(f"{e['ref']} 的 quote 换成原文「{val[a:b]}」")
+                    e["quote"] = val[a:b]
             if isinstance(val, (int, float)) and not isinstance(val, bool) and str(e["quote"]) != str(val):
                 try:
                     same = abs(float(str(e["quote"]).replace("元", "").replace("¥", "")) - val) < 1e-9

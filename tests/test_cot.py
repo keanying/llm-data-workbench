@@ -362,6 +362,9 @@ def test_ev_value_tolerates_non_string_quote():
     assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐", "古建美学"]))["value"] == ["主题游乐", "古建美学"]
     assert cot._ev_value(inp, ev("user_profile.visitor_age", 35))["value"] == 35
     assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐"])) is None
+    long = {"scenic_tickets": [{"ticket_id": "9", "suitable_people_desc": "此票适用于1名成人+1名儿童共同使用，2人须同时入园。1.3米以下免票。"}]}
+    assert cot._ev_value(long, {"type": "knowledge", "ref": "scenic_tickets[ticket_id=9].suitable_people_desc", "quote": "2人须同时入园"})["value"].startswith("此票")
+    assert cot._ev_value(long, {"type": "knowledge", "ref": "scenic_tickets[ticket_id=9].suitable_people_desc", "quote": "3人须同时入园"}) is None
 
 
 def test_rec_night_entry_ticket_is_covered():
@@ -398,6 +401,14 @@ def test_rec_prefill_and_autofix():
     assert calc["result"] == DEMO["reasoning"]["steps"][3]["calc"]["result"] == std["output"]["recommend"]["score"] and changes
     assert std["output"]["pitch"] == DEMO["output"]["pitch"] and e0 == DEMO["reasoning"]["steps"][0]["evidence"] and num
     assert cot.rec_autofix(copy.deepcopy(DEMO)) == []
+    # 长说明里两段原文调了顺序：quote 换成原文里覆盖这几段的那一整段
+    std = copy.deepcopy(DEMO)
+    prod = std["raw"]["available_products"][0]
+    prod["product_desc"] = "【开放时间】09:00-17:00 【取票地点】景区售票处 【入园凭证】商家电子票 【联系电话】0000"
+    ref = f"available_products[ticket_id={prod['ticket_id']}].product_desc"
+    std["reasoning"]["steps"][4]["evidence"].append({"type": "raw", "ref": ref, "quote": "【入园凭证】商家电子票 【取票地点】景区售票处"})
+    assert any("换成原文" in c for c in cot.rec_autofix(std))
+    assert std["reasoning"]["steps"][4]["evidence"][-1]["quote"] == "【取票地点】景区售票处 【入园凭证】商家电子票"
 
 
 def test_rec_autofix_calc_aliases_and_step3():

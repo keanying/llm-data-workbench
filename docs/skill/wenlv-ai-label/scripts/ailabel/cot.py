@@ -958,6 +958,12 @@ def rec_autofix(std):
                 val = resolve(src, e["ref"])
             except RefError:
                 val = None
+            if isinstance(val, str) and isinstance(e["quote"], str) and e["quote"] not in val:  # 原文几段调了顺序 / 换了分隔：换成原文里覆盖这几段的那一整段
+                segs = [x for x in re.split(r"\s+", e["quote"].strip()) if x]
+                if len(segs) > 1 and all(x in val for x in segs):
+                    a, b = min(val.index(x) for x in segs), max(val.index(x) + len(x) for x in segs)
+                    changes.append(f"{e['ref']} 的 quote 换成原文「{val[a:b]}」")
+                    e["quote"] = val[a:b]
             if isinstance(val, (int, float)) and not isinstance(val, bool) and str(e["quote"]) != str(val):
                 try:
                     same = abs(float(str(e["quote"]).replace("元", "").replace("¥", "")) - val) < 1e-9
@@ -1089,7 +1095,7 @@ def selector_ref(inp, ref):
 
 
 def _ev_value(inp, ev):
-    """ai-label 证据 {type, ref, quote} → 协议证据 {ref, value}；只收 raw / knowledge 证据里引用整个字段值的（quote 只是长文本里一段的、规则 / 感知证据不收）。"""
+    """ai-label 证据 {type, ref, quote} → 协议证据 {ref, value}；只收 raw / knowledge 证据里引用字段值的（整个值，或长文本里原样的一段；规则 / 感知证据不收）。"""
     if ev.get("type") not in ("raw", "knowledge"):  # knowledge：raw 之外补充的资料（REC 的携程票种），协议样本里也在 input 下
         return None
     ref = selector_ref(inp, ev["ref"])
@@ -1104,7 +1110,8 @@ def _ev_value(inp, ev):
         q = str(q) if not isinstance(q, float) else f"{q:g}"
     whole = q is None or (q == str(val) if not isinstance(val, list) else set(q.split("、")) == {str(x) for x in val}) \
         or (isinstance(val, (int, float)) and not isinstance(val, bool) and q in (str(val), f"{val:g}"))
-    return {"ref": ref, "value": val} if whole else None
+    part = isinstance(val, str) and isinstance(q, str) and len(q.strip()) >= 2 and q.strip() in val  # 引长说明里的原文一句：协议证据记字段和完整原值
+    return {"ref": ref, "value": val} if whole or part else None
 
 
 def from_standard(std):

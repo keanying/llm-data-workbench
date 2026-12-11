@@ -9,13 +9,14 @@
     python scripts/label_rec.py 待标.jsonl -o 已标.jsonl --base-url ... --model ...   # 已有骨架（new_sample.py 生成）
     python scripts/label_rec.py --raw raw.jsonl --tickets 票种.csv --dry-run          # 只打印第一条的提示词，不调模型
 
--o 里已有的样本会跳过：中断后重跑同一条命令接着标。每条写完就落盘。
+-o 里已有的样本会跳过：中断后重跑同一条命令接着标；加 --redo-failed 把没通过的重标。每条写完就落盘。
 跑完照常 validate.py / render.py。脚本查不出编造：痛点、系数、话术里的事实仍要人看（实测出现过把说明里没有的「坐着玩、省力」当依据）。
 """
 import argparse
 import copy
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -37,7 +38,11 @@ PPT_POINTS = """1. 场景：购基础票后按画像从给定库存挑最契合�
 5. 唯一推荐；全不匹配就「没有推荐」，话术引导一张具体的票（下次买哪张、为什么），不硬凑。
 6. 第 ④ 步四维 客群40 痛点30 库存15 价格15，写次优与分差。
 7. 话术 80~150 字：先痛点、再权益（只用说明 / 包含项目原文）、价格锚点与列表一致，禁绝对化、禁虚构稀缺、不写同行人数，最后一句行动召唤。"""
-LEN_HINTS = ("too long", "too short", "推理描述", "话术")
+LEN_RE = re.compile(r"is too( long| short)?\s*$|^推理描述 \d+ 字")  # 只有字数问题：schema 的 maxLength / minLength 和推理描述字数
+
+
+def only_length(probs):
+    return bool(probs) and all(LEN_RE.search(p) for p in probs)
 
 
 def load_refs():
@@ -201,8 +206,7 @@ def problems_of(std):
 def shorten(model, std, probs):
     """只剩 summary / 话术字数问题时：让模型只压缩那一段（意思、商品名、价格、分数不变）。"""
     for field, lo, hi, path in (("summary", 120, 180, ("reasoning", "summary")), ("pitch", 90, 140, ("output", "pitch"))):
-        if not any(field in p and ("too long" in p or "too short" in p) or (field == "summary" and "推理描述" in p) or (field == "pitch" and "话术" in p and "字" in p)
-                   for p in probs):
+        if not any(LEN_RE.search(p) and (field in p or (field == "summary" and p.startswith("推理描述"))) for p in probs):
             continue
         for _ in range(6):
             try:
@@ -231,12 +235,12 @@ def label_one(model, refs, skel, tries, log):
         log(f"  {sid} 第{k + 1}版 问题 {len(probs)}")
         if best is None or len(probs) < len(best[1]):
             best = (std, probs)
-        if not probs or all(any(h in p for h in LEN_HINTS) for p in probs):
+        if not probs or only_length(probs):
             break
     if best is None:
         return None, ["调用全部失败"], round(time.time() - t0, 1)
     std, probs = best
-    if probs and all(any(h in p for h in LEN_HINTS) for p in probs):
+    if only_length(probs):
         probs = shorten(model, std, probs)
     std["meta"].update(model=model.model, prompt_version=PROMPT_VERSION, labeled_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     try:
@@ -283,6 +287,7 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=8, help="并发条数，默认 8")
     ap.add_argument("--tries", type=int, default=4, help="每条最多写几版，默认 4")
     ap.add_argument("--timeout", type=float, default=300, help="单次调用超时秒数，默认 300")
+    ap.add_argument("--redo-failed", action="store_true", help="-o 里没通过（quality.needs_review = true）的样本删掉重标，通过的保留")
     ap.add_argument("--only", help="只标这些 sample_id（逗号分隔，可写前缀）")
     ap.add_argument("--annotator", default="llm", help="写进 meta.annotator_id，默认 llm")
     ap.add_argument("--origin", default="真实", choices=["真实", "构造"])
@@ -303,7 +308,14 @@ def main(argv=None):
     model = Model(a)
     done = set()
     if os.path.exists(a.out):
-        done = {x.get("sample_id") for x in read_samples(a.out)}
+        prev = read_samples(a.out)
+        if a.redo_failed:
+            keep = [x for x in prev if not (x.get("quality") or {}).get("needs_review")]
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in keep))
+            print(f"--redo-failed：{len(prev) - len(keep)} 条没通过的删掉重标", file=sys.stderr)
+            prev = keep
+        done = {x.get("sample_id") for x in prev}
     todo_ = [x for x in skels if x["sample_id"] not in done]
     lock = threading.Lock()
 
