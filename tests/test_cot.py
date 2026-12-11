@@ -326,6 +326,22 @@ def test_rec_scenic_tickets_rules():
     bad = copy.deepcopy(s)
     bad["reasoning_content"]["steps"][0]["items"][6].update(verdict="推", reason_code=None)
     assert any("904 携程票种不可售（stock_status 0）却未排除" in e for e in cot.check_rec(bad, tpl)[0])
+    # 含本景区门票的多景区联票（A门票+本景区门票）：本景区入园已含 → 已含权益；同园套票 / 全景联票照常打分（PPT P102、P103）
+    joint = copy.deepcopy(s)
+    prods = joint["input"]["available_products"]
+    base = dict(prods[0], applicable_tourist_group_name="不限人群", ticket_price=260.0)
+    prods += [dict(base, product_id=7, ticket_id=21, product_name="某水世界+某乐园", ticket_name="某水世界门票+某乐园门票"),
+              dict(base, product_id=8, ticket_id=22, product_name="某乐园", ticket_name="某乐园亲子研学套票（门票+儿童讲解+手工）"),
+              dict(base, product_id=9, ticket_id=23, product_name="某乐园", ticket_name="某乐园全景深度游联票")]
+    jinp = cot.clean_rec_input(joint["input"])
+    cov = cot.rec_covered(jinp)
+    assert "21" in cov and "22" not in cov and "23" not in cov
+    items, fixed = cot.rec_prefill(jinp)
+    j21 = next(i for i in items if i["target_id"] == "21")
+    assert "21" in fixed and j21["reason_code"] == "已含权益" and "联票" in j21["reason"]
+    assert any(e["ref"] == "scenic.scenic_name" for e in j21["evidence"])
+    joint["reasoning_content"]["steps"][0]["items"] += [{"target_id": "21", "verdict": "推", "reason": "…"}]
+    assert any("21 是含本景区门票的联票" in e for e in cot.check_rec(joint, tpl)[0])
     # 没有推荐时引导买票可以写票价，但要是候选里的价格
     ok, _ = _rec_with_tickets(pitch="这次买的「【秋假】1大1小亲子票」已经含入园。下次带家里老人一起来，老人票 100 元，记得提前预订门票。")
     assert cot.check_rec(ok, tpl) == ([], [])

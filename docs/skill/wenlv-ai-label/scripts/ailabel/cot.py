@@ -546,6 +546,19 @@ def rec_night_entry(p):
     return bool(REC_NIGHT_ENTRY.search(name)) and not REC_UPGRADE.search(name) and not p.get("fee_include")
 
 
+def rec_joint_here(inp, p):
+    """含本景区门票的多景区联票（「长沙海底世界门票+长沙世界之窗门票」）：已购本景区全天入园时其中一半重复，按「已含权益」排除（客户口径）。
+    只认名称里有本景区名、又是「A门票+B门票」这种多个景区组合的；同园的全景联票 / 通票、门票加讲解手工的套票照常打分（PPT 示例推了含门票的研学套票）。"""
+    here = re.sub(r"(风景名胜区|风景区|旅游区|景区)$", "", str((inp.get("scenic") or {}).get("scenic_name") or "").strip())
+    if len(here) < 2:
+        return False
+    for name in (p.get("ticket_name"), p.get("product_name"), (p.get("row") or {}).get("ticket_group_name")):
+        parts = re.split(r"[+＋]", str(name or ""))  # 「+」两边：一边是本景区，另一边是别的景区的门票（「门票+儿童讲解」不算）
+        if len(parts) > 1 and any(here in x for x in parts) and any(here not in x and re.search(r"门票|入园", x) for x in parts):
+            return True
+    return False
+
+
 def rec_addon_only(p):
     """只有附加项目（夜场、游船……），不含入园、也不是套票联票。"""
     name = f"{p.get('ticket_name') or ''} {p.get('product_name') or ''}"
@@ -572,6 +585,9 @@ def rec_covered(inp):
                 out[item_key(p)] = tp
         return out
     for p in rec_products(inp):
+        if item_key(p) != item_key(tp) and rec_joint_here(inp, p):
+            out[item_key(p)] = tp
+            continue
         if item_key(p) == item_key(tp) or (rec_extra(p) and not rec_night_entry(p)):
             continue
         if p.get("source") == "scenic_tickets" and (p["row"].get("people_type") or "") in REC_ANYONE:
@@ -619,7 +635,9 @@ def check_rec(sample, tpl):
         if tid in purchased and it["verdict"] != "不推":
             errs.append(f"{tid} 已购却未排除（重复消费）")
         elif tid in covered and it["verdict"] != "不推":
-            errs.append(f"{tid} 是晚入园的夜场门票，本次已购「{covered[tid].get('ticket_name')}」是全天入园票，应按「已含权益」排除"
+            errs.append(f"{tid} 是含本景区门票的联票，本次已购「{covered[tid].get('ticket_name')}」已含本景区入园，应按「已含权益」排除"
+                        if rec_joint_here(inp, p) and not rec_addon_only(covered[tid]) else
+                        f"{tid} 是晚入园的夜场门票，本次已购「{covered[tid].get('ticket_name')}」是全天入园票，应按「已含权益」排除"
                         if rec_night_entry(p) else
                         f"{tid} 是同园的普通入园票，本次已购「{covered[tid].get('ticket_name')}」的订单已含同行这些人的入园，应按「已含权益」排除"
                         if not rec_addon_only(covered[tid]) else
@@ -794,11 +812,14 @@ def rec_prefill(inp):
         elif k in covered:
             t = covered[k]
             why = (f"含本次已购「{t.get('ticket_name')}」的同一个项目，已购产品不再推" if rec_addon_only(t)
+                   else f"含本景区门票的联票，本次已购「{t.get('ticket_name')}」已含本景区入园，联票里这部分重复" if rec_joint_here(inp, p)
                    else f"晚入园的夜场门票，本次已购「{t.get('ticket_name')}」是全天入园，已含" if rec_night_entry(p)
                    else f"同园入园票，本次已购「{t.get('ticket_name')}」的订单已含{have}的入园")
+            joint = rec_joint_here(inp, p) and not rec_addon_only(t)
             it.update(verdict="不推", reason_code="已含权益", reason=why,
                       evidence=[{"type": "raw", "ref": "trigger_product.ticket_id", "quote": _quote((inp.get("trigger_product") or {}).get("ticket_id"))},
-                                _std_ref(p, "people_type" if p.get("source") == "scenic_tickets" else "ticket_name")])
+                                _std_ref(p, "ticket_name" if joint or p.get("source") != "scenic_tickets" else "people_type")]
+                      + ([{"type": "raw", "ref": "scenic.scenic_name", "quote": _quote((inp.get("scenic") or {}).get("scenic_name"))}] if joint else []))
         elif not rec_extra(p) and (f := rec_face_of(p))["known"] and [kk for kk, _ in REC_KINDS if f[kk]] \
                 and not any(g[kk] for kk, _ in REC_KINDS if f[kk]) \
                 and not (p.get("source") == "scenic_tickets" and (p["row"].get("people_type") or "") in REC_ANYONE):
