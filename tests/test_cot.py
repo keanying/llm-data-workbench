@@ -362,3 +362,108 @@ def test_ev_value_tolerates_non_string_quote():
     assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐", "古建美学"]))["value"] == ["主题游乐", "古建美学"]
     assert cot._ev_value(inp, ev("user_profile.visitor_age", 35))["value"] == 35
     assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐"])) is None
+
+
+def test_rec_night_entry_ticket_is_covered():
+    """写明「16:00后入园」的夜场票是晚入园的门票：全天入园票的订单已含（不限人群：同行有人就算）；没写入园时间的夜场（活动场次）照常打分。"""
+    s, _ = _rec_with_tickets()
+    row = dict(_ticket_rows()[2], ticket_id="907", ticket_group_name="冰雪季夜场票(16:00后入园)", ticket_name="可选人群", people_type="不限人群")
+    inp = cot.clean_rec_input(dict(s["input"], scenic_tickets=s["input"]["scenic_tickets"] + [cot.rec_ticket_row(row)]))
+    cov = cot.rec_covered(inp)
+    assert "907" in cov and "903" not in cov and "14" not in cov  # 903「夜游票」、14「单人夜场票」没写入园时间
+    p = next(x for x in cot.rec_products(inp) if cot.item_key(x) == "907")
+    assert cot.rec_night_entry(p) and not cot.rec_night_entry(dict(p, fee_include="含灯光秀观演位"))
+
+
+def test_rec_prefill_and_autofix():
+    """提速：程序能定的一票否决预填（重复消费、已含权益、售罄、同行没有的那类人的入园票），其余留空；rec_autofix 只修算术和格式。"""
+    s, _ = _rec_with_tickets()
+    inp = cot.clean_rec_input(s["input"])
+    items, fixed = cot.rec_prefill(inp)
+    got = {x["target_id"]: (x["verdict"], x.get("reason_code")) for x in items}
+    assert [x["target_id"] for x in items] == ["11", "12", "13", "14", "901", "902", "903", "904"]
+    assert got == {"11": ("不推", "重复消费"), "12": ("不推", "已含权益"), "13": ("不推", "已含权益"), "14": ("", None), "901": ("不推", "已含权益"),
+                   "902": ("不推", "客群不符"), "903": ("", None), "904": ("不推", "售罄")} and fixed == {"11", "12", "13", "901", "902", "904"}
+    ev = {x["target_id"]: x["evidence"] for x in items}
+    assert ev["901"][-1] == {"type": "knowledge", "ref": "scenic_tickets[ticket_id=901].people_type", "quote": "成人票"}
+    assert {"type": "raw", "ref": "user_profile.companion_elder_num", "quote": "0"} in ev["902"]
+    # autofix：DEMO 的算术改坏、quote 写成数字 / 数组，修回来后和原样一致；判断不动
+    std = copy.deepcopy(DEMO)
+    calc = std["reasoning"]["steps"][3]["calc"]
+    calc["terms"][0]["value"], calc["result"] = 1.0, 1.0
+    std["output"]["recommend"]["score"] = 2.0
+    e0 = std["reasoning"]["steps"][0]["evidence"]
+    num = next(e for e in std["reasoning"]["steps"][1]["items"][0]["evidence"] if e["type"] == "raw")
+    changes = cot.rec_autofix(std)
+    assert calc["result"] == DEMO["reasoning"]["steps"][3]["calc"]["result"] == std["output"]["recommend"]["score"] and changes
+    assert std["output"]["pitch"] == DEMO["output"]["pitch"] and e0 == DEMO["reasoning"]["steps"][0]["evidence"] and num
+    assert cot.rec_autofix(copy.deepcopy(DEMO)) == []
+
+
+def test_rec_autofix_calc_aliases_and_step3():
+    """模型自起字段名的 calc（dims / dimensions、recommend 包一层、runner_up 嵌套）改回协议结构；第 ③ 步漏列的不推项按归因码补上；推的项去掉 null 归因码。"""
+    std = copy.deepcopy(DEMO)
+    calc = std["reasoning"]["steps"][3]["calc"]
+    cmp_ = calc["compare"]
+    alias = {"recommend": {"ticket_id": calc["target_id"], "dims": [{"dim": t["name"], "weight": t["weight"], "coef": t["coef"], "basis": t.get("basis", "")}
+                                                                    for t in calc["terms"]], "total": 0},
+             "compare": {"runner_up": {"ticket_id": cmp_["runner_up_id"], "score": cmp_["runner_up_score"]}, "gap": cmp_["gap"], "level": cmp_["status"]}}
+    std["reasoning"]["steps"][3]["calc"] = alias
+    no = [it for it in std["reasoning"]["steps"][1]["items"] if it["verdict"] == "不推"]
+    std["reasoning"]["steps"][2]["content"] = std["reasoning"]["steps"][2]["content"].replace(no[-1]["target_id"], "")
+    yes = next(it for it in std["reasoning"]["steps"][1]["items"] if it["verdict"] == "推")
+    yes["reason_code"] = None
+    std["reasoning"]["steps"][3]["evidence"] = []
+    changes = cot.rec_autofix(std)
+    assert std["reasoning"]["steps"][3]["evidence"][0]["ref"] == "REC-四维评分"
+    got = std["reasoning"]["steps"][3]["calc"]
+    assert [t["name"] for t in got["terms"]] == [t["name"] for t in calc["terms"]] and got["result"] == calc["result"]
+    assert got["target_id"] == calc["target_id"] and got["compare"] == cmp_
+    assert no[-1]["target_id"] in std["reasoning"]["steps"][2]["content"] and "reason_code" not in yes
+    assert any("补列" in c for c in changes) and standard.validate(std) == []
+    # 没有推荐时骨架留下的空 calc 清成 null
+    blank = {"target_id": "", "terms": [{"name": "", "weight": None, "coef": None, "value": None, "basis": ""}], "result": 0,
+             "compare": {"runner_up_id": None, "runner_up_score": None, "gap": None, "status": ""}}
+    assert cot.rec_calc_normalize(blank, {"decision": "没有推荐", "recommend": None})[0] is None
+
+
+def test_skill_scripts_tickets_prefill_and_fix(tmp_path):
+    """skill 脚本：new_sample.py REC --tickets 从票种 CSV 生成骨架（raw 原样、票种在 knowledge、第 ② 步预填）；validate.py --fix 另存修正后的样本。"""
+    import csv
+    import importlib
+    import importlib.util
+    sk = ROOT / "docs" / "skill" / "wenlv-ai-label" / "scripts"
+
+    def load(name):  # 两个 skill 都有 validate.py / new_sample.py，按文件路径加载，不和已导入的同名模块混
+        spec = importlib.util.spec_from_file_location(f"wenlv_{name}", sk / f"{name}.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(sk))
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.path.remove(str(sk))
+        return mod
+    new_sample, sk_validate = load("new_sample"), load("validate")
+    s, _ = _rec_with_tickets()
+    raw = {k: v for k, v in s["input"].items() if k != "scenic_tickets"}
+    raw.update(request_id="r1", request_time="2026-11-15", user_profile=dict(raw["user_profile"], visitor_id="v1", visitor_group_name="亲子家庭"))
+    (tmp_path / "raw.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    rows = _ticket_rows()
+    with open(tmp_path / "t.csv", "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    assert new_sample.main(["REC", "--raw", str(tmp_path / "raw.json"), "--tickets", str(tmp_path / "t.csv"), "-o", str(tmp_path / "s.json")]) == 0
+    (tmp_path / "t_gbk.csv").write_text((tmp_path / "t.csv").read_text(encoding="utf-8-sig"), encoding="gb18030")  # Excel 另存的 GBK
+    assert new_sample.main(["REC", "--raw", str(tmp_path / "raw.json"), "--tickets", str(tmp_path / "t_gbk.csv"), "-o", str(tmp_path / "s2.json")]) == 0
+    assert (tmp_path / "s2.json").read_text(encoding="utf-8") == (tmp_path / "s.json").read_text(encoding="utf-8")
+    x = json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))
+    assert x["raw"] == raw and [t["ticket_id"] for t in x["knowledge"]["scenic_tickets"]] == ["901", "902", "903", "904"]
+    assert [(i["target_id"], i["verdict"]) for i in x["reasoning"]["steps"][1]["items"]][-4:] == [("901", "不推"), ("902", "不推"), ("903", ""), ("904", "不推")]
+    std = copy.deepcopy(DEMO)
+    std["reasoning"]["steps"][3]["calc"]["result"] = 1.0
+    (tmp_path / "d.json").write_text(json.dumps(std, ensure_ascii=False), encoding="utf-8")
+    with __import__("pytest").raises(SystemExit):
+        sk_validate.main([str(tmp_path / "d.json"), "--fix"])  # 不给 --write 不改
+    sk_validate.main([str(tmp_path / "d.json"), "--fix", "--write", str(tmp_path / "d2.json")])
+    assert json.loads((tmp_path / "d2.json").read_text(encoding="utf-8"))["reasoning"]["steps"][3]["calc"]["result"] == DEMO["reasoning"]["steps"][3]["calc"]["result"]

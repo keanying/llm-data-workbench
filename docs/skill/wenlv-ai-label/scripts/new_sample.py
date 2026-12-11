@@ -5,6 +5,8 @@
     python scripts/new_sample.py SEN --raw 评论.jsonl -o SEN_待标.jsonl      # 一个文件多条原始记录：一条出一个骨架
     python scripts/new_sample.py REC --raw 推荐请求.jsonl --tickets 票种.csv -o REC_待标.jsonl   # 挂上携程票种（ods_prd_scenic_tickets_d_f 导出）
 
+REC：第 ② 步按候选（可售列表 + 携程票种）逐项生成，程序能定的一票否决直接写好（本次已购「重复消费」、同行已含的入园票「已含权益」、
+售罄、同行没有的那类人的入园票「客群不符」），标注员只判 verdict 为空的项；预填项不要改（validate.py --fix 会按程序判定恢复）。
 raw 文件就是交付数据 / 客户语料的原始记录（字段名、层级不改）；.jsonl 一行一条，.json 单条或数组。
 PRI 例外：客户导出里和字段手册（对接版）不同名的字段自动换成手册名（channel_price → supply.channel_prices，
 pricing_rules.prev_change_date → pricing_rules.last_adjust_time），取值不改，换了什么写进 meta.notes。
@@ -129,10 +131,10 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
         _, probs = cot.rec_companion(inp)
         if probs:
             meta["data_flags"] = [{"code": "数据矛盾", "target_id": None, "note": "同行人数存疑：" + x} for x in probs]
-        trig, covered = cot.rec_trigger(inp), cot.rec_covered(inp)
-        if trig:
-            print(f"{sid}：触发票 {cot.item_key(trig)}「{trig.get('ticket_name')}」是本次已购，按「重复消费」排除"
-                  + (f"；{'、'.join(covered)} 已含在本次已购里（同行已有的那类人的同园普通入园票，或含同一个附加项目），按「已含权益」排除" if covered else ""), file=sys.stderr)
+        items, fixed = cot.rec_prefill(inp)  # 程序能定的一票否决（重复消费、已含权益、售罄、同行没有的那类人的入园票）预填好，其余留空
+        steps[1]["items"] = items
+        left = [x["target_id"] for x in items if not x["verdict"]]
+        print(f"{sid}：第 ② 步 {len(items)} 个候选，程序已判 {len(fixed)} 个（不推），待判 {len(left)} 个：{'、'.join(left) or '无'}", file=sys.stderr)
     if annotator:
         meta.update(annotator_id=annotator, review_status="submitted")
     std = {"schema": standard.SCHEMA_VERSION, "sample_id": sid, "task": task, "task_name": standard.TASK_NAME[task], "modalities": [],
@@ -148,10 +150,16 @@ def skeleton(task, raw, sample_id=None, prelabel=None, annotator=None, origin="�
 
 
 def read_tickets(path):
-    """票种表导出：.csv（UTF-8，可带 BOM）按表头读；.json / .jsonl 同 read_samples。"""
+    """票种表导出：.csv 按表头读（UTF-8 可带 BOM；Excel 另存的 GBK 也认）；.json / .jsonl 同 read_samples。"""
     if str(path).lower().endswith(".csv"):
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            return [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
+        csv.field_size_limit(2 ** 31 - 1)  # 票种说明可能很长
+        for enc in ("utf-8-sig", "gb18030"):
+            try:
+                with open(path, encoding=enc, newline="") as f:
+                    return [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
+            except UnicodeDecodeError:
+                continue
+        raise SystemExit(f"{path} 不是 UTF-8 / GBK 编码的 CSV")
     return read_samples(path)
 
 

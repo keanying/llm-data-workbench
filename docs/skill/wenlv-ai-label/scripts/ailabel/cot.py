@@ -359,6 +359,10 @@ REC_ADMISSION = re.compile(r"门票|入园|大门|首道")  # 附加项目的票
 # 话术不写同行人数：上游人数可能按票数算、不准，写出来也是暴露画像
 REC_COMPANION_LEAK = re.compile(r"\d+\s*(名|位|个)\s*(儿童|孩子|小孩|小朋友|老人|长者|成人|大人)|\d+\s*大\s*\d+\s*小|独自一人|一个人出行|独自出行")
 REC_KINDS = (("adult", "成人"), ("child", "儿童"), ("elder", "长者"))
+# 写明「16:00后入园」这类入园时间的夜场票只是晚入园的门票（携程「冰雪季夜场票(16:00后入园)」）：全天入园票的订单已含，按已含权益排除；
+# 没写入园时间的夜场（演出、活动场次）仍是附加项目，照常打分。「不限人群 / 单人票」的入园票：同行里有人就算已含
+REC_NIGHT_ENTRY = re.compile(r"(\d{1,2}[:：]\d{2}|\d{1,2}\s*点)\s*(以?后|之后)入园")
+REC_ANYONE = ("不限人群", "单人票", "可选人群")
 
 
 def rec_ticket_face(name):
@@ -534,6 +538,12 @@ def rec_extra(p):
     return bool(REC_ADDON.search(name) or REC_UPGRADE.search(name) or REC_ADDON.search(p.get("fee_include") or ""))
 
 
+def rec_night_entry(p):
+    """晚入园的夜场门票：票名、产品名（携程票种是票组名）写明「X点后入园」，不是套票联票，也没有费用包含。"""
+    name = f"{p.get('ticket_name') or ''} {p.get('product_name') or ''}"
+    return bool(REC_NIGHT_ENTRY.search(name)) and not REC_UPGRADE.search(name) and not p.get("fee_include")
+
+
 def rec_addon_only(p):
     """只有附加项目（夜场、游船……），不含入园、也不是套票联票。"""
     name = f"{p.get('ticket_name') or ''} {p.get('product_name') or ''}"
@@ -560,7 +570,11 @@ def rec_covered(inp):
                 out[item_key(p)] = tp
         return out
     for p in rec_products(inp):
-        if item_key(p) == item_key(tp) or rec_extra(p):
+        if item_key(p) == item_key(tp) or (rec_extra(p) and not rec_night_entry(p)):
+            continue
+        if p.get("source") == "scenic_tickets" and (p["row"].get("people_type") or "") in REC_ANYONE:
+            if any(g.values()):
+                out[item_key(p)] = tp
             continue
         f = rec_face_of(p)
         kinds = [k for k, _ in REC_KINDS if f[k]]
@@ -603,7 +617,9 @@ def check_rec(sample, tpl):
         if tid in purchased and it["verdict"] != "不推":
             errs.append(f"{tid} 已购却未排除（重复消费）")
         elif tid in covered and it["verdict"] != "不推":
-            errs.append(f"{tid} 是同园的普通入园票，本次已购「{covered[tid].get('ticket_name')}」的订单已含同行这些人的入园，应按「已含权益」排除"
+            errs.append(f"{tid} 是晚入园的夜场门票，本次已购「{covered[tid].get('ticket_name')}」是全天入园票，应按「已含权益」排除"
+                        if rec_night_entry(p) else
+                        f"{tid} 是同园的普通入园票，本次已购「{covered[tid].get('ticket_name')}」的订单已含同行这些人的入园，应按「已含权益」排除"
                         if not rec_addon_only(covered[tid]) else
                         f"{tid} 含本次已购「{covered[tid].get('ticket_name')}」的同一个项目，应按「已含权益」排除（已购产品不再推）")
     if len(prods) >= 3 and len(no) < 2:
@@ -731,6 +747,226 @@ def check_rec(sample, tpl):
             warns.append(f"{tid} 说明被截断，meta.data_flags 没有上报「说明截断」")
     return errs, warns
 
+
+
+# ---- 提速：程序能定的先填好，机械计算由程序重算（skill new_sample.py 预填、validate.py --fix 修正，标注员 / 模型只写要判断的）
+def _std_ref(p, field):
+    """候选的标准 JSON 证据：上游产品 type raw，携程票种 type knowledge；ref 用筛选路径。"""
+    if p.get("source") == "scenic_tickets":
+        return {"type": "knowledge", "ref": f"scenic_tickets[ticket_id={p['ticket_id']}].{field}", "quote": _quote(p["row"].get(field))}
+    key = "ticket_id" if p.get("ticket_id") is not None else "product_id"
+    return {"type": "raw", "ref": f"available_products[{key}={p[key]}].{field}", "quote": _quote(p.get(field))}
+
+
+def _quote(v):
+    return "" if v is None else str(v)
+
+
+def rec_prefill(inp):
+    """第 ② 步逐项结论的预填：按候选顺序（上游可售列表在前、携程票种在后）每个候选一项；程序能定的一票否决直接写好——
+    本次已购的触发票「重复消费」、同行已含的入园票 / 同一附加项目「已含权益」、库存 0 或携程不可售「售罄」、
+    票面只给同行里没有的那类人用的入园票（同行没有长者的老人票）「客群不符」；其余只填编号、名称、价格库存，
+    verdict / reason 留空给标注员（模型）判断。inp 是 clean_rec_input 的结果（带 scenic_tickets）。返回 (items, 已定的编号集合)。"""
+    trig, covered = rec_trigger(inp), rec_covered(inp)
+    g, _ = rec_companion(inp)
+    have = "、".join(zh for k, zh in REC_KINDS if g[k]) or "同行的人"
+    items, fixed = [], set()
+    for p in rec_products(inp):
+        k = item_key(p)
+        stock = f"余{p['ticket_stock']}" if p.get("source") != "scenic_tickets" else rec_stock_of(p)[1]
+        name = f"{p.get('product_name') or ''}·{p.get('ticket_name') or ''}".strip("·")
+        it = {"target_id": k, "target_name": name, "facts": f"¥{p['ticket_price']:g} / {stock}", "verdict": "", "reason": "", "evidence": []}
+        if trig and k == item_key(trig):
+            it.update(verdict="不推", reason_code="重复消费", reason=f"本次{inp.get('trigger_event') or '已购'}的就是这张票，已购不再推",
+                      evidence=[{"type": "raw", "ref": "trigger_product.ticket_id", "quote": _quote((inp.get("trigger_product") or {}).get("ticket_id"))}])
+        elif not rec_on_sale(p):
+            it.update(verdict="不推", reason_code="售罄", reason="库存为 0" if p.get("source") != "scenic_tickets" else "携程票种不可售",
+                      evidence=[_std_ref(p, "ticket_stock" if p.get("source") != "scenic_tickets" else "stock_status")])
+        elif k in covered:
+            t = covered[k]
+            why = (f"含本次已购「{t.get('ticket_name')}」的同一个项目，已购产品不再推" if rec_addon_only(t)
+                   else f"晚入园的夜场门票，本次已购「{t.get('ticket_name')}」是全天入园，已含" if rec_night_entry(p)
+                   else f"同园入园票，本次已购「{t.get('ticket_name')}」的订单已含{have}的入园")
+            it.update(verdict="不推", reason_code="已含权益", reason=why,
+                      evidence=[{"type": "raw", "ref": "trigger_product.ticket_id", "quote": _quote((inp.get("trigger_product") or {}).get("ticket_id"))},
+                                _std_ref(p, "people_type" if p.get("source") == "scenic_tickets" else "ticket_name")])
+        elif not rec_extra(p) and (f := rec_face_of(p))["known"] and [kk for kk, _ in REC_KINDS if f[kk]] \
+                and not any(g[kk] for kk, _ in REC_KINDS if f[kk]) \
+                and not (p.get("source") == "scenic_tickets" and (p["row"].get("people_type") or "") in REC_ANYONE):
+            miss = [(kk, zh) for kk, zh in REC_KINDS if f[kk]]
+            it.update(verdict="不推", reason_code="客群不符", reason=f"票面是{'、'.join(zh for _, zh in miss)}的入园票，同行没有{'、'.join(zh for _, zh in miss)}",
+                      evidence=[{"type": "raw", "ref": f"user_profile.companion_{kk}_num", "quote": _quote((inp.get("user_profile") or {}).get(f"companion_{kk}_num"))}
+                                for kk, _ in miss] + [_std_ref(p, "people_type" if p.get("source") == "scenic_tickets" else "ticket_name")])
+        else:
+            items.append(it)
+            continue
+        fixed.add(k)
+        items.append(it)
+    return items, fixed
+
+
+REC_CALC_STATUS = ("正常", "接近", "无次优")
+
+
+def _first(d, *keys):
+    for k in keys:
+        if isinstance(d, dict) and d.get(k) not in (None, ""):
+            return d[k]
+    return None
+
+
+def rec_calc_normalize(calc, out):
+    """第 ④ 步 calc 的别名写法 → 协议结构（只改字段名和嵌套，不改分数）：维度列表 dimensions / dims / scores → terms，
+    维度名 dim / dimension → name；recommend 包一层、candidates / items 列表的取推荐那一项；runner_up 各种写法 → compare。
+    没有推荐时骨架留下的空 calc 清成 null。返回 (calc, 改了什么 或 "")。"""
+    rcm = out.get("recommend") if isinstance(out.get("recommend"), dict) else None
+    terms = calc.get("terms")
+    blank = isinstance(terms, list) and all(isinstance(t, dict) and not t.get("name") and t.get("value") is None for t in terms)
+    if not rcm and blank:
+        return None, "是空占位，没有推荐时不写 calc"
+    if isinstance(terms, list) and terms and all(isinstance(t, dict) and set(t) <= {"name", "weight", "coef", "value", "basis"} for t in terms) \
+            and set(calc) <= {"target_id", "expr", "terms", "result", "unit", "checks", "compare"} \
+            and set(calc.get("compare") or {}) <= {"runner_up_id", "runner_up_score", "gap", "status"}:
+        return calc, ""
+    want = str(_first(rcm, "ticket_id", "product_id") or "") if rcm else ""
+    body = calc
+    if isinstance(calc.get("recommend"), dict):
+        body = calc["recommend"]
+    else:
+        for k in ("candidates", "items"):
+            lst = calc.get(k)
+            if isinstance(lst, list) and lst and all(isinstance(x, dict) for x in lst):
+                body = next((x for x in lst if str(_first(x, "target_id", "ticket_id", "product_id")) == want), lst[0])
+                break
+    dims = next((body[k] for k in ("terms", "dimensions", "dims", "scores") if isinstance(body.get(k), list)), None)
+    if dims is None:
+        return calc, ""
+    new_terms = []
+    for t in dims:
+        if not isinstance(t, dict):
+            return calc, ""
+        nt = {"name": str(_first(t, "name", "dim", "dimension") or "")}
+        for k in ("weight", "coef", "value"):
+            if isinstance(t.get(k), (int, float)) and not isinstance(t.get(k), bool):
+                nt[k] = t[k]
+        if t.get("basis"):
+            nt["basis"] = str(t["basis"])
+        nt.setdefault("value", 0)
+        new_terms.append(nt)
+    res = {"target_id": str(_first(body, "target_id", "ticket_id", "product_id") or _first(calc, "target_id", "ticket_id", "product_id") or want),
+           "terms": new_terms}
+    total = _first(body, "result", "total", "score")
+    res["result"] = total if isinstance(total, (int, float, str)) else 0
+    for k in ("expr", "unit", "checks"):
+        if k in calc:
+            res[k] = calc[k]
+    cmp_src = calc.get("compare") if isinstance(calc.get("compare"), dict) else {}
+    ru = cmp_src.get("runner_up") if isinstance(cmp_src.get("runner_up"), dict) else calc.get("runner_up") if isinstance(calc.get("runner_up"), dict) else {}
+    ru_id = _first(cmp_src, "runner_up_id", "runner_up_ticket_id") or _first(ru, "ticket_id", "target_id", "product_id")
+    ru_score = _first(cmp_src, "runner_up_score") if _first(cmp_src, "runner_up_score") is not None else _first(ru, "score")
+    gap = _first(cmp_src, "gap") if _first(cmp_src, "gap") is not None else _first(ru, "gap")
+    status = next((v for d in (cmp_src, ru) for v in d.values() if v in REC_CALC_STATUS), None) if (cmp_src or ru) else None
+    if ru_id is None:
+        status = "无次优"
+    elif status not in ("正常", "接近"):
+        status = "接近" if isinstance(gap, (int, float)) and gap < 10 else "正常"
+    res["compare"] = {"runner_up_id": None if ru_id is None else str(ru_id),
+                      "runner_up_score": ru_score if isinstance(ru_score, (int, float)) else None,
+                      "gap": gap if isinstance(gap, (int, float)) and ru_id is not None else None, "status": status}
+    return res, "按协议结构改写（terms / result / compare）"
+
+
+def rec_autofix(std):
+    """REC 标准 JSON 的机械修正（不改判断）：程序能定的一票否决按预填覆盖；第 ④ 步每维 value = 权重×系数、总分 = 求和、
+    recommend.score = 总分、分差 = 总分 − 次优分、接近 / 正常按分差、runner_up 的 score / gap 跟第 ④ 步一致；数字字段的 quote 写成原值。
+    原地修改，返回改了什么（list[str]）。"""
+    if std.get("task") != "REC":
+        return []
+    raw, kn = std.get("raw") or {}, (std.get("knowledge") or {}).get("scenic_tickets")
+    inp = clean_rec_input(raw if kn is None else dict(raw, scenic_tickets=kn))
+    steps = (std.get("reasoning") or {}).get("steps") or []
+    out, changes = std.get("output") or {}, []
+    pre, fixed = rec_prefill(inp)
+    pre = {x["target_id"]: x for x in pre}
+    if len(steps) > 1 and isinstance(steps[1].get("items"), list):
+        for i, it in enumerate(steps[1]["items"]):
+            tid = str(it.get("target_id"))
+            if tid in fixed and (it.get("verdict"), it.get("reason_code")) != (pre[tid]["verdict"], pre[tid]["reason_code"]):
+                changes.append(f"{tid} 按程序判定改为 不推·{pre[tid]['reason_code']}（原 {it.get('verdict')}·{it.get('reason_code')}）")
+                steps[1]["items"][i] = dict(pre[tid])
+    if len(steps) > 1 and isinstance(steps[1].get("items"), list):
+        for it in steps[1]["items"]:
+            if isinstance(it, dict) and "reason_code" in it and it["reason_code"] is None:
+                del it["reason_code"]  # 推的项不写归因码
+    if len(steps) > 2 and isinstance(steps[1].get("items"), list) and isinstance(steps[2].get("content"), str):
+        miss = {}
+        for it in steps[1]["items"]:  # 第 ③ 步按归因码列全第 ② 步的不推项（只补漏列的，不改已写的）
+            if isinstance(it, dict) and it.get("verdict") == "不推":
+                tid, code = str(it.get("target_id")), it.get("reason_code") or "其他"
+                if tid not in steps[2]["content"] or code not in steps[2]["content"]:
+                    miss.setdefault(code, []).append(tid)
+        if miss:
+            add = "；".join(f"{c}：{'、'.join(ts)}" for c, ts in miss.items())
+            steps[2]["content"] = steps[2]["content"].rstrip("。； ") + f"。补列（与第 ② 步一致）——{add}。"
+            changes.append(f"第 3 步补列 {add}")
+    for s in steps:
+        if isinstance(s.get("calc"), dict):
+            c, why = rec_calc_normalize(s["calc"], out)
+            if why:
+                changes.append(f"第 {s.get('no')} 步 calc {why}")
+                s["calc"] = c
+    for s in steps:  # 写了评分却没写证据：补上四维评分的规则引用（固定写法）
+        if isinstance(s.get("calc"), dict) and s["calc"].get("terms") and not s.get("evidence"):
+            s["evidence"] = [{"type": "rule", "ref": "REC-四维评分", "quote": "总分 = 客群 40×系数 + 痛点 30×系数 + 库存 15×系数 + 价格 15×系数"}]
+            changes.append(f"第 {s.get('no')} 步补上四维评分的规则证据")
+    calc = next((s.get("calc") for s in steps if isinstance(s.get("calc"), dict) and s["calc"].get("terms")), None)
+    if calc:
+        for t in calc["terms"]:
+            if isinstance(t.get("weight"), (int, float)) and isinstance(t.get("coef"), (int, float)):
+                v = round(t["weight"] * t["coef"], 2)
+                if not isinstance(t.get("value"), (int, float)) or abs(t["value"] - v) > 1e-9:
+                    changes.append(f"第 4 步「{t.get('name')}」{t['weight']}×{t['coef']} = {v:g}（原 {t.get('value')}）")
+                    t["value"] = v
+        total = round(sum(t.get("value") or 0 for t in calc["terms"]), 2)
+        if calc.get("result") != total:
+            changes.append(f"第 4 步总分 = {total:g}（原 {calc.get('result')}）")
+            calc["result"] = total
+        rcm = out.get("recommend")
+        if isinstance(rcm, dict) and rcm.get("score") != total:
+            changes.append(f"recommend.score = {total:g}（原 {rcm.get('score')}）")
+            rcm["score"] = total
+        cmp_ = calc.get("compare") or {}
+        if cmp_.get("runner_up_id") is not None and isinstance(cmp_.get("runner_up_score"), (int, float)):
+            gap = round(total - cmp_["runner_up_score"], 2)
+            status = "接近" if gap < 10 else "正常"
+            if (cmp_.get("gap"), cmp_.get("status")) != (gap, status):
+                changes.append(f"分差 = {gap:g}，{status}（原 {cmp_.get('gap')}，{cmp_.get('status')}）")
+                cmp_.update(gap=gap, status=status)
+            ru = out.get("runner_up")
+            if isinstance(ru, dict) and (ru.get("score"), ru.get("gap")) != (cmp_["runner_up_score"], gap):
+                changes.append("runner_up 的 score / gap 跟第 4 步一致")
+                ru.update(score=cmp_["runner_up_score"], gap=gap)
+    for s in steps:
+        for e in list(s.get("evidence") or []) + [e for it in s.get("items") or [] for e in it.get("evidence") or []]:
+            if isinstance(e.get("quote"), list):  # 数组字段的 quote 写成了数组：按「、」拼成文本，空数组写 []
+                e["quote"] = "、".join(str(x) for x in e["quote"]) or "[]"
+                changes.append(f"{e.get('ref')} 的 quote 由数组改成文本「{e['quote']}」")
+            if e.get("type") not in ("raw", "knowledge") or not isinstance(e.get("quote"), (str, int, float)):
+                continue
+            src = raw if e["type"] == "raw" or kn is None else dict(raw, scenic_tickets=kn)  # knowledge 引用和 MM4 一样：raw 里没有再找票种
+            try:
+                val = resolve(src, e["ref"])
+            except RefError:
+                val = None
+            if isinstance(val, (int, float)) and not isinstance(val, bool) and str(e["quote"]) != str(val):
+                try:
+                    same = abs(float(str(e["quote"]).replace("元", "").replace("¥", "")) - val) < 1e-9
+                except ValueError:
+                    same = False
+                if same:
+                    changes.append(f"{e['ref']} 的 quote 写成原值 {val}")
+                    e["quote"] = str(val)
+    return changes
 
 TASK_RULES = {"REC": check_rec}
 

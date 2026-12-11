@@ -3,8 +3,11 @@
     python scripts/validate.py 样本.json                      # 单条或数组
     python scripts/validate.py 一批.jsonl 另一批.jsonl         # 多个文件一起查（sample_id 跨文件不能重复）
     python scripts/validate.py 一批.jsonl --write 一批.checked.jsonl   # 另存一份：quality 按质检结果填好
+    python scripts/validate.py 一批.jsonl --fix --write 一批.fixed.jsonl   # REC 先做机械修正（不改判断）再质检，另存
 
 有 FAIL 时退出码为 1，可以直接接进流水线。REC 自动跑《CoT 标注协议 v1.2》的三层质检（问题前缀 REC）。
+--fix（REC）：程序能定的一票否决按预填恢复；第 ④ 步 value = 权重×系数、总分、recommend.score、分差、接近 / 正常、runner_up 跟着重算；
+数字字段的 quote 写成原值、数组 quote 改成文本。只修算术和格式，推荐谁、系数选几档、理由和话术不动；改了什么逐条打印。
 """
 import argparse
 import os
@@ -14,6 +17,7 @@ from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 从任何目录运行都能找到 _common / ailabel
 
 from _common import read_samples, standard, write_samples
+from ailabel import cot  # noqa: E402
 
 # 脚本查不了、要人看的（审核时逐条过）
 MANUAL = {
@@ -39,8 +43,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="质检 ai-label/2.0 标准 JSON（七个数据集）")
     ap.add_argument("files", nargs="+", help=".json（单条或数组）/ .jsonl")
     ap.add_argument("--write", metavar="OUT", help="把所有样本另存到 OUT（.json / .jsonl），quality 按质检结果填好")
+    ap.add_argument("--fix", action="store_true", help="REC：先做机械修正（算术、quote 格式、程序能定的一票否决）再质检；要和 --write 一起用，不覆盖原文件")
     ap.add_argument("-q", "--quiet", action="store_true", help="只打印 FAIL 的样本")
     a = ap.parse_args(argv)
+    if a.fix and not a.write:
+        raise SystemExit("--fix 要和 --write 一起用：修正后的样本另存，不覆盖原文件")
 
     samples, seen, dup = [], Counter(), []
     for f in a.files:
@@ -56,6 +63,12 @@ def main(argv=None):
             print("[FAIL] （不是 JSON 对象）")
             stat["FAIL"] += 1
             continue
+        if a.fix and x.get("schema") == standard.SCHEMA_VERSION:
+            try:
+                for c in cot.rec_autofix(x):
+                    print(f"  ~ {x.get('sample_id')}：{c}")
+            except Exception as e:  # noqa: BLE001  结构坏到修不了，照常质检报出来
+                print(f"  ~ {x.get('sample_id')}：没法自动修正（{type(e).__name__}: {e}）")
         if x.get("schema") != standard.SCHEMA_VERSION:
             probs = [f"schema 应为「{standard.SCHEMA_VERSION}」，现在是「{x.get('schema')}」（协议 v1.2 格式的 REC 标注样本用 scripts/rec_protocol.py check）"]
         else:

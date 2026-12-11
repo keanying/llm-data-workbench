@@ -19,7 +19,7 @@ python scripts/new_sample.py REC --raw 推荐请求.jsonl --tickets 票种.csv -
 - 只按 `scenic.scenic_id` 找，放到 `knowledge.scenic_tickets`；票种表里没有这个 ID 的不放（名字相近也可能不是同一个景区）。
 - 第 ② 步要把 `available_products` 和 `scenic_tickets` **全部**逐项写结论；引用票种的证据 `type` 写 `knowledge`，`ref` 写 `scenic_tickets[ticket_id=88119870].people_type`（不带 knowledge 前缀）。
 - 推荐携程票种：`recommend.product_id` = 票种 `product_id`，`product_name` = `ticket_group_name`（没有取景区名），`ticket_id`（字符串）/ `ticket_name` 原样，`price_anchor` = `ticket_price_num`。权益只取 `ticket_desc`、`included_elements`。
-- 票面人数按 `people_type` + 票名（「亲子票1大1小」= 1 成人 1 儿童，「老人票」= 1 长者）。已含权益同上：同行已有的那类人的门票、精选票是已含；体验、联票、年卡、套票、夜游、讲解、交通、VIP 照常打分。
+- 票面人数按 `people_type` + 票名（「亲子票1大1小」= 1 成人 1 儿童，「老人票」= 1 长者）。已含权益同上：同行已有的那类人的门票、精选票是已含；体验、联票、年卡、套票、夜游、讲解、交通、VIP 照常打分。**例外**：写明「16:00后入园」的夜场票（如「冰雪季夜场票(16:00后入园)」）只是晚入园的门票，全天入园票的订单已含，按已含权益排除；没写入园时间的夜场（活动场次）照常打分。
 - 库存：`stock_status` 为 1 在售（系数 1.0），为空按在售（系数 0.85），其他值按售罄否决。
 - 没有推荐时话术可以引导买某张票（如「下次带老人来，老人票 100 元」），金额必须是候选里的票价或说明里的金额。
 
@@ -37,7 +37,20 @@ python scripts/new_sample.py REC --raw 推荐请求.jsonl --tickets 票种.csv -
 | 话术 | 不写同行人数（「带1名儿童」「1大1小出行」「独自一人」），引用票名原文不算；全部是已含权益时就是「没有推荐」：话术说清已买的票够这次游玩，引导下次再来时提前预订 |
 | 重复请求 | 同一游客、同一天、同一张核销票出现两个 `request_id` 的，两条都在 `data_flags` 上报「其他：疑似重复请求」 |
 
-`new_sample.py` 生成 REC 骨架时会打印哪张是触发票、哪些是已含权益的同园入园票；`validate.py` 对这几条都会拦（漏排除已含权益、同行人数存疑没上报、话术写同行人数）。
+`new_sample.py` 生成 REC 骨架时，第 ② 步按候选逐项生成，**程序能定的一票否决直接写好**（触发票「重复消费」、已含权益、售罄、只给同行里没有的那类人用的入园票「客群不符」），只留要判断的项给你写，预填项不要改；写完用 `validate.py --fix --write` 让程序重算每维得分、总分、分差和次优，把 calc 改回协议结构、第 ③ 步补列漏掉的不推项、修正 quote 格式（判断和话术不动），再看剩下的问题。`validate.py` 对这几条都会拦（漏排除已含权益、同行人数存疑没上报、话术写同行人数）。
+
+**整批流程**（输入：原始流水 `raw.jsonl` 一行一条 + 携程票种表 `ods_prd_scenic_tickets_d_f` 导出的 CSV，UTF-8 / GBK 都行；不依赖工作台）：
+
+```bash
+python scripts/new_sample.py REC --raw raw.jsonl --tickets 票种.csv -o 待标.jsonl     # 骨架 + 预填，打印每条已判 / 待判
+python scripts/validate.py 已标.jsonl --fix --write 已标_修正.jsonl                    # 程序修算术和格式，再质检
+python scripts/render.py 已标_修正.jsonl -o 训练.jsonl                                 # 只导出通过的
+```
+
+景区 ID 在票种表里找不到的请求不挂票种（只按 ID 匹配，不按名称猜），只在原始可售列表里推。用模型批量标时这几条最容易错：
+- 第 ④ 步 `calc` 结构固定：`{"target_id", "terms": [{"name": "客群", "weight": 40, "coef", "value", "basis"}, 痛点 / 库存 / 价格], "result", "compare": {"runner_up_id", "runner_up_score", "gap", "status"}}`，别换字段名（`--fix` 能改回常见别名，但别依赖它）。
+- `summary` 120~180 字：游客与已购一句、否决概况一句（不逐个列编号）、推荐理由和总分一句、次优与分差一句。
+- 痛点系数和话术只认票种说明原文（`ticket_desc` / `suitable_people_desc` / 标签）：说明没写「坐着玩」「省力」就不能这么写，也不能据此把痛点系数打满（实测出现过，脚本查不出，审核要看）。
 
 > 客户 PPT（第 24~27 页）的场景是「购基础票后、游玩前」加购关联产品（示例订单已支付、游玩日期在下单之后），库存是套票、联票、夜场、讲解器这类关联产品。上游现在用核销事件、库存只有同园入园票的各渠道版本，按上面的规则大多是「没有推荐」，这是数据问题，不要硬凑推荐；上游改动见 `docs/REC上游取数改动说明.md`（工作台仓库）。
 
