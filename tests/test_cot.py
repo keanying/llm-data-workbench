@@ -270,11 +270,11 @@ def _rec_with_tickets(decision="没有推荐", pitch=None, stock_status="1"):
     concl["conclusion"] = "重复消费：11；已含权益：12、13、901；客群不符：14、902；售罄：904。"
     if decision == "推荐":
         items.append(it("903", "推"))
-        terms = [{"name": n, "weight": w, "coef": 1.0, "value": float(w)} for n, w in (("客群", 40), ("痛点", 30), ("库存", 15), ("价格", 15))]
-        s["reasoning_content"]["steps"][2]["calc"] = {"target_id": "903", "terms": terms, "result": 100.0,
+        terms = [{"name": n, "weight": w, "coef": c, "value": w * c} for n, w, c in (("客群", 40, 0.6), ("痛点", 30, 1.0), ("库存", 15, 1.0), ("价格", 15, 1.0))]
+        s["reasoning_content"]["steps"][2]["calc"] = {"target_id": "903", "terms": terms, "result": 84.0,  # 903 不限人群：泛化客群 0.6
                                                        "compare": {"runner_up_id": None, "runner_up_score": None, "gap": None, "status": "无次优"}}
         s["content"] = {"decision": "推荐", "recommend": {"product_id": "903", "ticket_id": "903", "product_name": "夜游", "ticket_name": "夜游票",
-                                                          "price_anchor": 80.0, "score": 100.0}, "runner_up": None,
+                                                          "price_anchor": 80.0, "score": 84.0}, "runner_up": None,
                         "pitch": pitch or "白天玩累了也别急着走，夜游票 19:00 入园，含灯光秀，加购 80 元就能把这一天延长到晚上。现在就加购夜游票吧。"}
     else:
         items.append(it("903", "不推", "客群不符"))
@@ -334,6 +334,11 @@ def test_rec_scenic_tickets_rules():
     # 推荐携程夜游票：产品名取票组名、价格锚点取 ticket_price_num、说明里的金额也能写；在售 1.0，状态未知 0.85
     rec, _ = _rec_with_tickets("推荐")
     assert cot.check_rec(rec, tpl) == ([], [])
+    full = copy.deepcopy(rec)  # 不限人群的票客群系数写成 1.0：协议 5.4 泛化客群只能 0.6
+    t0 = full["reasoning_content"]["steps"][2]["calc"]["terms"][0]
+    t0.update(coef=1.0, value=40.0)
+    full["reasoning_content"]["steps"][2]["calc"]["result"] = full["content"]["recommend"]["score"] = 100.0
+    assert any("「客群」系数应为 0.6" in e for e in cot.check_rec(full, tpl)[0])
     bad = copy.deepcopy(rec)
     bad["content"]["recommend"]["product_name"] = "某乐园"
     assert "推荐品名称与库存不一致" in cot.check_rec(bad, tpl)[0]
