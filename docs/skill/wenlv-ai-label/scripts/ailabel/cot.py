@@ -329,6 +329,7 @@ REC_BANNED = ["第一", "唯一", "独家", "顶级", "限时", "仅剩", "抢�
 REC_ABSOLUTE = re.compile(r"最(便宜|低价?|划算|美|好|佳|全|强|优|热门?|火|大|值|棒|受欢迎|超值)|最后\d*(张|个|名|份|天)")
 REC_PROFILE_LEAK = ["价格敏感", "会员等级", "V1", "V2", "V3", "画像", "标签"]
 REC_CTA = ["加入行程", "下单", "点击", "预订", "购买", "立即", "现在就", "加购"]
+REC_AGE_UNKNOWN = re.compile(r"未登记|没登记|没有登记|未填|无法核对|无法确认|不能确认|无法判断|不详|未知|不清楚|没法核对")
 REC_NONE_GUIDE = ["基础票", "门票", "下次", "再来", "改天", "下回"]  # 没有推荐时话术要引导买基础票或下次再来
 REC_COEF = {"客群": {1.0, 0.6}, "痛点": {1.0, 0.5, 0.0}}
 
@@ -629,6 +630,9 @@ def check_rec(sample, tpl):
     items = {it["target_id"]: it for it in steps["traverse"]["items"]}
     yes = [i for i in items.values() if i["verdict"] == "推"]
     no = [i for i in items.values() if i["verdict"] == "不推"]
+    for i in no:  # 年龄 / 身高没登记只是没法核对，不是不符：不能拿来一票否决（照常打分，话术提醒以说明为准）
+        if i.get("reason_code") == "年龄不符" and REC_AGE_UNKNOWN.search(str(i.get("reason") or "")):
+            errs.append(f"{i['target_id']} 判「年龄不符」的理由是年龄 / 身高没登记、无法核对：没登记不算不符，不能一票否决，要照常打分")
     for tid, p in prods.items():
         it = items.get(tid)
         if not it:

@@ -347,6 +347,8 @@ def test_rec_scenic_tickets_rules():
     it903 = next(i for i in left["reasoning_content"]["steps"][0]["items"] if i["target_id"] == "903")
     it903.update(reason_code="评分较低")
     assert any("903 没被一票否决，不能「没有推荐」" in e for e in cot.check_rec(left, tpl)[0])
+    it903.update(reason_code="年龄不符", reason="说明限 7 周岁以上，同行儿童年龄未登记，无法核对")
+    assert any("903 判「年龄不符」的理由是年龄 / 身高没登记" in e for e in cot.check_rec(left, tpl)[0])
     # 没有推荐时引导买票可以写票价，但要是候选里的价格
     ok, _ = _rec_with_tickets(pitch="这次买的「【秋假】1大1小亲子票」已经含入园。下次带家里老人一起来，老人票 100 元，记得提前预订门票。")
     assert cot.check_rec(ok, tpl) == ([], [])
