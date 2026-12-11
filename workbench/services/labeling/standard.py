@@ -116,6 +116,24 @@ def _norm_name(n):
 
 
 # ---------------------------------------------------------------- 路径：在 raw / prelabel 里取值
+def _ref_hint(std, ref):
+    """引用取不到时给个方向：按 [键=值] 找这一项实际在哪个列表（REC：raw.available_products / knowledge.scenic_tickets），或这一项有哪些字段。"""
+    m = re.match(r"(\w+)\[(\w+)=([^\]]+)\]\.?(\w*)", ref or "")
+    if not m:
+        return ""
+    root, key, val, field = m.groups()
+    homes = (("available_products", std.get("raw") or {}, "raw"), ("scenic_tickets", std.get("knowledge") or {}, "knowledge"))
+    for name, base, typ in homes:
+        hit = next((x for x in base.get(name) or [] if isinstance(x, dict) and str(x.get(key)) == val), None)
+        if hit is None:
+            continue
+        if name != root:
+            return f"：{val} 在 {typ} 的 {name} 里，type 写 {typ}，ref 写 {name}[{key}={val}].字段（字段名以那里为准：{'、'.join(list(hit)[:12])}）"
+        if field and field not in hit:
+            return f"：这一项没有字段 {field}，可用的有 {'、'.join(list(hit)[:15])}"
+    return ""
+
+
 _MISSING = object()  # get_path 不给 default 时：取不到就抛 KeyError
 _ABSENT = object()   # validate 用：取不到返回它
 _TOKEN = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
@@ -358,7 +376,7 @@ def validate(std):
                 if val is _ABSENT and t == "knowledge":  # raw 之外补充的资料（REC 的携程票种 knowledge.scenic_tickets）
                     val = get_path(std.get("knowledge") or {}, ref, _ABSENT)
                 if val is _ABSENT:
-                    problems.append(f"MM4 第 {s.get('no')} 步引用的 {t} 路径「{ref}」取不到")
+                    problems.append(f"MM4 第 {s.get('no')} 步引用的 {t} 路径「{ref}」取不到" + _ref_hint(std, ref))
                 elif not _quote_ok(val, e.get("quote")):
                     problems.append(f"MM4 第 {s.get('no')} 步引用 {ref} 的 quote「{e.get('quote')}」不是该处原文")
                 elif t != "prelabel" and ref.split(".")[0].split("[")[0] in set(std.get("raw_hidden") or []):

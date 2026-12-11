@@ -406,6 +406,23 @@ def test_rec_prefill_and_autofix():
     assert calc["result"] == DEMO["reasoning"]["steps"][3]["calc"]["result"] == std["output"]["recommend"]["score"] and changes
     assert std["output"]["pitch"] == DEMO["output"]["pitch"] and e0 == DEMO["reasoning"]["steps"][0]["evidence"] and num
     assert cot.rec_autofix(copy.deepcopy(DEMO)) == []
+    # 规则能算出来的系数（库存、价格）写错：按规则改回，分数跟着重算
+    std = copy.deepcopy(DEMO)
+    terms = std["reasoning"]["steps"][3]["calc"]["terms"]
+    want = {t["name"]: t["coef"] for t in terms}
+    for t in terms:
+        if t["name"] in ("库存", "价格"):
+            t["coef"] = 0.4 if t["coef"] != 0.4 else 1.0
+    ch = cot.rec_autofix(std)
+    assert {t["name"]: t["coef"] for t in terms} == want and any("系数按规则改为" in c for c in ch)
+    assert standard.validate(std) == []
+    # 引用路径取不到：报错说明这个编号实际在哪个列表 / 这一项有哪些字段
+    std = copy.deepcopy(DEMO)
+    tid = std["raw"]["available_products"][0]["ticket_id"]
+    std["reasoning"]["steps"][4]["evidence"].append({"type": "knowledge", "ref": f"scenic_tickets[ticket_id={tid}].ticket_desc", "quote": "x"})
+    std["reasoning"]["steps"][4]["evidence"].append({"type": "raw", "ref": f"available_products[ticket_id={tid}].no_such", "quote": "x"})
+    msgs = [m for m in standard.validate(std) if m.startswith("MM4")]
+    assert any("在 raw 的 available_products 里" in m for m in msgs) and any("没有字段 no_such" in m for m in msgs)
     # 长说明里两段原文调了顺序：quote 换成原文里覆盖这几段的那一整段
     std = copy.deepcopy(DEMO)
     prod = std["raw"]["available_products"][0]
