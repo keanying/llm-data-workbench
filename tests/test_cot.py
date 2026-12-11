@@ -592,6 +592,18 @@ def test_skill_label_rec_offline(tmp_path, capsys, monkeypatch):
     fake = Fake2()
     std, probs, _ = lr.label_one(fake, lr.load_refs(), skel, 4, lambda m: None)
     assert probs == [] and fake.short >= 1 and std["output"]["pitch"] == DEMO["output"]["pitch"]
+    # 程序按规则改了系数、总分变了，正文还写着模型原来的总分：交回模型同步
+    stale = copy.deepcopy(answer)
+    calc = stale["steps"][3]["calc"]
+    price = next(t for t in calc["terms"] if t["name"] == "价格")
+    old = calc["result"] + 15 * (1 - price["coef"]) if price["coef"] < 1 else calc["result"] - 15 * 0.3
+    price.update(coef=1.0 if price["coef"] < 1 else 0.7, value=15 * (1.0 if price["coef"] < 1 else 0.7))
+    calc["result"] = old
+    stale["steps"][3]["content"] = f"推荐总分 {old:g} 分。"
+    got = lr.assemble(skel, stale)
+    if abs(got["reasoning"]["steps"][3]["calc"]["result"] - old) > 0.01:
+        assert any(f"总分从 {old:g} 改成了" in x for x in got.pop("_stale"))
+    assert lr.assemble(skel, copy.deepcopy(answer)).pop("_stale") == []
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     with __import__("pytest").raises(SystemExit):
         lr.Model(lr.argparse.Namespace(base_url="http://127.0.0.1:9", model="m", timeout=1, extra={}, key_env="LLM_API_KEY"))

@@ -53,7 +53,7 @@ python scripts/render.py 已标_修正.jsonl -o 训练.jsonl                    
 LLM_API_KEY=… python scripts/label_rec.py --raw raw.jsonl --tickets 票种.csv -o 已标.jsonl --base-url https://ark.cn-beijing.volces.com/api/v3 --model <模型或接入点 ID>
 ```
 
-脚本只把每条第 ② 步的待判项、其余步骤和 output 交给模型，程序并回预填项、按 `--fix` 修算术和格式再质检，没过把问题交回重写（默认最多 4 版，8 路并发）；只剩字数超长时让模型只压缩那一段。中断后重跑同一命令接着标，加 `--redo-failed` 把没通过的重标，`--only` 只标指定样本。没通过的 `quality.needs_review = true`，问题在 `quality.flags`。
+脚本只把每条第 ② 步的待判项、其余步骤和 output 交给模型，程序并回预填项、按 `--fix` 修算术和格式再质检，没过把问题交回重写（默认最多 4 版，8 路并发）；只剩字数超长时让模型只压缩那一段。程序按规则改了系数、总分或分差变了，而第 ④ 步正文 / summary 还写着原来的数时，也交回模型同步改。中断后重跑同一命令接着标，加 `--redo-failed` 把没通过的重标，`--only` 只标指定样本。没通过的 `quality.needs_review = true`，问题在 `quality.flags`。
 
 景区 ID 在票种表里找不到的请求不挂票种（只按 ID 匹配，不按名称猜），只在原始可售列表里推。用模型批量标时这几条最容易错：
 - 第 ④ 步 `calc` 结构固定：`{"target_id", "terms": [{"name": "客群", "weight": 40, "coef", "value", "basis"}, 痛点 / 库存 / 价格], "result", "compare": {"runner_up_id", "runner_up_score", "gap", "status"}}`，别换字段名（`--fix` 能改回常见别名，但别依赖它）。

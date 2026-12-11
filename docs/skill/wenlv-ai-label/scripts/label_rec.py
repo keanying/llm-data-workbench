@@ -158,8 +158,35 @@ def assemble(skel, js):
         if isinstance(f, dict) and f not in keep:
             keep.append(f)
     std["meta"].update(data_flags=keep, tags=js.get("tags") or [], difficulty=js.get("difficulty") or "中", notes=js.get("notes") or "")
+    before = _scores(std)
     cot.rec_autofix(std)
+    std["_stale"] = _stale(std, before)
     return std
+
+
+def _scores(std):
+    """第 ④ 步 calc 的总分、次优分、分差（先按别名写法归一，不改分数）。"""
+    s4 = next((s for s in std["reasoning"]["steps"] if isinstance(s.get("calc"), dict)), None)
+    if not s4:
+        return {}
+    calc, _ = cot.rec_calc_normalize(copy.deepcopy(s4["calc"]), std.get("output") or {})
+    cmp_ = (calc or {}).get("compare") or {}
+    return {"总分": (calc or {}).get("result"), "次优分": cmp_.get("runner_up_score"), "分差": cmp_.get("gap")}
+
+
+def _stale(std, before):
+    """程序按规则重算后分数变了，第 ④ 步正文 / summary 还写着模型原来的数：交回模型同步（只认「X 分」「分差 X」这种写法）。"""
+    after = _scores(std)
+    txt = " ".join([str(s.get("content") or "") for s in std["reasoning"]["steps"] if isinstance(s.get("calc"), dict)] + [str(std["reasoning"].get("summary") or "")])
+    out = []
+    for k, old in before.items():
+        new = after.get(k)
+        if not isinstance(old, (int, float)) or not isinstance(new, (int, float)) or abs(old - new) < 0.01:
+            continue
+        o = f"{old:g}"
+        if re.search(rf"(?<![\d.]){re.escape(o)}\s*分" if k != "分差" else rf"分差\s*(?:为|是)?\s*{re.escape(o)}(?![\d.])", txt):
+            out.append(f"程序按规则把{k}从 {o} 改成了 {new:g}（系数按协议 5.4 定），第 ④ 步正文和 summary 里的{k}、分差、接近 / 正常要跟着改成 {new:g}")
+    return out
 
 
 class Model:
@@ -240,7 +267,8 @@ def label_one(model, refs, skel, tries, log):
             probs = (probs or []) + ["上一版输出不是合法 JSON：只输出一个 JSON 对象，字符串里需要引号时用「」"] if isinstance(e, ValueError) else probs
             continue
         std = assemble(skel, js if isinstance(js, dict) else {})
-        probs = problems_of(std)
+        stale = std.pop("_stale", [])
+        probs = problems_of(std) + stale
         log(f"  {sid} 第{k + 1}版 问题 {len(probs)}")
         fixable = not probs or only_length(probs)  # 只剩字数问题的一版程序能压缩，比问题数更少但要模型改的那版好
         if best is None or fixable or len(probs) < len(best[1]):
