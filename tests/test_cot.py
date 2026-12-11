@@ -400,6 +400,31 @@ def test_rec_prefill_and_autofix():
     assert cot.rec_autofix(copy.deepcopy(DEMO)) == []
 
 
+def test_rec_autofix_calc_aliases_and_step3():
+    """模型自起字段名的 calc（dims / dimensions、recommend 包一层、runner_up 嵌套）改回协议结构；第 ③ 步漏列的不推项按归因码补上；推的项去掉 null 归因码。"""
+    std = copy.deepcopy(DEMO)
+    calc = std["reasoning"]["steps"][3]["calc"]
+    cmp_ = calc["compare"]
+    alias = {"recommend": {"ticket_id": calc["target_id"], "dims": [{"dim": t["name"], "weight": t["weight"], "coef": t["coef"], "basis": t.get("basis", "")}
+                                                                    for t in calc["terms"]], "total": 0},
+             "compare": {"runner_up": {"ticket_id": cmp_["runner_up_id"], "score": cmp_["runner_up_score"]}, "gap": cmp_["gap"], "level": cmp_["status"]}}
+    std["reasoning"]["steps"][3]["calc"] = alias
+    no = [it for it in std["reasoning"]["steps"][1]["items"] if it["verdict"] == "不推"]
+    std["reasoning"]["steps"][2]["content"] = std["reasoning"]["steps"][2]["content"].replace(no[-1]["target_id"], "")
+    yes = next(it for it in std["reasoning"]["steps"][1]["items"] if it["verdict"] == "推")
+    yes["reason_code"] = None
+    changes = cot.rec_autofix(std)
+    got = std["reasoning"]["steps"][3]["calc"]
+    assert [t["name"] for t in got["terms"]] == [t["name"] for t in calc["terms"]] and got["result"] == calc["result"]
+    assert got["target_id"] == calc["target_id"] and got["compare"] == cmp_
+    assert no[-1]["target_id"] in std["reasoning"]["steps"][2]["content"] and "reason_code" not in yes
+    assert any("补列" in c for c in changes) and standard.validate(std) == []
+    # 没有推荐时骨架留下的空 calc 清成 null
+    blank = {"target_id": "", "terms": [{"name": "", "weight": None, "coef": None, "value": None, "basis": ""}], "result": 0,
+             "compare": {"runner_up_id": None, "runner_up_score": None, "gap": None, "status": ""}}
+    assert cot.rec_calc_normalize(blank, {"decision": "没有推荐", "recommend": None})[0] is None
+
+
 def test_skill_scripts_tickets_prefill_and_fix(tmp_path):
     """skill 脚本：new_sample.py REC --tickets 从票种 CSV 生成骨架（raw 原样、票种在 knowledge、第 ② 步预填）；validate.py --fix 另存修正后的样本。"""
     import csv

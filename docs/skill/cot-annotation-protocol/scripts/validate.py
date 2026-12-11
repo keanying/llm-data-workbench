@@ -594,6 +594,77 @@ def rec_prefill(inp):
     return items, fixed
 
 
+REC_CALC_STATUS = ("正常", "接近", "无次优")
+
+
+def _first(d, *keys):
+    for k in keys:
+        if isinstance(d, dict) and d.get(k) not in (None, ""):
+            return d[k]
+    return None
+
+
+def rec_calc_normalize(calc, out):
+    """第 ④ 步 calc 的别名写法 → 协议结构（只改字段名和嵌套，不改分数）：维度列表 dimensions / dims / scores → terms，
+    维度名 dim / dimension → name；recommend 包一层、candidates / items 列表的取推荐那一项；runner_up 各种写法 → compare。
+    没有推荐时骨架留下的空 calc 清成 null。返回 (calc, 改了什么 或 "")。"""
+    rcm = out.get("recommend") if isinstance(out.get("recommend"), dict) else None
+    terms = calc.get("terms")
+    blank = isinstance(terms, list) and all(isinstance(t, dict) and not t.get("name") and t.get("value") is None for t in terms)
+    if not rcm and blank:
+        return None, "是空占位，没有推荐时不写 calc"
+    if isinstance(terms, list) and terms and all(isinstance(t, dict) and set(t) <= {"name", "weight", "coef", "value", "basis"} for t in terms) \
+            and set(calc) <= {"target_id", "expr", "terms", "result", "unit", "checks", "compare"} \
+            and set(calc.get("compare") or {}) <= {"runner_up_id", "runner_up_score", "gap", "status"}:
+        return calc, ""
+    want = str(_first(rcm, "ticket_id", "product_id") or "") if rcm else ""
+    body = calc
+    if isinstance(calc.get("recommend"), dict):
+        body = calc["recommend"]
+    else:
+        for k in ("candidates", "items"):
+            lst = calc.get(k)
+            if isinstance(lst, list) and lst and all(isinstance(x, dict) for x in lst):
+                body = next((x for x in lst if str(_first(x, "target_id", "ticket_id", "product_id")) == want), lst[0])
+                break
+    dims = next((body[k] for k in ("terms", "dimensions", "dims", "scores") if isinstance(body.get(k), list)), None)
+    if dims is None:
+        return calc, ""
+    new_terms = []
+    for t in dims:
+        if not isinstance(t, dict):
+            return calc, ""
+        nt = {"name": str(_first(t, "name", "dim", "dimension") or "")}
+        for k in ("weight", "coef", "value"):
+            if isinstance(t.get(k), (int, float)) and not isinstance(t.get(k), bool):
+                nt[k] = t[k]
+        if t.get("basis"):
+            nt["basis"] = str(t["basis"])
+        nt.setdefault("value", 0)
+        new_terms.append(nt)
+    res = {"target_id": str(_first(body, "target_id", "ticket_id", "product_id") or _first(calc, "target_id", "ticket_id", "product_id") or want),
+           "terms": new_terms}
+    total = _first(body, "result", "total", "score")
+    res["result"] = total if isinstance(total, (int, float, str)) else 0
+    for k in ("expr", "unit", "checks"):
+        if k in calc:
+            res[k] = calc[k]
+    cmp_src = calc.get("compare") if isinstance(calc.get("compare"), dict) else {}
+    ru = cmp_src.get("runner_up") if isinstance(cmp_src.get("runner_up"), dict) else calc.get("runner_up") if isinstance(calc.get("runner_up"), dict) else {}
+    ru_id = _first(cmp_src, "runner_up_id", "runner_up_ticket_id") or _first(ru, "ticket_id", "target_id", "product_id")
+    ru_score = _first(cmp_src, "runner_up_score") if _first(cmp_src, "runner_up_score") is not None else _first(ru, "score")
+    gap = _first(cmp_src, "gap") if _first(cmp_src, "gap") is not None else _first(ru, "gap")
+    status = next((v for d in (cmp_src, ru) for v in d.values() if v in REC_CALC_STATUS), None) if (cmp_src or ru) else None
+    if ru_id is None:
+        status = "无次优"
+    elif status not in ("正常", "接近"):
+        status = "接近" if isinstance(gap, (int, float)) and gap < 10 else "正常"
+    res["compare"] = {"runner_up_id": None if ru_id is None else str(ru_id),
+                      "runner_up_score": ru_score if isinstance(ru_score, (int, float)) else None,
+                      "gap": gap if isinstance(gap, (int, float)) and ru_id is not None else None, "status": status}
+    return res, "按协议结构改写（terms / result / compare）"
+
+
 def rec_autofix(std):
     """REC 标准 JSON 的机械修正（不改判断）：程序能定的一票否决按预填覆盖；第 ④ 步每维 value = 权重×系数、总分 = 求和、
     recommend.score = 总分、分差 = 总分 − 次优分、接近 / 正常按分差、runner_up 的 score / gap 跟第 ④ 步一致；数字字段的 quote 写成原值。
@@ -612,6 +683,27 @@ def rec_autofix(std):
             if tid in fixed and (it.get("verdict"), it.get("reason_code")) != (pre[tid]["verdict"], pre[tid]["reason_code"]):
                 changes.append(f"{tid} 按程序判定改为 不推·{pre[tid]['reason_code']}（原 {it.get('verdict')}·{it.get('reason_code')}）")
                 steps[1]["items"][i] = dict(pre[tid])
+    if len(steps) > 1 and isinstance(steps[1].get("items"), list):
+        for it in steps[1]["items"]:
+            if isinstance(it, dict) and "reason_code" in it and it["reason_code"] is None:
+                del it["reason_code"]  # 推的项不写归因码
+    if len(steps) > 2 and isinstance(steps[1].get("items"), list) and isinstance(steps[2].get("content"), str):
+        miss = {}
+        for it in steps[1]["items"]:  # 第 ③ 步按归因码列全第 ② 步的不推项（只补漏列的，不改已写的）
+            if isinstance(it, dict) and it.get("verdict") == "不推":
+                tid, code = str(it.get("target_id")), it.get("reason_code") or "其他"
+                if tid not in steps[2]["content"] or code not in steps[2]["content"]:
+                    miss.setdefault(code, []).append(tid)
+        if miss:
+            add = "；".join(f"{c}：{'、'.join(ts)}" for c, ts in miss.items())
+            steps[2]["content"] = steps[2]["content"].rstrip("。； ") + f"。补列（与第 ② 步一致）——{add}。"
+            changes.append(f"第 3 步补列 {add}")
+    for s in steps:
+        if isinstance(s.get("calc"), dict):
+            c, why = rec_calc_normalize(s["calc"], out)
+            if why:
+                changes.append(f"第 {s.get('no')} 步 calc {why}")
+                s["calc"] = c
     calc = next((s.get("calc") for s in steps if isinstance(s.get("calc"), dict) and s["calc"].get("terms")), None)
     if calc:
         for t in calc["terms"]:
