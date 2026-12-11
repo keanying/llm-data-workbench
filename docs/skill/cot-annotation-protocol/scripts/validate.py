@@ -126,10 +126,15 @@ def rec_price_coef(price, sensitivity, on_sale):
 
 
 # 修订 1.2.2（2026-12）：上游同行人数按实名游客汇总，一张「1大1小」这类多人票带进来的人可能没登记（人数偏少、儿童没有年龄）；
-# 触发票（trigger_product）就是本次已购的票：按票名算票面人数，和画像同行人数逐项取大；核销 / 已购 / 预定后，
-# 触发票已经覆盖的同园普通入园票不再推（已含权益）。夜场、演出、讲解、餐饮、索道等附加项目不算同一权益。
+# 触发票（trigger_product）就是本次已购的票：按票名算票面人数，和画像同行人数逐项取大；核销 / 已购 / 预定后，同行里有的那类人
+# （成人 / 儿童 / 长者），同园的普通入园票一律算已含（已含权益）——同行按整笔订单统计，触发票只是订单里 idx 最小那位的票，
+# 订单里其他人的票 raw 里看不到，不能按触发票的票面人数判断谁还没票。
+# 不算同一权益的（照常打分）：附加项目（夜场、演出、讲解、餐饮、索道……）；升级票（套票、联票、通票，或费用包含里有附加项目的票，
+# 客户示例里已买成人大门票仍推「含门票 + 儿童讲解 + 手工」的亲子研学套票）。
 REC_BOUGHT_EVENTS = ("核销", "已购", "预定", "预订", "购买")
 REC_ADDON = re.compile(r"夜场|夜游|演出|表演|讲解|导览|餐|索道|缆车|观光车|小火车|游船|船票|漂流|温泉|住宿|酒店|停车|寄存|年卡|次卡|研学|手工")
+REC_UPGRADE = re.compile(r"套票|联票|通票|一票通|全景")
+REC_ADMISSION = re.compile(r"门票|入园|大门|首道")  # 附加项目的票名里写明含门票的，也含入园
 # 话术不写同行人数：上游人数可能按票数算、不准，写出来也是暴露画像
 REC_COMPANION_LEAK = re.compile(r"\d+\s*(名|位|个)\s*(儿童|孩子|小孩|小朋友|老人|长者|成人|大人)|\d+\s*大\s*\d+\s*小|独自一人|一个人出行|独自出行")
 REC_KINDS = (("adult", "成人"), ("child", "儿童"), ("elder", "长者"))
@@ -183,23 +188,29 @@ def rec_companion(inp):
     return g, probs
 
 
+def rec_extra(p):
+    """附加项目或升级票（不是普通入园票）：票名、产品名命中附加项目 / 套票联票，或费用包含里有附加项目。"""
+    name = f"{p.get('ticket_name') or ''} {p.get('product_name') or ''}"
+    return bool(REC_ADDON.search(name) or REC_UPGRADE.search(name) or REC_ADDON.search(p.get("fee_include") or ""))
+
+
 def rec_covered(inp):
-    """核销 / 已购 / 预定后，触发票已含的同园普通入园票（已含权益）：触发票和候选都不是附加项目（REC_ADDON），候选票面上的每类人
-    同行里都有、且人数都在触发票覆盖的人数以内。返回 {产品编号: 触发票}。"""
+    """核销 / 已购 / 预定后，已含权益的同园普通入园票：触发票含入园（不是只有附加项目），候选是普通入园票（不是附加项目、升级票），
+    候选票面上的每类人同行里都有。人数不比：同行按整笔订单统计，订单里其他人的票 raw 里看不到。返回 {产品编号: 触发票}。"""
     tp = rec_trigger(inp)
-    if not tp or REC_ADDON.search(tp.get("ticket_name") or ""):
+    if not tp:
         return {}
-    face = rec_ticket_face(tp.get("ticket_name"))
-    if not face["known"]:
-        return {}
+    tname = f"{tp.get('ticket_name') or ''} {tp.get('product_name') or ''}"
+    if REC_ADDON.search(tname) and not (REC_ADMISSION.search(tname) or REC_UPGRADE.search(tname)):
+        return {}  # 只买了夜场、演出这类附加项目，没含白天入园
     g, _ = rec_companion(inp)
     out = {}
     for p in inp.get("available_products") or []:
-        if p is tp or REC_ADDON.search(p.get("ticket_name") or ""):
+        if p is tp or rec_extra(p):
             continue
         f = rec_ticket_face(p.get("ticket_name"))
         kinds = [k for k, _ in REC_KINDS if f[k]]
-        if f["known"] and kinds and all(1 <= g[k] <= face[k] for k in kinds):
+        if f["known"] and kinds and all(g[k] >= 1 for k in kinds):
             out[item_key(p)] = tp
     return out
 
@@ -232,7 +243,7 @@ def check_rec(sample, tpl):
         if tid in purchased and it["verdict"] != "不推":
             errs.append(f"{tid} 已购却未排除（重复消费）")
         elif tid in covered and it["verdict"] != "不推":
-            errs.append(f"{tid} 是同园的入园票，本次已购的「{covered[tid].get('ticket_name')}」已含这些人的入园，应按「已含权益」排除")
+            errs.append(f"{tid} 是同园的普通入园票，本次已购「{covered[tid].get('ticket_name')}」的订单已含同行这些人的入园，应按「已含权益」排除")
     if len(prods) >= 3 and len(no) < 2:
         errs.append("至少需排除 2 个产品")
     concl3 = steps["exclusion"]["conclusion"]

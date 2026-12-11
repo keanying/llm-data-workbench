@@ -196,7 +196,7 @@ def test_rec_ticket_face_trigger_and_covered():
     assert g["child"] == 1 and "画像同行人数偏少" in probs[0]
     tpl = cot.templates()["REC"]
     errs, _ = cot.check_rec(s, tpl)
-    assert any("12 是同园的入园票" in e for e in errs) and any("同行人数存疑没上报" in e for e in errs)
+    assert any("12 是同园的普通入园票" in e for e in errs) and any("同行人数存疑没上报" in e for e in errs)
     flag = {"code": "数据矛盾", "target_id": None, "note": "同行人数存疑：儿童没有登记年龄"}
     errs, _ = cot.check_rec(_rec_after_checkin(False, flags=[flag]), tpl)
     assert errs == []
@@ -217,3 +217,18 @@ def test_rec_after_checkin_skill_matches_workbench():
     tpl = cot.templates()["REC"]
     for s in (_rec_after_checkin(), _rec_after_checkin(False), _rec_after_checkin(False, pitch="带1名儿童出行，下次再来记得提前预订门票。")):
         assert validate.check_rec(s, tpl) == cot.check_rec(s, tpl)
+
+
+def test_rec_covered_by_order_not_by_ticket_face():
+    """已含权益按整笔订单算：同行里有的那类人，同园普通入园票都算已含（触发票只是订单里一张，其他人的票 raw 里没有）；
+    套票、联票、费用包含有附加项目的升级票和夜场等附加项目照常打分（客户示例：已买成人大门票仍推亲子研学套票）；只买了夜场的不含白天入园。"""
+    P = lambda tid, name, grp, **kw: dict({"product_id": tid, "product_name": "某景区", "ticket_id": tid, "ticket_name": name, "ticket_price": 100.0,
+                                           "ticket_stock": 500, "applicable_tourist_group_name": grp}, **kw)
+    up = {"companion_adult_num": 2, "companion_child_num": 1, "companion_elder_num": 0, "companion_child_age": [7]}
+    prods = [P(1, "1大1小亲子票", "亲子家庭"), P(2, "全价票", "全客群"), P(3, "儿童票", "亲子家庭"), P(4, "全景深度游联票", "成人"),
+             P(5, "亲子研学票", "亲子家庭", fee_include="门票+儿童讲解+手工材料"), P(6, "长者优惠票", "银发游"), P(7, "夜场灯光秀专场票", "情侣/朋友")]
+    inp = {"trigger_event": "核销", "trigger_product": {"product_id": 1, "ticket_id": 1}, "user_profile": up, "available_products": prods}
+    assert set(cot.rec_covered(inp)) == {"2", "3"}  # 2 个大人：触发票票面只有 1 大，另一位的票在同一订单里，全价票照样算已含
+    night = dict(inp, trigger_product={"product_id": 7, "ticket_id": 7})
+    assert cot.rec_covered(night) == {}  # 只买了夜场，白天入园票不算已含
+    assert cot.rec_extra(P(8, "门票+索道套票", "全客群")) and not cot.rec_extra(P(9, "【常规】美团成人票(随买随用)", "成人"))
