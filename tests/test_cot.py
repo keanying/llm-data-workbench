@@ -185,6 +185,7 @@ def test_rec_ticket_face_trigger_and_covered():
     assert face("情侣双人票") == {"adult": 2, "known": True} and face("家庭套票") == {}
     assert face("儿童票(美团自营随买随用)") == {"child": 1, "known": True} and face("长者票") == {"elder": 1, "known": True}
     assert face("【常规】美团大学生票(随买随用)") == face("【常规】全价(抖音期票)") == {"adult": 1, "known": True}
+    assert face("【遛娃节】大童|半价随买随用(美团期票)") == face("【遛娃节】小童|半价随买随用(新微信扫码)") == {"child": 1, "known": True}
     s = _rec_after_checkin()
     inp = s["input"]
     assert cot.item_key(cot.rec_trigger(inp)) == "11" and set(cot.rec_covered(inp)) == {"12", "13"}
@@ -196,7 +197,7 @@ def test_rec_ticket_face_trigger_and_covered():
     assert g["child"] == 1 and "画像同行人数偏少" in probs[0]
     tpl = cot.templates()["REC"]
     errs, _ = cot.check_rec(s, tpl)
-    assert any("12 是同园的入园票" in e for e in errs) and any("同行人数存疑没上报" in e for e in errs)
+    assert any("12 是同园的普通入园票" in e for e in errs) and any("同行人数存疑没上报" in e for e in errs)
     flag = {"code": "数据矛盾", "target_id": None, "note": "同行人数存疑：儿童没有登记年龄"}
     errs, _ = cot.check_rec(_rec_after_checkin(False, flags=[flag]), tpl)
     assert errs == []
@@ -217,3 +218,147 @@ def test_rec_after_checkin_skill_matches_workbench():
     tpl = cot.templates()["REC"]
     for s in (_rec_after_checkin(), _rec_after_checkin(False), _rec_after_checkin(False, pitch="带1名儿童出行，下次再来记得提前预订门票。")):
         assert validate.check_rec(s, tpl) == cot.check_rec(s, tpl)
+
+
+def test_rec_covered_by_order_not_by_ticket_face():
+    """已含权益按整笔订单算：同行里有的那类人，同园普通入园票都算已含（触发票只是订单里一张，其他人的票 raw 里没有）；
+    套票、联票、费用包含有附加项目的升级票和夜场等附加项目照常打分（客户示例：已买成人大门票仍推亲子研学套票）；只买了夜场的不含白天入园。"""
+    P = lambda tid, name, grp, **kw: dict({"product_id": tid, "product_name": "某景区", "ticket_id": tid, "ticket_name": name, "ticket_price": 100.0,
+                                           "ticket_stock": 500, "applicable_tourist_group_name": grp}, **kw)
+    up = {"companion_adult_num": 2, "companion_child_num": 1, "companion_elder_num": 0, "companion_child_age": [7]}
+    prods = [P(1, "1大1小亲子票", "亲子家庭"), P(2, "全价票", "全客群"), P(3, "儿童票", "亲子家庭"), P(4, "全景深度游联票", "成人"),
+             P(5, "亲子研学票", "亲子家庭", fee_include="门票+儿童讲解+手工材料"), P(6, "长者优惠票", "银发游"), P(7, "夜场灯光秀专场票", "情侣/朋友")]
+    inp = {"trigger_event": "核销", "trigger_product": {"product_id": 1, "ticket_id": 1}, "user_profile": up, "available_products": prods}
+    assert set(cot.rec_covered(inp)) == {"2", "3"}  # 2 个大人：触发票票面只有 1 大，另一位的票在同一订单里，全价票照样算已含
+    night = dict(inp, trigger_product={"product_id": 7, "ticket_id": 7})
+    assert cot.rec_covered(night) == {}  # 只买了夜场，白天入园票不算已含
+    # 只买了游船：含同一个游船项目的组合票算已含（客户 PPT「已购产品不再推」）；不含游船的桨板、含游船的套票照常打分
+    boat = [P(21, "汉仙湖游船票(线上)", "全客群"), P(22, "汉仙湖游船票+景区交通", "全客群"), P(23, "汉仙山+汉仙湖+游船(套票)", "全客群"),
+            P(24, "桨板/皮划艇(单人票)", "独自旅行")]
+    one = {"companion_adult_num": 1, "companion_child_num": 0, "companion_elder_num": 0, "companion_child_age": []}
+    binp = {"trigger_event": "核销", "trigger_product": {"product_id": 21, "ticket_id": 21}, "user_profile": one, "available_products": boat}
+    assert set(cot.rec_covered(binp)) == {"22"}
+    assert cot.rec_extra(P(8, "门票+索道套票", "全客群")) and not cot.rec_extra(P(9, "【常规】美团成人票(随买随用)", "成人"))
+
+
+def _ticket_rows():
+    """构造的票种表导出行（ods_prd_scenic_tickets_d_f，CSV 读出来全是字符串）。"""
+    base = {"ticket_type": "1", "ticket_type_name": "门票", "ticket_group_name": "全天票", "is_free_flag": "0", "is_main_ticket_flag": "1", "stock_status": "1",
+            "advance_booking_days": "0", "yearly_sale_count": "100", "refund_tag": "无忧退", "create_time": "2026-12-11 04:00:00", "ctrip_poi_id": "1"}
+    R = lambda sid, sname, tid, name, people, price, **kw: {**base, "scenic_id": sid, "scenic_name": sname, "ticket_id": tid, "ticket_name": name,
+                                                            "people_type": people, "ticket_price": price, "ticket_price_num": price, "product_id": tid,
+                                                            "ticket_desc": f"适用人群：{people}。 | 规则：随买随用", **kw}
+    return [R("SC1", "某乐园", "901", "成人票", "成人票", "200.00", yearly_sale_count="5000"),
+            R("SC1", "某乐园", "902", "老人票", "老人票", "100.00"),
+            R("SC1", "某乐园", "903", "夜游票", "不限人群", "80.00", ticket_type="7", ticket_type_name="夜游", ticket_group_name="夜游",
+              is_main_ticket_flag="0", ticket_desc="19:00 入园，含灯光秀，加购立减10元"),
+            R("SC1", "某乐园", "904", "讲解器租赁", "不限人群", "20.00", ticket_type="8", stock_status="0", is_main_ticket_flag="0"),
+            R("SC1", "某乐园", "905", "成人票", "成人票", "200.00", yearly_sale_count="1"),  # 同名同价重复的只留一个
+            R("SC1", "某乐园", "906", "儿童票", "儿童票", ""),  # 没有价格，不挂
+            R("SC2", "某岩", "P77", "成人票", "成人票", "14.90", ticket_group_name="某岩门票")]
+
+
+def _rec_with_tickets(decision="没有推荐", pitch=None, stock_status="1"):
+    s = _rec_after_checkin(False, flags=[{"code": "数据矛盾", "target_id": None, "note": "同行人数存疑：儿童没有登记年龄"}])
+    raw = dict(s["input"], scenic={"scenic_id": "SC1", "scenic_name": "某乐园"})
+    (ts,) = cot.rec_tickets_for([raw], [r if r["ticket_id"] != "903" else dict(r, stock_status=stock_status) for r in _ticket_rows()])
+    s["input"] = dict(raw, scenic_tickets=ts)  # 协议 input 里携程票种和可售列表并列（标准 JSON 里在 knowledge，raw 不动）
+    it = lambda tid, v, code=None: dict({"target_id": tid, "verdict": v, "reason": "…"}, **({"reason_code": code} if code else {}))
+    items = s["reasoning_content"]["steps"][0]["items"]
+    items += [it("901", "不推", "已含权益"), it("902", "不推", "客群不符"), it("904", "不推", "售罄")]
+    concl = s["reasoning_content"]["steps"][1]
+    concl["conclusion"] = "重复消费：11；已含权益：12、13、901；客群不符：14、902；售罄：904。"
+    if decision == "推荐":
+        items.append(it("903", "推"))
+        terms = [{"name": n, "weight": w, "coef": 1.0, "value": float(w)} for n, w in (("客群", 40), ("痛点", 30), ("库存", 15), ("价格", 15))]
+        s["reasoning_content"]["steps"][2]["calc"] = {"target_id": "903", "terms": terms, "result": 100.0,
+                                                       "compare": {"runner_up_id": None, "runner_up_score": None, "gap": None, "status": "无次优"}}
+        s["content"] = {"decision": "推荐", "recommend": {"product_id": "903", "ticket_id": "903", "product_name": "夜游", "ticket_name": "夜游票",
+                                                          "price_anchor": 80.0, "score": 100.0}, "runner_up": None,
+                        "pitch": pitch or "白天玩累了也别急着走，夜游票 19:00 入园，含灯光秀，加购 80 元就能把这一天延长到晚上。现在就加购夜游票吧。"}
+    else:
+        items.append(it("903", "不推", "客群不符"))
+        concl["conclusion"] = concl["conclusion"].replace("902；", "902、903；")
+        if pitch:
+            s["content"]["pitch"] = pitch
+    return s, ts
+
+
+def test_rec_scenic_tickets_attach():
+    """携程票种按景区 ID 找：CSV 字符串转类型、同名同价去重、没有价格的不要；ID 对不上的不找（名字相近也不找）；raw 不动。
+    标准 JSON 里票种放在 knowledge.scenic_tickets，转协议样本时并进 input；证据 type 写 knowledge。"""
+    raws = [{"request_id": "r1", "scenic": {"scenic_id": "SC1", "scenic_name": "某乐园"}, "available_products": []},
+            {"request_id": "r2", "scenic": {"scenic_id": "OTHER", "scenic_name": "某县某岩景区"}, "available_products": []}]
+    before = copy.deepcopy(raws)
+    ts = cot.rec_tickets_for(raws, _ticket_rows())
+    assert raws == before and ts[1] is None
+    assert [t["ticket_id"] for t in ts[0]] == ["901", "902", "903", "904"]  # 主票、年销量在前；905 重复、906 没价格
+    t = ts[0][0]
+    assert t["ticket_price_num"] == 200.0 and t["ticket_type"] == 1 and t["stock_status"] == "1" and t["ticket_desc"] == "适用人群：成人票。| 规则：随买随用"
+    assert "scenic_id" not in t and "create_time" not in t and "ctrip_poi_id" not in t
+    assert cot.rec_tickets_for([dict(raws[1], scenic={"scenic_id": "SC2", "scenic_name": "某岩"})], _ticket_rows())[0][0]["ticket_id"] == "P77"
+    assert cot.rec_ticket_row(dict(_ticket_rows()[0], ticket_price_num="", is_free_flag="1"))["ticket_price_num"] == 0.0  # 免费票按 0 元
+    # 标准 JSON：raw 原样、票种在 knowledge；协议 input 带上票种；knowledge 证据能回查
+    std = copy.deepcopy(DEMO)
+    std["knowledge"] = {"scenic_tickets": ts[0]}
+    st = std["reasoning"]["steps"][0]
+    st["evidence"].append({"type": "knowledge", "ref": "scenic_tickets[0].people_type", "quote": "成人票"})
+    x = cot.from_standard(std)
+    assert x["input"]["scenic_tickets"] == ts[0] and "scenic_tickets" not in std["raw"]
+    assert {"ref": "scenic_tickets[ticket_id=901].people_type", "value": "成人票"} in x["reasoning_content"]["steps"][0]["evidence"]
+    probs = standard.validate(std)
+    assert not [p for p in probs if "knowledge" in p or "scenic_tickets[0]" in p or "Schema" in p], probs
+
+
+def test_rec_scenic_tickets_rules():
+    """携程票种和上游可售产品一起逐项遍历：同行已有那类人的入园票按已含权益排除、不可售的不能推、推荐它时按映射字段核对、库存系数按在售状态。"""
+    tpl = cot.templates()["REC"]
+    s, _ = _rec_with_tickets()
+    inp = cot.clean_rec_input(s["input"])
+    assert [cot.item_key(x) for x in cot.cover_items(inp, next(t for t in tpl["steps"] if t["key"] == "traverse")["items_cover"])] == \
+        ["11", "12", "13", "14", "901", "902", "903", "904"]
+    assert cot.cover_items({"available_products": [{"ticket_id": 1}]}, ["available_products[*]", "scenic_tickets[*]"]) == [{"ticket_id": 1}]  # 没挂票种
+    assert set(cot.rec_covered(inp)) == {"12", "13", "901"}  # 携程成人票：同行有成人，已含；老人票、夜游、讲解不算
+    assert cot.check_rec(s, tpl) == ([], [])
+    bad = copy.deepcopy(s)
+    bad["reasoning_content"]["steps"][0]["items"][4].update(verdict="推", reason_code=None)
+    assert any("901 是同园的普通入园票" in e for e in cot.check_rec(bad, tpl)[0])
+    bad = copy.deepcopy(s)
+    bad["reasoning_content"]["steps"][0]["items"][6].update(verdict="推", reason_code=None)
+    assert any("904 携程票种不可售（stock_status 0）却未排除" in e for e in cot.check_rec(bad, tpl)[0])
+    # 没有推荐时引导买票可以写票价，但要是候选里的价格
+    ok, _ = _rec_with_tickets(pitch="这次买的「【秋假】1大1小亲子票」已经含入园。下次带家里老人一起来，老人票 100 元，记得提前预订门票。")
+    assert cot.check_rec(ok, tpl) == ([], [])
+    bad, _ = _rec_with_tickets(pitch="这次买的「【秋假】1大1小亲子票」已经含入园。下次带家里老人一起来，老人票 90 元，记得提前预订门票。")
+    assert cot.check_rec(bad, tpl)[0] == ["话术金额 90 元不是候选票价，也不在说明里"]
+    # 推荐携程夜游票：产品名取票组名、价格锚点取 ticket_price_num、说明里的金额也能写；在售 1.0，状态未知 0.85
+    rec, _ = _rec_with_tickets("推荐")
+    assert cot.check_rec(rec, tpl) == ([], [])
+    bad = copy.deepcopy(rec)
+    bad["content"]["recommend"]["product_name"] = "某乐园"
+    assert "推荐品名称与库存不一致" in cot.check_rec(bad, tpl)[0]
+    unk, _ = _rec_with_tickets("推荐", stock_status="")
+    assert any("「库存」系数应为 0.85（携程在售状态未知" in e for e in cot.check_rec(unk, tpl)[0])
+    gone, _ = _rec_with_tickets("推荐", stock_status="0")
+    assert "推荐的携程票种不可售" in cot.check_rec(gone, tpl)[0]
+    # skill（cot-annotation-protocol）逐条一致；清洗一致
+    import importlib
+    sk = ROOT / "docs" / "skill" / "cot-annotation-protocol" / "scripts"
+    sys.path.insert(0, str(sk))
+    try:
+        validate, cotlib = importlib.import_module("validate"), importlib.import_module("cotlib")
+    finally:
+        sys.path.remove(str(sk))
+    for x in (s, ok, bad, rec, unk, gone):
+        assert validate.check_rec(x, tpl) == cot.check_rec(x, tpl)
+    assert cotlib.clean_rec_input(s["input"]) == cot._clean_rec(s["input"], set())
+    assert validate.cover_items(inp, ["available_products[*]", "scenic_tickets[*]"]) == cot.cover_items(inp, ["available_products[*]", "scenic_tickets[*]"])
+
+
+def test_ev_value_tolerates_non_string_quote():
+    """模型把数组字段的 quote 写成数组、数字写成数字时，按原值比对，不报异常。"""
+    inp = {"user_profile": {"interest_tags_top3": ["主题游乐", "古建美学"], "visitor_age": 35}}
+    ev = lambda ref, q: {"type": "raw", "ref": ref, "quote": q}
+    assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐", "古建美学"]))["value"] == ["主题游乐", "古建美学"]
+    assert cot._ev_value(inp, ev("user_profile.visitor_age", 35))["value"] == 35
+    assert cot._ev_value(inp, ev("user_profile.interest_tags_top3", ["主题游乐"])) is None

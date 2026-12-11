@@ -16,7 +16,7 @@
   - REC 话术：禁用词不再一刀切「最」（「最晚入园」「最怕」是事实 / 叙述），只拦绝对化搭配；行动召唤看最后一句（句号分句）；
   - REC 四维系数：库存、价格系数可由输入算出，按分档回查；客群只能 1.0 / 0.6，痛点只能 1.0 / 0.5 / 0；
   - REC 模板加 input_schema；说明只做格式清洗；说明截断（desc_truncated）的产品没在 meta.data_flags 上报「说明截断」时给提醒。
-修订 1.2.2（客户真实语料，核销事件）：trigger_product 就是已购（重复消费）；它已含的同园普通入园票按已含权益排除，夜场 / 演出等附加项目不算；
+修订 1.2.2（客户真实语料，核销事件）：trigger_product 就是已购（重复消费）；同行里有的那类人的同园普通入园票按已含权益排除（按整笔订单算），夜场 / 演出等附加项目和套票 / 联票等升级票不算；
   票名算票面人数，同行结构取画像和票面的较大值，儿童多于登记的年龄、票面多于画像要上报数据矛盾；话术不写同行人数；平均票价不参与评分。
 工作台另有：from_standard（ai-label/2.0 标准 JSON → 协议标注样本）。现在 REC 按本协议出样本；其余 6 类模板还是 draft（且本协议没有媒体 / 感知层），继续用 ai-label/2.0。
 """
@@ -246,6 +246,16 @@ def _all_evidence(cot):
                 yield s["no"], e
 
 
+def cover_items(inp, paths):
+    """逐项覆盖的对象：items_cover 是一个路径或路径列表（REC：上游可售列表 + 携程票种）；输入里没有的可选数组（没挂票种）算空。"""
+    out = []
+    for ref in [paths] if isinstance(paths, str) else paths:
+        if ref.split("[")[0].split(".")[0] not in inp:
+            continue
+        out += resolve(inp, ref)
+    return out
+
+
 def check_template(sample, tpl):
     """第 2 层：步骤与模板一致、必填构件、字段引用回查、逐项覆盖、答案 schema（+ 工作台：input_schema）。"""
     errs, warns = [], []
@@ -285,9 +295,9 @@ def check_template(sample, tpl):
                         errs.append(f"{tag} {it['target_id']} 否定结论必须带字段引用")
         if "items_cover" in t:
             try:
-                expect = {str(x) for x in resolve(inp, t["items_cover"])}
-                if t.get("item_id"):  # 按几个键依次认（REC：ticket_id，没有票 ID 的用 product_id）
-                    expect = {item_key(x, t["item_id"]) for x in resolve(inp, t["items_cover"])}
+                xs = cover_items(inp, t["items_cover"])
+                # item_id：按几个键依次认编号（REC：ticket_id，没有票 ID 的用 product_id）
+                expect = {item_key(x, t["item_id"]) for x in xs} if t.get("item_id") else {str(x) for x in xs}
             except RefError as e:
                 errs.append(f"{tag} 覆盖路径无法解析: {e}")
                 expect = None
@@ -336,10 +346,15 @@ def rec_price_coef(price, sensitivity, on_sale):
 
 
 # 修订 1.2.2（2026-12）：上游同行人数按实名游客汇总，一张「1大1小」这类多人票带进来的人可能没登记（人数偏少、儿童没有年龄）；
-# 触发票（trigger_product）就是本次已购的票：按票名算票面人数，和画像同行人数逐项取大；核销 / 已购 / 预定后，
-# 触发票已经覆盖的同园普通入园票不再推（已含权益）。夜场、演出、讲解、餐饮、索道等附加项目不算同一权益。
+# 触发票（trigger_product）就是本次已购的票：按票名算票面人数，和画像同行人数逐项取大；核销 / 已购 / 预定后，同行里有的那类人
+# （成人 / 儿童 / 长者），同园的普通入园票一律算已含（已含权益）——同行按整笔订单统计，触发票只是订单里 idx 最小那位的票，
+# 订单里其他人的票 raw 里看不到，不能按触发票的票面人数判断谁还没票。
+# 不算同一权益的（照常打分）：附加项目（夜场、演出、讲解、餐饮、索道……）；升级票（套票、联票、通票，或费用包含里有附加项目的票，
+# 客户示例里已买成人大门票仍推「含门票 + 儿童讲解 + 手工」的亲子研学套票）。
 REC_BOUGHT_EVENTS = ("核销", "已购", "预定", "预订", "购买")
 REC_ADDON = re.compile(r"夜场|夜游|演出|表演|讲解|导览|餐|索道|缆车|观光车|小火车|游船|船票|漂流|温泉|住宿|酒店|停车|寄存|年卡|次卡|研学|手工")
+REC_UPGRADE = re.compile(r"套票|联票|通票|一票通|全景")
+REC_ADMISSION = re.compile(r"门票|入园|大门|首道")  # 附加项目的票名里写明含门票的，也含入园
 # 话术不写同行人数：上游人数可能按票数算、不准，写出来也是暴露画像
 REC_COMPANION_LEAK = re.compile(r"\d+\s*(名|位|个)\s*(儿童|孩子|小孩|小朋友|老人|长者|成人|大人)|\d+\s*大\s*\d+\s*小|独自一人|一个人出行|独自出行")
 REC_KINDS = (("adult", "成人"), ("child", "儿童"), ("elder", "长者"))
@@ -347,7 +362,7 @@ REC_KINDS = (("adult", "成人"), ("child", "儿童"), ("elder", "长者"))
 
 def rec_ticket_face(name):
     """票名 → 每张票可入园的人 {adult, child, elder, known}：「1大1小」按数字；双人 / 情侣 2 个成人；家庭 / 亲子 / 多人没写数字的未知（known=False）；
-    儿童票 1 个儿童，老人票 1 个长者；其余（成人、全价、学生、单人……）1 个成人。"""
+    儿童票（含大童 / 中童 / 小童、童票）1 个儿童，老人票 1 个长者；其余（成人、全价、学生、单人……）1 个成人。"""
     n = name or ""
     m = re.search(r"(\d+)\s*大\s*(\d+)\s*小", n)
     if m:
@@ -356,11 +371,128 @@ def rec_ticket_face(name):
         return {"adult": 2, "child": 0, "elder": 0, "known": True}
     if re.search(r"家庭|亲子|多人", n):
         return {"adult": 0, "child": 0, "elder": 0, "known": False}
-    if re.search(r"儿童|小童|孩子|学龄前|婴|幼", n):
+    if re.search(r"儿童|童票|[大中小]童|孩子|学龄前|婴|幼", n):
         return {"adult": 0, "child": 1, "elder": 0, "known": True}
     if re.search(r"老人|长者|老年|敬老", n):
         return {"adult": 0, "child": 0, "elder": 1, "known": True}
     return {"adult": 1, "child": 0, "elder": 0, "known": True}
+
+
+# 携程票种（ods_prd_scenic_tickets_d_f，2026-12 接入）：REC 是基于历史（raw，原始流水，不改）推荐新票，本景区在携程在售的票种放在标准 JSON 的
+# knowledge.scenic_tickets，转成协议样本后是 input.scenic_tickets，和上游可售列表 available_products 一起逐项遍历、打分；推荐它时 recommend 按 rec_products 的映射填（ticket_id 是携程票 ID 字符串，产品名取票组名）。
+# 票种表没有余量数字：stock_status「1」在售（库存系数 1.0）；空 = 状态未知，按在售、库存系数 0.85；其他值按售罄（暂定，待数仓确认码值）。
+# 门票 / 精选（ticket_type 1、2）按票名判断是不是普通入园票；体验、联票、年卡、套票、夜游、讲解、交通、VIP 是附加项目或升级票。
+REC_TICKET_TYPE = {1: "门票", 2: "精选", 3: "体验", 4: "联票", 5: "年卡", 6: "套票", 7: "夜游", 8: "讲解", 9: "交通", 10: "VIP及其他"}
+REC_TICKET_KEEP = ("ticket_id", "ticket_type", "ticket_type_name", "ticket_group_name", "ticket_name", "people_type", "suitable_people_desc",
+                   "ticket_desc", "ticket_price", "ticket_price_num", "market_price_num", "is_free_flag", "is_main_ticket_flag", "stock_status",
+                   "advance_booking_days", "reservation_tag", "refund_tag", "valid_period_tag", "promotion_tags", "included_elements",
+                   "product_id", "yearly_sale_count", "fetch_time")
+REC_TICKET_INT = ("ticket_type", "is_free_flag", "is_main_ticket_flag", "advance_booking_days", "yearly_sale_count")
+REC_TICKET_NUM = ("ticket_price_num", "market_price_num")
+REC_TICKET_MAX = 30  # 每个景区最多挂 30 个票种（按主票、年销量排序后截断）
+
+
+def rec_ticket_row(row):
+    """票种表一行（CSV / JSON，值可能全是字符串）→ knowledge.scenic_tickets 的一项：只留推荐要用的字段，空串记 null，
+    整数 / 金额字段转数字，ticket_id、product_id、stock_status 是字符串，说明做格式清洗。没有票 ID 或价格的返回 None（没法锚定）。"""
+    out = {}
+    for k in REC_TICKET_KEEP:
+        v = row.get(k)
+        v = v.strip() if isinstance(v, str) else v
+        if v in ("", None):
+            v = None
+        elif k in REC_TICKET_INT:
+            try:
+                v = int(float(v))
+            except (TypeError, ValueError):
+                v = None
+        elif k in REC_TICKET_NUM:
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = None
+        elif k in ("ticket_id", "product_id", "stock_status"):
+            v = str(v)
+        elif k == "ticket_desc" and isinstance(v, str):
+            v = clean_desc(v)
+        out[k] = v
+    if out["ticket_price_num"] is None and out["is_free_flag"] == 1:
+        out["ticket_price_num"] = 0.0
+    if not out["ticket_id"] or out["ticket_price_num"] is None or not out["ticket_name"]:
+        return None
+    return out
+
+
+def rec_tickets_for(raws, rows):
+    """按 scenic.scenic_id 给每条 REC 原始请求找携程票种（ID 对不上可能不是同一个景区，不找）。raw 是原始流水，不改；
+    票种放在标准 JSON 的 knowledge.scenic_tickets（转协议样本时并进 input.scenic_tickets）。
+    同名同人群同价同类的票只留一个，每个景区最多 REC_TICKET_MAX 个。返回与 raws 一一对应的票种列表；None = 票种表里没有这个景区。"""
+    by_id = {}
+    for r in rows:
+        sid = str(r.get("scenic_id") or "").strip()
+        if sid:
+            by_id.setdefault(sid, []).append(r)
+    out = []
+    for raw in raws:
+        sid = str((raw.get("scenic") or {}).get("scenic_id") or "")
+        if sid not in by_id:
+            out.append(None)
+            continue
+        seen, ts = set(), []
+        cand = sorted(by_id[sid], key=lambda r: (-(int(float(r.get("is_main_ticket_flag") or 0))), -(int(float(r.get("yearly_sale_count") or 0)))))
+        for r in cand:
+            t = rec_ticket_row(r)
+            if not t:
+                continue
+            dk = (t["ticket_name"], t["people_type"], t["ticket_price_num"], t["ticket_type"], t["ticket_group_name"])
+            if dk in seen or any(q["ticket_id"] == t["ticket_id"] for q in ts):
+                continue
+            seen.add(dk)
+            ts.append(t)
+        out.append(ts[:REC_TICKET_MAX])
+    return out
+
+
+def rec_ticket_sold_out(t):
+    s = t.get("stock_status")
+    return s is not None and s != "1"
+
+
+def rec_products(inp):
+    """REC 的全部候选：上游可售列表 available_products 原样，加上携程票种 scenic_tickets 映射成同样的字段——
+    product_id 取票种的 product_id，product_name 取票组名（没有取景区名），product_desc 取票种说明，ticket_price 取 ticket_price_num，
+    ticket_stock 售罄为 0、在售为 None（票种表没有余量数字），applicable_tourist_group_name 取 people_type，fee_include 取 included_elements；
+    另带 source（available_products / scenic_tickets）和票种原行 row。"""
+    out = [dict(p, source="available_products") for p in inp.get("available_products") or []]
+    scenic = (inp.get("scenic") or {}).get("scenic_name")
+    for t in inp.get("scenic_tickets") or []:
+        out.append({"product_id": t.get("product_id"), "product_name": t.get("ticket_group_name") or scenic, "product_desc": t.get("ticket_desc"),
+                    "ticket_id": t.get("ticket_id"), "ticket_name": t.get("ticket_name"), "ticket_price": t.get("ticket_price_num"),
+                    "ticket_stock": 0 if rec_ticket_sold_out(t) else None, "applicable_tourist_group_name": t.get("people_type"),
+                    "fee_include": t.get("included_elements"), "source": "scenic_tickets", "row": t})
+    return out
+
+
+def rec_on_sale(p):
+    """能推：上游产品余量 > 0；携程票种没标售罄。"""
+    return p.get("ticket_stock") is None if p.get("source") == "scenic_tickets" else (p.get("ticket_stock") or 0) > 0
+
+
+def rec_stock_of(p):
+    """库存系数和说明：上游产品按余量分档；携程票种在售 1.0、状态未知 0.85。"""
+    if p.get("source") == "scenic_tickets":
+        if not rec_on_sale(p):
+            return 0.0, f"携程状态 {p['row'].get('stock_status')}，按售罄"
+        return (1.0, "携程在售") if p["row"].get("stock_status") == "1" else (0.85, "携程在售状态未知")
+    s = p.get("ticket_stock") or 0
+    return rec_stock_coef(s), f"余 {s}"
+
+
+def rec_face_of(p):
+    """候选票面人数：携程票种按「人群 + 票名」（people_type 是 成人票 / 亲子票1大1小 / 老人票……），上游产品按票名。"""
+    if p.get("source") == "scenic_tickets":
+        return rec_ticket_face(f"{p['row'].get('people_type') or ''} {p.get('ticket_name') or ''}")
+    return rec_ticket_face(p.get("ticket_name"))
 
 
 def rec_trigger(inp):
@@ -393,25 +525,53 @@ def rec_companion(inp):
     return g, probs
 
 
+def rec_extra(p):
+    """附加项目或升级票（不是普通入园票）：票名、产品名命中附加项目 / 套票联票，或费用包含里有附加项目。"""
+    if p.get("source") == "scenic_tickets" and (p["row"].get("ticket_type") or 1) not in (1, 2):
+        return True  # 携程票种：体验、联票、年卡、套票、夜游、讲解、交通、VIP
+    name = f"{p.get('ticket_name') or ''} {p.get('product_name') or ''}"
+    return bool(REC_ADDON.search(name) or REC_UPGRADE.search(name) or REC_ADDON.search(p.get("fee_include") or ""))
+
+
+def rec_addon_only(p):
+    """只有附加项目（夜场、游船……），不含入园、也不是套票联票。"""
+    name = f"{p.get('ticket_name') or ''} {p.get('product_name') or ''}"
+    return bool(REC_ADDON.search(name)) and not (REC_ADMISSION.search(name) or REC_UPGRADE.search(name))
+
+
 def rec_covered(inp):
-    """核销 / 已购 / 预定后，触发票已含的同园普通入园票（已含权益）：触发票和候选都不是附加项目（REC_ADDON），候选票面上的每类人
-    同行里都有、且人数都在触发票覆盖的人数以内。返回 {产品编号: 触发票}。"""
+    """核销 / 已购 / 预定后已含权益的产品：触发票含入园（不是只有附加项目）时，是候选票面上每类人同行里都有的同园普通入园票（不是附加项目、升级票），
+    人数不比：同行按整笔订单统计，订单里其他人的票 raw 里看不到；触发票只有附加项目时，是名称里含同一个附加项目、又不是套票联票的产品。
+    返回 {产品编号: 触发票}。"""
     tp = rec_trigger(inp)
-    if not tp or REC_ADDON.search(tp.get("ticket_name") or ""):
+    if not tp:
         return {}
-    face = rec_ticket_face(tp.get("ticket_name"))
-    if not face["known"]:
-        return {}
+    tname = f"{tp.get('ticket_name') or ''} {tp.get('product_name') or ''}"
     g, _ = rec_companion(inp)
     out = {}
-    for p in inp.get("available_products") or []:
-        if p is tp or REC_ADDON.search(p.get("ticket_name") or ""):
+    if rec_addon_only(tp):
+        # 只买了夜场、游船这类附加项目：白天入园票不算已含；名称里含同一个附加项目的（游船票 → 游船票+景区交通）算已含（客户 PPT「已购产品不再推」），
+        # 套票 / 联票 / 通票照常打分（PPT 示例：已买门票，联票不按已含权益排除）
+        same = set(REC_ADDON.findall(tname))
+        for p in rec_products(inp):
+            name = f"{p.get('ticket_name') or ''} {p.get('product_name') or ''}"
+            if item_key(p) != item_key(tp) and not REC_UPGRADE.search(name) and same & set(REC_ADDON.findall(name)):
+                out[item_key(p)] = tp
+        return out
+    for p in rec_products(inp):
+        if item_key(p) == item_key(tp) or rec_extra(p):
             continue
-        f = rec_ticket_face(p.get("ticket_name"))
+        f = rec_face_of(p)
         kinds = [k for k, _ in REC_KINDS if f[k]]
-        if f["known"] and kinds and all(1 <= g[k] <= face[k] for k in kinds):
+        if f["known"] and kinds and all(g[k] >= 1 for k in kinds):
             out[item_key(p)] = tp
     return out
+
+
+def rec_amounts(p):
+    """话术里能写的金额：这个候选的票价，和说明 / 费用包含里写的金额。"""
+    text = (p.get("product_desc") or "") + (p.get("fee_include") or "")
+    return {float(p["ticket_price"])} | {float(x) for x in re.findall(r"(\d+(?:\.\d+)?)元", text)}
 
 
 def check_rec(sample, tpl):
@@ -420,7 +580,7 @@ def check_rec(sample, tpl):
     steps = {s["key"]: s for s in sample["reasoning_content"]["steps"]}
     if not {"traverse", "exclusion", "score"} <= set(steps) or not isinstance(inp.get("available_products"), list):
         return errs, warns
-    prods = {item_key(p): p for p in inp["available_products"]}
+    prods = {item_key(p): p for p in rec_products(inp)}  # 上游可售列表 + 携程票种
     bought = inp.get("purchased_products") or []
     bought_t = {str(b.get("ticket_id")) for b in bought if b.get("ticket_id") is not None}
     bought_p = {str(b.get("product_id")) for b in bought if b.get("ticket_id") is None}
@@ -437,12 +597,14 @@ def check_rec(sample, tpl):
         it = items.get(tid)
         if not it:
             continue
-        if (p.get("ticket_stock") or 0) <= 0 and it["verdict"] != "不推":
-            errs.append(f"{tid} 库存为 0 却未排除")
+        if not rec_on_sale(p) and it["verdict"] != "不推":
+            errs.append(f"{tid} 库存为 0 却未排除" if p.get("source") != "scenic_tickets" else f"{tid} 携程票种不可售（stock_status {p['row'].get('stock_status')}）却未排除")
         if tid in purchased and it["verdict"] != "不推":
             errs.append(f"{tid} 已购却未排除（重复消费）")
         elif tid in covered and it["verdict"] != "不推":
-            errs.append(f"{tid} 是同园的入园票，本次已购的「{covered[tid].get('ticket_name')}」已含这些人的入园，应按「已含权益」排除")
+            errs.append(f"{tid} 是同园的普通入园票，本次已购「{covered[tid].get('ticket_name')}」的订单已含同行这些人的入园，应按「已含权益」排除"
+                        if not rec_addon_only(covered[tid]) else
+                        f"{tid} 含本次已购「{covered[tid].get('ticket_name')}」的同一个项目，应按「已含权益」排除（已购产品不再推）")
     if len(prods) >= 3 and len(no) < 2:
         errs.append("至少需排除 2 个产品")
     concl3 = steps["exclusion"]["conclusion"]
@@ -458,8 +620,8 @@ def check_rec(sample, tpl):
             if not p:
                 errs.append("推荐品不在库存列表内")
             else:
-                if (p.get("ticket_stock") or 0) <= 0:
-                    errs.append("推荐品库存为 0")
+                if not rec_on_sale(p):
+                    errs.append("推荐品库存为 0" if p.get("source") != "scenic_tickets" else "推荐的携程票种不可售")
                 if p.get("product_id") != rcm.get("product_id"):
                     errs.append("推荐品 product_id 不匹配")
                 if p.get("product_name") != rcm.get("product_name") or p.get("ticket_name") != rcm.get("ticket_name"):
@@ -496,10 +658,10 @@ def check_rec(sample, tpl):
             if name in coef and coef[name] not in allowed:
                 errs.append(f"第 4 步「{name}」系数 {coef[name]} 不在分档 {sorted(allowed, reverse=True)} 内")
         if p:
-            want = rec_stock_coef(p.get("ticket_stock") or 0)
+            want, why = rec_stock_of(p)
             if "库存" in coef and coef["库存"] != want:
-                errs.append(f"第 4 步「库存」系数应为 {want}（余 {p.get('ticket_stock')}：≥500 → 1.0，100~499 → 0.85，1~99 → 0.7）")
-            on_sale = [q["ticket_price"] for q in inp["available_products"] if (q.get("ticket_stock") or 0) > 0]
+                errs.append(f"第 4 步「库存」系数应为 {want}（{why}：余量 ≥500 → 1.0，100~499 → 0.85，1~99 → 0.7；携程票种在售 1.0、状态未知 0.85）")
+            on_sale = [q["ticket_price"] for q in prods.values() if rec_on_sale(q)]
             want = rec_price_coef(p.get("ticket_price"), (inp.get("user_profile") or {}).get("price_sensitivity"), on_sale)
             if "价格" in coef and coef["价格"] != want:
                 errs.append(f"第 4 步「价格」系数应为 {want}（敏感度 {(inp.get('user_profile') or {}).get('price_sensitivity')}，"
@@ -535,7 +697,8 @@ def check_rec(sample, tpl):
         if w in pitch:
             errs.append(f"话术暴露画像字段: {w}")
     bare = pitch  # 票名、产品名是列表原文（如「1大1小亲子票」），不算写同行人数
-    for q in sorted((x for p in inp["available_products"] for x in (p.get("ticket_name"), p.get("product_name")) if x), key=len, reverse=True):
+    for q in sorted((x for p in prods.values() for x in (p.get("ticket_name"), p.get("product_name"), (p.get("row") or {}).get("people_type")) if x),
+                    key=len, reverse=True):
         bare = bare.replace(q, "")
     hit = REC_COMPANION_LEAK.search(bare)
     if hit:
@@ -545,12 +708,16 @@ def check_rec(sample, tpl):
         errs.append("话术最后一句没有行动召唤")
     if ans.get("decision") == "推荐" and rcm and item_key(rcm) in prods:
         p = prods[item_key(rcm)]
-        allowed = {float(p["ticket_price"])} | {float(x) for x in re.findall(r"(\d+(?:\.\d+)?)元", (p.get("product_desc") or "") + (p.get("fee_include") or ""))}
         for num in re.findall(r"(\d+(?:\.\d+)?)\s*元", pitch):
-            if float(num) not in allowed:
+            if float(num) not in rec_amounts(p):
                 errs.append(f"话术金额 {num} 元与列表价/说明不一致")
         if f"{p['ticket_price']:g}" not in pitch:
             warns.append("话术未出现价格锚点")
+    elif ans.get("decision") == "没有推荐":  # 引导买基础票时可以写票价，但要是候选里某张票的价格或说明里的金额
+        ok = set().union(*(rec_amounts(p) for p in prods.values())) if prods else set()
+        for num in re.findall(r"(\d+(?:\.\d+)?)\s*元", pitch):
+            if float(num) not in ok:
+                errs.append(f"话术金额 {num} 元不是候选票价，也不在说明里")
     flags = sample["meta"].get("data_flags") or []
     flagged = {(f.get("code"), f.get("target_id")) for f in flags}
     _, probs = rec_companion(inp)
@@ -616,7 +783,7 @@ def render_all(samples, mode="inline", include_unapproved=False, log=print):
 # 工作台里 REC 样本先按 ai-label/2.0 写（字段手册、七个数据集合集、多模态规则都用它），每一步带 v1.2 的 items / calc 构件；
 # 交付和训练按本协议：from_standard 转成标注样本，check 三层质检，render_train 渲染。两边是同一份标注，不会各写各的。
 REC_RENAME = {"purchased_orders": "purchased_products"}  # 原始数据（产品示例）里的字段名 → 协议清洗后的字段名
-_SELECT_KEY = {"available_products": ("ticket_id", "product_id"), "purchased_products": ("order_id",)}
+_SELECT_KEY = {"available_products": ("ticket_id", "product_id"), "scenic_tickets": ("ticket_id",), "purchased_products": ("order_id",)}
 
 
 def clean_desc(text):
@@ -658,6 +825,9 @@ def _clean_rec(raw, truncated):
         x.setdefault("desc_truncated", cut)
         prods.append(x)
     out["available_products"] = prods
+    if raw.get("scenic_tickets") is not None:  # 携程票种（skill 按票种表挂上的；没挂就没有这个键）：已是清洗后的行，说明再做一遍格式清洗
+        out["scenic_tickets"] = [dict(t, ticket_desc=clean_desc(t["ticket_desc"])) if isinstance(t.get("ticket_desc"), str) else dict(t)
+                                 for t in raw["scenic_tickets"]]
     out["purchased_products"] = [{"order_id": o.get("order_id"), "product_id": o.get("product_id"), "ticket_id": o.get("ticket_id"),
                                   "product_name": o.get("product_name"), "ticket_name": o.get("ticket_name"), "ticket_qty": o.get("ticket_qty"),
                                   "paid_amount": o.get("paid_amount"), "visit_date": o.get("visit_date"), "order_status": o.get("order_status")}
@@ -682,8 +852,8 @@ def selector_ref(inp, ref):
 
 
 def _ev_value(inp, ev):
-    """ai-label 证据 {type, ref, quote} → 协议证据 {ref, value}；只收 raw 证据里引用整个字段值的（quote 只是长文本里一段的、规则 / 感知证据不收）。"""
-    if ev.get("type") != "raw":
+    """ai-label 证据 {type, ref, quote} → 协议证据 {ref, value}；只收 raw / knowledge 证据里引用整个字段值的（quote 只是长文本里一段的、规则 / 感知证据不收）。"""
+    if ev.get("type") not in ("raw", "knowledge"):  # knowledge：raw 之外补充的资料（REC 的携程票种），协议样本里也在 input 下
         return None
     ref = selector_ref(inp, ev["ref"])
     try:
@@ -691,6 +861,10 @@ def _ev_value(inp, ev):
     except RefError:
         return None
     q = ev.get("quote")
+    if isinstance(q, list):  # 模型偶尔把数组字段的 quote 写成数组
+        q = "、".join(str(x) for x in q)
+    elif q is not None and not isinstance(q, str):
+        q = str(q) if not isinstance(q, float) else f"{q:g}"
     whole = q is None or (q == str(val) if not isinstance(val, list) else set(q.split("、")) == {str(x) for x in val}) \
         or (isinstance(val, (int, float)) and not isinstance(val, bool) and q in (str(val), f"{val:g}"))
     return {"ref": ref, "value": val} if whole else None
@@ -704,7 +878,11 @@ def from_standard(std):
     meta = std.get("meta") or {}
     flags = [dict(f) for f in meta.get("data_flags") or []]
     raw = std.get("raw") or {}
-    inp = clean_rec_input(raw, flags) if task == "REC" else raw
+    kn = std.get("knowledge") or {}
+    if task == "REC" and kn.get("scenic_tickets") is not None:  # 携程票种不在 raw（原始流水不改）里，并进协议 input
+        inp = clean_rec_input(dict(raw, scenic_tickets=kn["scenic_tickets"]), flags)
+    else:
+        inp = clean_rec_input(raw, flags) if task == "REC" else raw
     if task == "REC":
         if not raw.get("purchased_orders") and not raw.get("purchased_products") \
                 and not any(f.get("code") == "字段缺失" and "purchased" in (f.get("note") or "") for f in flags):

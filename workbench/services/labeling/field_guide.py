@@ -62,6 +62,7 @@ COMMON = {
     "task": "数据集代码：IMG 景点图像识别 / CS 智能客服对话 / GE 讲解内容评价 / NAR 个性化讲解 / SEN 游客反馈情感分析 / REC 票务组合推荐 / PRI 票务动态定价",
     "task_name": "数据集中文名，与 task 一一对应",
     "raw_hidden[]": "一个隐藏的 raw 顶层字段名",
+    "knowledge": "raw 之外补充的资料（raw 是原始流水，原样不改）：目前只有 REC 的携程票种 scenic_tickets；证据 type 写 knowledge",
     "media": "媒体索引：raw 里每个图片 / 音频 / 卡片记一条，只记「是什么、在 raw 哪个字段」，不搬运内容；纯文本样本为空数组",
     "media[]": "一个媒体",
     "media[].type": "媒体类型：image 图片 / video 视频 / audio 音频（含语音消息）/ card 卡片",
@@ -256,6 +257,17 @@ RAW = {
         "raw.available_products[].product_desc": "产品说明 —— 话术里的权益、规则只能取这里的原文", "raw.available_products[].ticket_id": "票 ID",
         "raw.available_products[].ticket_name": "票名", "raw.available_products[].ticket_price": "列表价 —— 话术里的价格锚点必须与它一致",
         "raw.available_products[].ticket_stock": "库存；0 = 售罄，一票否决", "raw.available_products[].applicable_tourist_group_name": "适配客群",
+        "knowledge.scenic_tickets": "携程票种（ods_prd_scenic_tickets_d_f，skill 按景区 ID 找的；不在 raw 里，raw 是原始流水不改）—— 和可售产品一起逐项遍历、打分，推荐它也可以",
+        "knowledge.scenic_tickets[]": "一个携程票种", "knowledge.scenic_tickets[].ticket_id": "携程票 ID（字符串）", "knowledge.scenic_tickets[].ticket_type": "票种类型：1 门票 2 精选 3 体验 4 联票 5 年卡 6 套票 7 夜游 8 讲解 9 交通 10 VIP及其他",
+        "knowledge.scenic_tickets[].ticket_type_name": "票种类型名", "knowledge.scenic_tickets[].ticket_group_name": "票组名 —— 推荐时作产品名",
+        "knowledge.scenic_tickets[].ticket_name": "票名", "knowledge.scenic_tickets[].people_type": "人群（成人票 / 儿童票 / 老人票 / 亲子票1大1小……）—— 算票面人数",
+        "knowledge.scenic_tickets[].suitable_people_desc": "适用人群说明", "knowledge.scenic_tickets[].ticket_desc": "票种说明 —— 话术里的权益、规则只能取这里的原文",
+        "knowledge.scenic_tickets[].ticket_price": "原始价格文本", "knowledge.scenic_tickets[].ticket_price_num": "售价 —— 推荐它时价格锚点必须与它一致",
+        "knowledge.scenic_tickets[].market_price_num": "门市价", "knowledge.scenic_tickets[].is_free_flag": "是否免费", "knowledge.scenic_tickets[].is_main_ticket_flag": "是否主票",
+        "knowledge.scenic_tickets[].stock_status": "在售状态：1 在售；空 = 未知（库存系数 0.85）；其他按售罄，一票否决",
+        "knowledge.scenic_tickets[].advance_booking_days": "需提前几天预订", "knowledge.scenic_tickets[].reservation_tag": "预订标签", "knowledge.scenic_tickets[].refund_tag": "退改标签",
+        "knowledge.scenic_tickets[].valid_period_tag": "有效期", "knowledge.scenic_tickets[].promotion_tags": "优惠标签", "knowledge.scenic_tickets[].included_elements": "包含项目 —— 作费用包含",
+        "knowledge.scenic_tickets[].product_id": "携程产品 ID —— 推荐它时作 recommend.product_id", "knowledge.scenic_tickets[].yearly_sale_count": "年销量", "knowledge.scenic_tickets[].fetch_time": "抓取时间",
         "raw.purchased_orders[]": "一张已购订单", "raw.purchased_orders[].order_id": "订单号", "raw.purchased_orders[].product_id": "已购产品 ID —— 再推它就是重复消费",
         "raw.purchased_orders[].product_name": "已购产品名称", "raw.purchased_orders[].ticket_qty": "票数", "raw.purchased_orders[].paid_amount": "实付金额",
         "raw.purchased_orders[].visit_date": "游玩日期", "raw.purchased_orders[].order_status": "订单状态",
@@ -464,13 +476,14 @@ def links(x):
         for src, ev in evs:
             t, ref = ev.get("type"), ev.get("ref")
             if t in ("raw", "knowledge") and ref and "=" in ref:
-                ref = cot.concrete(raw, ref) or ref
+                ref = cot.concrete(raw, ref) or cot.concrete(x.get("knowledge") or {}, ref) or ref
             if t == "perception" and ref in by_perc:
                 add(src, f"perception[{by_perc[ref]}]", "ev_p", f"第 {st['no']} 步（{st['stage']}）引用感知 {ref}：推理只能从看到的出发（MM4 / MM5）")
             elif t in ("raw", "knowledge"):
                 what = "知识库条目" if t == "knowledge" else "原始字段"
-                add(src, _cpath("raw", ref), "ev_raw",
-                    f"第 {st['no']} 步引用{what} raw.{ref}" + (f"，quote「{ev['quote']}」必须是该处原文（MM4）" if ev.get("quote") else "（MM4）"))
+                root = "knowledge" if t == "knowledge" and S.get_path(raw, ref, None) is None and x.get("knowledge") else "raw"
+                add(src, _cpath(root, ref), "ev_raw",
+                    f"第 {st['no']} 步引用{what} {root}.{ref}" + (f"，quote「{ev['quote']}」必须是该处原文（MM4）" if ev.get("quote") else "（MM4）"))
             elif t == "prelabel":
                 add(src, _cpath("prelabel", ref), "ev_pre", f"第 {st['no']} 步引用平台注入的候选 prelabel.{ref}（MM4）")
     for i, h in enumerate(x.get("raw_hidden") or []):
@@ -526,23 +539,25 @@ def _output_links(x, raw):
                 add(f"output.dropped_facts[{i}]", f"raw.sub_poi_knowledge.facts[{facts[d['attr']]}]", f"舍弃知识点「{d['attr']}」：{d.get('why')}")
     elif task == "REC":
         from workbench.services.labeling import cot
-        prods = {cot.item_key(p): k for k, p in enumerate(raw.get("available_products") or [])}
+        prods = {cot.item_key(p): f"raw.available_products[{k}]" for k, p in enumerate(raw.get("available_products") or [])}
+        tks = {cot.item_key(t): f"knowledge.scenic_tickets[{k}]" for k, t in enumerate((x.get("knowledge") or {}).get("scenic_tickets") or [])}
+        prods = {**tks, **prods}
         rec = o.get("recommend") or {}
         if rec and cot.item_key(rec) in prods:
             k = prods[cot.item_key(rec)]
-            add("output.recommend", f"raw.available_products[{k}]", "唯一推荐品：必须在可售列表里且库存 > 0，与第 2 步唯一的「推」一致")
-            add("output.recommend.price_anchor", f"raw.available_products[{k}].ticket_price", "价格锚点必须与列表价一致")
+            add("output.recommend", k, "唯一推荐品：必须在可售列表或携程票种里且在售，与第 2 步唯一的「推」一致")
+            add("output.recommend.price_anchor", k + (".ticket_price_num" if k.startswith("knowledge.") else ".ticket_price"), "价格锚点必须与列表价一致")
         ru = o.get("runner_up") or {}
         if ru and cot.item_key(ru) in prods:
-            add("output.runner_up", f"raw.available_products[{prods[cot.item_key(ru)]}]", "次优：只在未被否决的产品里选，分数 / 分差与第 4 步一致")
+            add("output.runner_up", prods[cot.item_key(ru)], "次优：只在未被否决的产品里选，分数 / 分差与第 4 步一致")
         for s, st in enumerate((x.get("reasoning") or {}).get("steps") or []):
             for i, it in enumerate(st.get("items") or []):
                 if it.get("target_id") in prods:
-                    add(f"reasoning.steps[{s}].items[{i}].target_id", f"raw.available_products[{prods[it['target_id']]}]",
+                    add(f"reasoning.steps[{s}].items[{i}].target_id", prods[it["target_id"]],
                         f"遍历留痕：{it.get('verdict')}" + (f"（{it['reason_code']}）" if it.get("reason_code") else ""))
             c = st.get("calc") or {}
             if c.get("target_id") in prods:
-                add(f"reasoning.steps[{s}].calc.target_id", f"raw.available_products[{prods[c['target_id']]}]", f"四维评分对象，总分 {c.get('result')}")
+                add(f"reasoning.steps[{s}].calc.target_id", prods[c["target_id"]], f"四维评分对象，总分 {c.get('result')}")
                 if rec:
                     add("output.recommend.score", f"reasoning.steps[{s}].calc.result", "推荐分 = 第 4 步四维总分")
     elif task == "PRI":
